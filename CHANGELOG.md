@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.27.3 (2026-11-28)
+
+- Fixed the auto fireman falling behind on oil burners such as the 2901:
+  after you shut off and opened up again, he held the firing valve near its
+  smallest for a long while and closed the damper, so pressure sagged and
+  the fire could blow out. He now opens the oil as the engine works harder.
+
 ## 1.27.2 (2026-11-28)
 
 - The environmental fees on engines you own, added in 1.27.1, no longer

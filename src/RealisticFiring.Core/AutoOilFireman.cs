@@ -55,6 +55,25 @@ namespace RealisticFiring.Core
         private const float CapHold = 15f;
         private const float CapRecover = 0.005f;
 
+        // The cap is for the air he had when the stack went black. The draft
+        // comes with the exhaust, so as he hears the engine work harder he
+        // lets the cap up with it, a share of the valve's travel for each
+        // share of full work, once the work has risen this much since; and a
+        // clear stack is air to spare, so he opens it this fast, in its travel
+        // a second, at once. Waiting out the hold and the slow rise after a
+        // black stack shut off (the damper closed for the superheater, or the
+        // exhaust gone), the valve sat at its least for 15 s and then rose half
+        // a percent a second as the engineer opened up; the pressure fell
+        // 4 bar, and a least fire under the full draft blew out (Wilfstor's
+        // 2901, Discord, 2026-11-28).
+        private const float CapWorkStep = 0.05f;
+        private const float ClearRecover = 0.05f;
+
+        // Held back by the cap this far under what he wants, working, a clear
+        // stack is too little oil, not too much air: he does not close the
+        // damper for it, and with a haze he opens the damper to burn more.
+        private const float HeldBack = 0.02f;
+
         // The atomizer cracked at least this far with oil running: more
         // drummed on a small fire (2901 in game, 2026-10-10: 5 % open was 16
         // times the need on a standing fire). One of the cab wheel's 2.5 %
@@ -88,9 +107,14 @@ namespace RealisticFiring.Core
         private float sinceSand = SandEvery;
         private float oilCap = 1f;
         private float sinceBlack = CapHold;
+        // The work he heard when the cap was last set or let up.
+        private float capWork;
 
         /// <summary>The firing valve he wants.</summary>
         public float Valve { get; private set; }
+
+        /// <summary>Whether the cap he keeps for the smoke he has seen holds the valve under what the steam wants.</summary>
+        public bool HeldBackBySmoke { get; private set; }
 
         /// <summary>The least valve he keeps lit, for the brick's heat.</summary>
         public float LeastFire { get; private set; } = LeastFireColdBrick;
@@ -144,9 +168,24 @@ namespace RealisticFiring.Core
             // heater shut by then, and waits for the oil to cool.
             var sputtering = fire.OilTemperature > OilFire.HotOil;
             if (StackBlack && !sputtering)
+            {
                 oilCap = Math.Max(LeastFire, Math.Min(oilCap, Valve) - BlackCut * dt);
-            else if (sinceBlack >= CapHold)
-                oilCap = Math.Min(1f, oilCap + CapRecover * dt);
+                capWork = HeardWork;
+            }
+            else
+            {
+                if (HeardWork < capWork)
+                    capWork = HeardWork;
+                else if (HeardWork >= capWork + CapWorkStep)
+                {
+                    oilCap = Math.Min(1f, oilCap + HeardWork - capWork);
+                    capWork = HeardWork;
+                }
+                if (StackClear)
+                    oilCap = Math.Min(1f, oilCap + ClearRecover * dt);
+                else if (sinceBlack >= CapHold)
+                    oilCap = Math.Min(1f, oilCap + CapRecover * dt);
+            }
             // The atomizer first: no more oil than its steam atomizes, and none
             // where that is under the least he keeps lit.
             var atomized = AtomizedShare * fire.AtomizableOil / Math.Max(1e-3f, fire.MaxFeed);
@@ -157,9 +196,11 @@ namespace RealisticFiring.Core
                 : warmingTooFast ? Math.Max(LeastFire, SlowWarmUpValve)
                 : coldBoiler ? Math.Max(LeastFire, WarmUpValve)
                 : 1f;
+            var wanted = Math.Min(want / Math.Max(1e-3f, fire.MaxFeed), maxValve);
             Valve = alight && r.TenderWater > 0f && r.TenderCoal > 0f && atomized >= LeastFire
-                ? Clamp(Math.Min(Math.Min(Math.Min(want / Math.Max(1e-3f, fire.MaxFeed), oilCap), atomized), maxValve), LeastFire, 1f)
+                ? Clamp(Math.Min(Math.Min(wanted, oilCap), atomized), LeastFire, 1f)
                 : 0f;
+            HeldBackBySmoke = Valve > 0f && oilCap < Math.Min(1f, wanted) - HeldBack;
             actions.FiringValve = Valve;
 
             // The oil warm enough to run and burn clean, not so hot it sputters.
@@ -190,6 +231,10 @@ namespace RealisticFiring.Core
                 var toward = StackBlack ? 1f : StackClear ? -1f : 0f;
                 if (j.Working)
                 {
+                    // The oil held back for smoke: clear is too little oil, a
+                    // haze is the air he must open to burn more.
+                    if (HeldBackBySmoke)
+                        toward = StackClear ? 0f : 1f;
                     damper = Clamp(damper + toward * AirStep * dt, LeastDamper, 1f);
                     // Black with the damper wide: the blower helps.
                     blower = StackBlack && damper >= 0.99f ? Clamp(blower + AirStep * dt, 0f, 0.5f) : Clamp(blower - AirStep * dt, 0f, 1f);

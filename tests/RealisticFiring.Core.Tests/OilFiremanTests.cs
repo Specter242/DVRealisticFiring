@@ -62,6 +62,9 @@ namespace RealisticFiring.Core.Tests;
         /// <summary>The atomizer where the cab holds it whatever he asks, or null for the fireman's.</summary>
         public float? HeldAtomizer;
 
+        /// <summary>The superheater's elements hot enough that he cares for them shut off (superheater care on).</summary>
+        public bool SuperheaterHot;
+
         public float Glass => WaterMass / GlassMass;
         public SteamDraft Draft => new SteamDraft(BlowerSteam, 1f, 2f, SafetyValve);
         public float BlowerFlow => Draft.BlowerSteam(Pressure, Last.Blower);
@@ -99,6 +102,8 @@ namespace RealisticFiring.Core.Tests;
                 InjectorFullFeed = Injector.FullDelivery(Pressure),
                 InjectorLeast = Injector.Spec.LeastShare(Pressure),
                 Sand = Sand,
+                SuperheaterCareEnabled = SuperheaterHot,
+                SuperheaterHot = SuperheaterHot,
             });
             if (Last.Sand > 0f)
             {
@@ -206,6 +211,93 @@ namespace RealisticFiring.Core.Tests;
                          $"damper {engine.Last.Damper:F2}, blower {engine.Last.Blower:F2}, stack {engine.Fire.StackSmoke:F2}");
         Assert.True(engine.BlackTime < 15f, $"black for {engine.BlackTime:F0} s");
         Assert.True(drumming < 0.2f, $"drummed {drumming:P0}");
+    }
+
+    // Wilfstor's 2901 (Discord, 2026-11-28): shut off, the stack went black
+    // (with superheater care, the damper closed over a least fire), and the
+    // cap that cut the oil for it held the valve at its least for 15 s once
+    // the engineer opened up, then let it up half a percent a second; the
+    // pressure fell from 17.4 to 16.4 bar running light, and to 13.3 working.
+    private OilFootplate ShutOffAndOpenedUpHard(bool superheaterCare, Action<OilFootplate> each)
+    {
+        var engine = new OilFootplate(pressure: 19.5f);
+        engine.SafetyValve = 21.5f;
+        engine.EngineSteam = 4f;
+        engine.Run(300f);
+        engine.EngineSteam = 0f;
+        engine.SuperheaterHot = superheaterCare;
+        engine.Run(60f);
+        engine.SuperheaterHot = false;
+        engine.BlackTime = 0f;
+        engine.EngineSteam = 10f;
+        var opened = engine.Time;
+        engine.Run(120f, e =>
+        {
+            if (Math.Abs(e.Time - opened - 5f) < 0.5f * OilFootplate.Dt || Math.Abs(e.Time - opened - 15f) < 0.5f * OilFootplate.Dt)
+                output.WriteLine($"{e.Time - opened:F0} s open: valve {e.Last.FiringValve:F2}, pressure {e.Pressure:F2}, damper {e.Last.Damper:F2}, fire {(e.Fire.FireOn ? "on" : "out")}");
+            each(e);
+        });
+        return engine;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ShutOffAndOpenedUpHardHeOpensTheOilWithTheThrottle(bool superheaterCare)
+    {
+        float valveAt5 = 0f, valveAt15 = 0f, low = float.MaxValue;
+        var engine = ShutOffAndOpenedUpHard(superheaterCare, e =>
+        {
+            var open = e.Time - 360f;
+            if (open <= 5f)
+                valveAt5 = e.Last.FiringValve;
+            if (open <= 15f)
+                valveAt15 = e.Last.FiringValve;
+            low = Math.Min(low, e.Pressure);
+        });
+        var target = AutoOilFireman.PressureFor(FiremanMode.Road, engine.SafetyValve);
+        output.WriteLine($"superheater care {superheaterCare}: valve {valveAt5:F2} at 5 s, {valveAt15:F2} at 15 s; pressure low {low:F2} of {target:F2}, " +
+                         $"{engine.Pressure:F2} after 2 min; black {engine.BlackTime:F0} s");
+        Assert.True(engine.Fire.FireOn);
+        Assert.True(valveAt15 >= 0.4f, $"valve {valveAt15:F2} 15 s after opening up");
+        if (!superheaterCare)
+            Assert.True(valveAt5 >= 0.4f, $"valve {valveAt5:F2} 5 s after opening up");
+        Assert.True(low >= target - 1.5f, $"pressure fell to {low:F2}");
+        Assert.True(engine.BlackTime < 10f, $"black for {engine.BlackTime:F0} s");
+    }
+
+    [Fact]
+    public void HeldBackForSmokeHeOpensTheOilAsTheStackClearsAndKeepsTheDamperOpen()
+    {
+        // Working hard, a black stack (the player shutting the damper a
+        // moment) cuts the oil to its least; let go, the stack runs clear
+        // with the draft of a hard-worked engine. In game the valve sat at
+        // its least with the draft 539 % of the oil's need (the video) while
+        // he shut the damper for the clear stack.
+        var engine = new OilFootplate(pressure: 19.5f);
+        engine.SafetyValve = 21.5f;
+        engine.EngineSteam = 9f;
+        engine.Run(300f);
+        engine.HeldDamper = 0.02f;
+        engine.Run(20f);
+        var cut = engine.Last.FiringValve;
+        engine.HeldDamper = null;
+        float valveAt10 = 0f, leastDamper = 1f, low = float.MaxValue;
+        var released = engine.Time;
+        engine.Run(120f, e =>
+        {
+            if (e.Time - released <= 10f)
+                valveAt10 = e.Last.FiringValve;
+            leastDamper = Math.Min(leastDamper, e.Last.Damper);
+            low = Math.Min(low, e.Pressure);
+        });
+        output.WriteLine($"cut to {cut:F2}; valve {valveAt10:F2} 10 s after, damper down to {leastDamper:F2}, pressure low {low:F2}, " +
+                         $"{engine.Pressure:F2} after 2 min, valve {engine.Last.FiringValve:F2}");
+        Assert.True(cut < 0.2f, $"cut only to {cut:F2}");
+        Assert.True(valveAt10 >= 0.4f, $"valve {valveAt10:F2} 10 s after the stack cleared");
+        Assert.True(leastDamper >= 0.5f, $"damper shut to {leastDamper:F2} with the oil held back");
+        var target = AutoOilFireman.PressureFor(FiremanMode.Road, engine.SafetyValve);
+        Assert.True(low >= target - 2f, $"pressure fell to {low:F2}");
     }
 
     [Fact]
