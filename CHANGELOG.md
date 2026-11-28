@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.27.1 (2026-11-28)
+
+- Fixed the S282 oil burner not lighting from a burning rag: open the
+  peephole cover, then click the peephole with the rag in hand, or throw it
+  in. A rag thrown at the shut cover says so.
+- **Back to coal** for S282s converted to oil ($10,000) on the Upgrades
+  screen: for every S282 when the oil burner was bought for them all, or on
+  one engine's own page when it was bought for that engine. The stoker,
+  brick arch, over-fire jets and automatic fire door can be bought again
+  (any bought before are fitted again). The oil burner's $35,000 is not
+  refunded.
+- Buying the oil burner, or going back to coal, no longer needs a reload:
+  each S282 comes out of the shops where it stands, coupled to its train, as
+  soon as it is standing with nobody aboard. A notice says when, or what it
+  is waiting for. In multiplayer it still comes at the next load.
+- The S282's and 8F's blowdowns are gentler: wide open, a burst takes about
+  1.2 % of the glass a second, so three seconds open costs under 4 % of the
+  glass, not 6 % on the S282 and 13 % on the 8F.
+- Demonstrators and other engines you own now pay Realistic Firing's
+  environmental fees for dumping the ash pan outside a service area and
+  for heavy smoke in town. The game doesn't bill environmental fees on
+  engines you own, so the fee comes out of your wallet straight away, with
+  a notice saying what it was for and how much.
+
 ## 1.27.0 (2026-11-27)
 
 - **New: the S282 oil burner.** Buy **S282 oil burner** on the Upgrades

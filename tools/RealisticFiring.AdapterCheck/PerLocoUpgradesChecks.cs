@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.Serialization;
 using DV.Logic.Job;
 using DV.ServicePenalty.UI;
@@ -23,6 +24,7 @@ namespace RealisticFiring.AdapterCheck
             CheckLateCarGuidCabFittings(check);
             CheckOwnedEngines(check);
             CheckUpgradesScreenOwnedList(check);
+            CheckBackToCoal(check);
             CheckClientMirrorFittingsSection(check);
         }
 
@@ -407,6 +409,153 @@ namespace RealisticFiring.AdapterCheck
                 var b = (string)has.Invoke(null, new object[] { new OwnedLocomotive("guid-loco-b", "S060-012", "LocoS060"), s060 });
                 check(a == "3/10 fitted" && b == "1/6 fitted",
                     $"the owned list shows each engine's upgrades fitted of those it can take (S282 {a}, S060 {b})");
+            }
+            finally
+            {
+                Fittings.ClearLocalForTests();
+                Fittings.InCareerOverride = prevInCareer;
+                Main.Settings = prevSettings;
+            }
+        }
+
+        private static void CheckBackToCoal(Action<bool, string> check)
+        {
+            // The save: the oil key leaves that engine's record, its other keys and unknown ones stay; an emptied record goes.
+            var record = new JObject
+            {
+                ["sniftingValves"] = true,
+                ["locomotives"] = new JObject
+                {
+                    ["guid-oil-a"] = new JObject { ["s282OilBurner"] = true, ["s282Stoker"] = true, ["futureKey"] = 7 },
+                    ["guid-oil-b"] = new JObject { ["s282OilBurner"] = true },
+                    ["guid-oil-c"] = new JObject { ["s282OilBurner"] = true },
+                },
+            };
+            var ledger = new UpgradeLedger();
+            Fittings.ReadJson(record, ledger);
+            var revertedA = ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, "guid-oil-a");
+            var revertedB = ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, "guid-oil-b");
+            var saved = Fittings.WriteJson(record, ledger);
+            var locos = saved["locomotives"] as JObject;
+            var reloaded = new UpgradeLedger();
+            Fittings.ReadJson(saved, reloaded);
+            check(revertedA && revertedB && locos != null
+                  && locos["guid-oil-a"]?["s282OilBurner"] == null && locos["guid-oil-a"]?["s282Stoker"]?.Value<bool>() == true
+                  && locos["guid-oil-a"]?["futureKey"]?.Value<int>() == 7
+                  && locos["guid-oil-b"] == null && locos["guid-oil-c"]?["s282OilBurner"]?.Value<bool>() == true
+                  && saved["sniftingValves"]?.Value<bool>() == true
+                  && reloaded.LocomotiveBought["guid-oil-a"] == UpgradeMask.S282Stoker
+                  && !reloaded.LocomotiveBought.ContainsKey("guid-oil-b")
+                  && reloaded.LocomotiveBought["guid-oil-c"] == UpgradeMask.S282OilBurner,
+                "Back to coal takes the oil key out of that engine's saved record alone, keeping its other and unknown keys, and drops a record left empty");
+
+            // Fleet-wide: the fleet's oil key leaves the record's top, its other and unknown keys and the locomotives' records stay.
+            var fleetRecord = new JObject
+            {
+                ["s282OilBurner"] = true,
+                ["brickArch"] = true,
+                ["futureFleetKey"] = "x",
+                ["locomotives"] = new JObject { ["guid-oil-e"] = new JObject { ["s282OilBurner"] = true } },
+            };
+            var fleetLedger = new UpgradeLedger();
+            Fittings.ReadJson(fleetRecord, fleetLedger);
+            var fleetReverted = fleetLedger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide);
+            var fleetSaved = Fittings.WriteJson(fleetRecord, fleetLedger);
+            var fleetReloaded = new UpgradeLedger();
+            Fittings.ReadJson(fleetSaved, fleetReloaded);
+            check(fleetReverted && fleetSaved["s282OilBurner"] == null && fleetSaved["brickArch"]?.Value<bool>() == true
+                  && fleetSaved["futureFleetKey"]?.Value<string>() == "x"
+                  && fleetSaved["locomotives"]?["guid-oil-e"]?["s282OilBurner"]?.Value<bool>() == true
+                  && fleetReloaded.FleetBought == UpgradeMask.BrickArch
+                  && fleetReloaded.LocomotiveBought["guid-oil-e"] == UpgradeMask.S282OilBurner,
+                "fleet-wide Back to coal takes the oil key out of the record's fleet-wide keys alone, keeping its other and unknown keys and each locomotive's own purchases");
+
+            // The last purchase in a save taken back still reaches the save.
+            var only = new JObject { ["locomotives"] = new JObject { ["guid-oil-d"] = new JObject { ["s282OilBurner"] = true } } };
+            var onlyLedger = new UpgradeLedger();
+            Fittings.ReadJson(only, onlyLedger);
+            onlyLedger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, "guid-oil-d");
+            var onlySaved = Fittings.WriteJson(only, onlyLedger);
+            check(!onlyLedger.HasAnyBought && onlySaved != null && onlySaved["locomotives"] == null,
+                "a save whose only purchase was one engine's oil burner is written without it once Back to coal is bought");
+
+            // The page: offered on a converted engine's own page under Buy in career, at $10,000; not on the fleet's, nor under the menu's other rules.
+            var prevSettings = Main.Settings;
+            var prevInCareer = Fittings.InCareerOverride;
+            try
+            {
+                Fittings.ClearHost();
+                Fittings.InCareerOverride = true;
+                Main.Settings = new Settings { UpgradeScope = UpgradeScope.PerLocomotive, S282OilBurner = UpgradeRule.BuyInCareer };
+                var oilCar = MakeCar("LocoS282A", "L-071", "guid-oil-page");
+                var coalCar = MakeCar("LocoS282A", "L-072", "guid-coal-page");
+                Fittings.LoadLocalForTests(UpgradeMask.None, new[]
+                {
+                    new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282OilBurner | UpgradeMask.S282Stoker),
+                });
+                var row = UpgradesScreen.BackToCoal;
+                var offered = row.ShownFor(oilCar) && row.CanBuyFor(oilCar) && row.ValueFor(oilCar) == "$10,000"
+                              && row.Price == 10_000 && !row.IsFittedFor(oilCar) && !row.IsBoughtFor(oilCar)
+                              && !row.ShownFor(coalCar) && !row.ShownFor(null) && !row.CanBuyFor(null)
+                              && UpgradesScreen.All.Count(u => u.Reverts) == 1
+                              && Array.IndexOf(UpgradesScreen.All, row) == Array.IndexOf(UpgradesScreen.All, UpgradesScreen.OilBurner) + 1
+                              && UpgradesScreen.Stoker.NotFor(oilCar) != null && !UpgradesScreen.OilBurner.CanBuyFor(oilCar);
+                Main.Settings.S282OilBurner = UpgradeRule.AlwaysFitted;
+                var always = !row.ShownFor(oilCar) && !row.CanBuyFor(oilCar) && row.StandingFor(oilCar, "L-071").Contains("always fitted");
+                Main.Settings.S282OilBurner = UpgradeRule.NeverFitted;
+                var never = !row.ShownFor(oilCar) && !row.CanBuyFor(oilCar);
+                Main.Settings.S282OilBurner = UpgradeRule.BuyInCareer;
+                Fittings.InCareerOverride = false;
+                var sandbox = !row.ShownFor(oilCar);
+                Fittings.InCareerOverride = true;
+                Main.Settings.UpgradeScope = UpgradeScope.FleetWide;
+                var fleet = !row.ShownFor(oilCar);
+                Main.Settings.UpgradeScope = UpgradeScope.PerLocomotive;
+
+                // Taken back: coal again, its oil for sale at $35,000, and the row gone.
+                Fittings.LoadLocalForTests(UpgradeMask.None, new[]
+                {
+                    new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282Stoker),
+                });
+                var after = !row.ShownFor(oilCar) && UpgradesScreen.OilBurner.CanBuyFor(oilCar) && UpgradesScreen.OilBurner.Price == 35_000
+                            && !S282OilConversion.ConvertedNow(oilCar) && Fittings.HasStoker(oilCar);
+
+                // Oil bought for every S282 can't be taken back by one.
+                Fittings.LoadLocalForTests(UpgradeMask.S282OilBurner, new[]
+                {
+                    new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282OilBurner),
+                });
+                var fleetBought = !row.ShownFor(oilCar) && row.StandingFor(oilCar, "L-071").Contains("every S282");
+
+                check(offered && always && never && sandbox && fleet && after && fleetBought,
+                    "Back to coal is on a converted S282's own page after its oil burner, at $10,000, never counted as fitted; " +
+                    "not on a coal engine's page, nor under Always or Never fitted, in sandbox, on the fleet-wide list for oil bought only per locomotive, or per locomotive for oil bought for every S282; " +
+                    "taken back, the engine is coal again with its stoker, and its oil burner is for sale again");
+
+                Main.Settings.UpgradeScope = UpgradeScope.FleetWide;
+                Fittings.LoadLocalForTests(UpgradeMask.S282OilBurner, new[]
+                {
+                    new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282OilBurner),
+                });
+                var fleetOffered = row.ShownFor(null) && row.CanBuyFor(null) && row.ValueFor(null) == "$10,000" && row.StandingFor(null, null) == "$10,000."
+                                   && !row.Bought() && !row.Fitted() && UpgradesScreen.OilBurner.Bought() && !UpgradesScreen.OilBurner.CanBuyFor(null)
+                                   && UpgradesScreen.Stoker.NotFor(null) != null && !UpgradesScreen.Stoker.CanBuyFor(null);
+                Main.Settings.S282OilBurner = UpgradeRule.AlwaysFitted;
+                var fleetAlways = !row.ShownFor(null) && !row.CanBuyFor(null);
+                Main.Settings.S282OilBurner = UpgradeRule.BuyInCareer;
+                // Taken back for the fleet: the stoker and the oil burner for sale again; the engine's own purchase stays for per locomotive.
+                Fittings.LoadLocalForTests(UpgradeMask.None, new[]
+                {
+                    new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282OilBurner),
+                });
+                var fleetAfter = !row.ShownFor(null) && UpgradesScreen.OilBurner.CanBuyFor(null) && UpgradesScreen.Stoker.NotFor(null) == null
+                                 && UpgradesScreen.Stoker.CanBuyFor(null) && !Fittings.OilBurner && !S282OilConversion.ConvertedNow(oilCar)
+                                 && row.StandingFor(null, null).Contains("no oil burner bought");
+                Main.Settings.UpgradeScope = UpgradeScope.PerLocomotive;
+                var ownAgain = row.ShownFor(oilCar) && S282OilConversion.ConvertedNow(oilCar);
+                check(fleetOffered && fleetAlways && fleetAfter && ownAgain,
+                    "fleet-wide, Back to coal is on the fleet's list at $10,000 for oil bought for every S282 (not under Always fitted); " +
+                    "taken back, the S282s are coal, the stoker and the oil burner are for sale again, and an engine's own purchase per locomotive stays for that scope");
             }
             finally
             {

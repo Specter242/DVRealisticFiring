@@ -154,6 +154,8 @@ namespace RealisticFiring
             catch (System.Exception e) { Faults.Report("the S282's oil tender", null, e); }
             try { Visuals.S282OilCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the S282's oil burner cab", null, e); }
+            try { Upgrades.S282LiveConversion.Tick(); }
+            catch (System.Exception e) { Faults.Report("the S282's conversion where it stands", null, e); }
             try { Visuals.OilFlareback.Update(); }
             catch (System.Exception e) { Faults.Report("the oil flareback", null, e); }
             try { Visuals.JetBlowback.Update(); }

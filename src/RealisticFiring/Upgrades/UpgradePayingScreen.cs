@@ -93,7 +93,9 @@ namespace RealisticFiring.Upgrades
                     upgrade.BuyFor(targetCar);
                     var idForLog = quotedScope == UpgradeScope.PerLocomotive ? targetId : null;
                     var who = !string.IsNullOrEmpty(idForLog) ? idForLog : upgrade.Engines;
-                    Main.Mod?.Logger.Log($"Bought the {upgrade.Name} upgrade for {Dollars(upgrade.Price)}: {who} has it now");
+                    Main.Mod?.Logger.Log(upgrade.Reverts
+                        ? $"Bought {upgrade.Name} for {Dollars(upgrade.Price)}: {who} no longer has its {upgrade.Flag}"
+                        : $"Bought the {upgrade.Name} upgrade for {Dollars(upgrade.Price)}: {who} has it now");
                     UpgradesMenu.ShowInfo(info, list, upgrade.Name, upgrade.ConfirmationFor(idForLog));
                     kiosk.SetActiveDisplay(info);
                     break;

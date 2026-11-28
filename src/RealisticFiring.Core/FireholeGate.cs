@@ -108,6 +108,22 @@ namespace RealisticFiring.Core
             new FireholeGate(middle - width / 2f, middle + width / 2f, foot, foot + height, plane,
                 boxMinX, boxMaxX, boxMinY, boxMaxY, Math.Max(boxMaxZ, plane + depth + 0.01f)) { StrayDepth = depth };
 
+ public const float PeepholeReach = 0.08f;
+
+        /// <summary>
+        /// A peephole fitted on its cab (<paramref name="middleX"/>,
+        /// <paramref name="middleY"/>, <paramref name="halfSize"/> to each
+        /// edge), judged for what is pushed in through it: the hole widened
+        /// by <see cref="PeepholeReach"/> each side. The frame of colliders
+        /// round the real peephole still stops what misses it.
+        /// </summary>
+        public static FireholeGate Peephole(float middleX, float middleY, float halfSize, float plane, float depth,
+            float boxMinX, float boxMaxX, float boxMinY, float boxMaxY, float boxMaxZ)
+        {
+            var half = Math.Max(0f, halfSize) + PeepholeReach;
+            return Fitted(middleX, middleY - half, 2f * half, 2f * half, plane, depth, boxMinX, boxMaxX, boxMinY, boxMaxY, boxMaxZ);
+        }
+
         /// <summary>
         /// How far behind the door plane a piece must be, not having come
         /// through the hole, to count as gone through a wall, m: 0 for a

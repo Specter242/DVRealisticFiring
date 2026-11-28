@@ -61,8 +61,16 @@ namespace RealisticFiring.Items
             if (useTarget == null) return false;
             foreach (var candidate in active)
                 if (candidate != null && candidate.ready && candidate.target == useTarget) { intake = candidate; return true; }
+            var peephole = useTarget.GetComponent<Visuals.FlueSandTarget>();
+            var car = peephole != null ? peephole.Car : null;
+            if (car == null) return false;
+            foreach (var candidate in active)
+                if (candidate != null && candidate.ready && candidate.Car == car) { intake = candidate; return true; }
             return false;
         }
+
+        /// <summary>The fire is an oil burner's, lit through its peephole.</summary>
+        internal bool OilBurner => RealisticOilFirebox.TryGet(Car, out _);
 
         // The firehole: found again only when the cab interior loads or changes.
         private void Refresh()
@@ -102,17 +110,22 @@ namespace RealisticFiring.Items
                 var max = Vector3.Max(new Vector3(volume.max.x, volume.max.y, plane), new Vector3(grate.max.x, hole.max.y + 0.6f, grate.max.z + 0.1f));
                 volume.SetMinMax(min, max);
             }
-            gate = fitted
+            // An oil burner's peephole is narrower than the rag pushed in through it: judged widened by the rag's reach.
+            gate = fitted && opening.Peephole
+                ? FireholeGate.Peephole(hole.center.x, hole.center.y, Mathf.Min(hole.extents.x, hole.extents.y), plane, FittedFrameDepth,
+                    volume.min.x, volume.max.x, volume.min.y, volume.max.y, volume.max.z)
+                : fitted
                 ? FireholeGate.Fitted(hole.center.x, hole.min.y, hole.size.x, hole.size.y, plane, FittedFrameDepth,
                     volume.min.x, volume.max.x, volume.min.y, volume.max.y, volume.max.z)
                 : new FireholeGate(hole.min.x, hole.max.x, hole.min.y, hole.max.y, plane,
                     volume.min.x, volume.max.x, volume.min.y, volume.max.y, volume.max.z);
             if (survey.Open != null) gate.SetAperture(survey.Open, SurveyColumns, SurveyRows);
-            DoorwaySource = fitted ? "fitted firehole" : survey.Open != null ? "surveyed backhead" : "door target's outline";
+            DoorwaySource = fitted && opening.Peephole ? "peephole" : fitted ? "fitted firehole" : survey.Open != null ? "surveyed backhead" : "door target's outline";
             if (fitted) BuildFrame(loaded, hole, plane);
             Main.Mod?.Logger.Log($"{Car.ID} ({Car.carLivery?.id}): wood and rags go in through the {DoorwaySource}: " +
                                  $"x {hole.min.x:F2} to {hole.max.x:F2}, y {hole.min.y:F2} to {hole.max.y:F2}, plane z {plane:F2} m in the car frame" +
-                                 (fitted ? $", its frame {FittedFrameDepth:F2} m deep" : ""));
+                                 (fitted ? $", its frame {FittedFrameDepth:F2} m deep" : "") +
+                                 (fitted && opening.Peephole ? $", a rag taken {FireholeGate.PeepholeReach * 100f:F0} cm past its edge" : ""));
             lighting = target.GetComponent<FireboxLighting>();
             ready = true;
         }
@@ -417,12 +430,26 @@ namespace RealisticFiring.Items
             var flight = Frame.InverseTransformVector(item.LastVelocity - carVelocity);
             var gravity = Frame.InverseTransformVector(Physics.gravity).y;
             gate.Opening = DoorOpening < PhysicalOpening ? 0f : DoorOpening;
-            if (!gate.StrikesDoorway(Point(local), Point(flight), gravity)) return false;
-            Resolve(item, FireholeEntry.Through, local, flight);
-            return true;
+            if (gate.StrikesDoorway(Point(local), Point(flight), gravity))
+            {
+                Resolve(item, FireholeEntry.Through, local, flight);
+                return true;
+            }
+            if (gate.Opening > 0f) return false;
+            // Thrown at the shut door or peephole cover: it stays in the cab, and says why.
+            gate.Opening = 1f;
+            var atDoor = gate.StrikesDoorway(Point(local), Point(flight), gravity);
+            gate.Opening = 0f;
+            if (atDoor && Time.time >= nextShutNotice)
+            {
+                nextShutNotice = Time.time + 3f;
+                FireController.Announce(OilBurner ? "The peephole is shut." : "The fire door is shut.");
+            }
+            return false;
         }
 
         private static CarPoint Point(Vector3 v) => new CarPoint(v.x, v.y, v.z);
+        private float nextShutNotice;
 
         // A piece just let go: in the box only if the hand reached in
         // through the hole. The local player's own eye shows the reach; for
@@ -456,7 +483,7 @@ namespace RealisticFiring.Items
                     return false;
                 case FireholeEntry.Stray:
                     // Through a wall or a shut door: it never reached the fire. Back into the cab.
-                    Eject(item, DoorOpening < PhysicalOpening ? "The fire door is shut" : null);
+                    Eject(item, DoorOpening < PhysicalOpening ? OilBurner ? "The peephole is shut" : "The fire door is shut" : null);
                     return true;
             }
             var zone = LandingZone(item, local, flight);

@@ -24,6 +24,9 @@ namespace RealisticFiring.Sim
     {
         internal SmokeFees SmokeFees { get; } = new SmokeFees();
 
+        /// <summary>Town smoke's fee: on the stock meter, or the wallet on an owned engine.</summary>
+        internal OwnedEngineFees Fees { get; }
+
         private const string BrickSaveKey = "rfBrick";
         private const string OilTemperatureSaveKey = "rfOilTemp";
         private const string FlueSootSaveKey = "rfFlueSoot";
@@ -100,6 +103,8 @@ namespace RealisticFiring.Sim
             : base(fDef.ID)
         {
             Car = car;
+            Fees = new OwnedEngineFees(car);
+            SmokeFees.Fees = Fees;
             blankedDoor = S282OilConversion.IsOil(car);
             startupMaxPressure = fDef.startupMaxPressure;
             Model = new OilFire(new FireboxParameters(
@@ -360,6 +365,7 @@ namespace RealisticFiring.Sim
             smokeDensityReadOut.Value = StackDarkness;
             SmokeFees.Tick(delta, coalEnvDamage, Car, SmokeNuisance.OilSmoke(Model), Model.FireOn && Model.BurnRate > 0f,
                 boilerPressure.Value < startupMaxPressure && Mathf.Abs(forwardSpeed.Value) < 1f);
+            Fees.Tick(delta);
             combustionRateNormalizedReadOut.Value = Model.CombustionRateNormalized;
             temperatureReadOut.Value = Model.Temperature;
             oxygenAvailabilityReadOut.Value = Model.FireOn ? Mathf.Clamp01(Model.ExcessAir / OilFire.BestExcessAir) : 1f;

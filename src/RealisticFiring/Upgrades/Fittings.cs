@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using DV.UserManagement;
 using DV.Utils;
 using HarmonyLib;
@@ -615,6 +616,36 @@ namespace RealisticFiring.Upgrades
             Changed();
         }
 
+        /// <summary>
+        /// Whether the purchase of <paramref name="upgrade"/>, an alternative, can be undone now
+        /// under the current scope (<see cref="UpgradeLedger.CanRevert"/>): the fleet's fleet-wide,
+        /// <paramref name="car"/>'s own per locomotive. The S282's Back to coal. Never on a
+        /// Multiplayer client: the host buys.
+        /// </summary>
+        public static bool CanRevert(UpgradeMask upgrade, TrainCar car)
+        {
+            if (HostPerLocomotive.HasValue || HasAnyHostFleetOverride)
+                return false;
+            Read();
+            var scope = Main.Settings?.UpgradeScope ?? UpgradeScope.FleetWide;
+            return Ledger.CanRevert(upgrade, CurrentRules().RuleFor(upgrade), scope, InCareer, CarGuidOf(car));
+        }
+
+        /// <summary>
+        /// Takes <paramref name="upgrade"/> back under the current scope (the fleet's purchase
+        /// fleet-wide, <paramref name="car"/>'s own per locomotive; <see cref="UpgradeLedger.Revert"/>),
+        /// and out of the save's record. Nothing is refunded; bought again, it is paid for again.
+        /// </summary>
+        public static bool Revert(UpgradeMask upgrade, TrainCar car)
+        {
+            var scope = Main.Settings?.UpgradeScope ?? UpgradeScope.FleetWide;
+            if (!CanRevert(upgrade, car) || !Ledger.Revert(upgrade, scope, CarGuidOf(car)))
+                return false;
+            Write(SingletonBehaviour<SaveGameManager>.Instance?.data);
+            Changed();
+            return true;
+        }
+
         /// <summary>Buys the arch fleet-wide: every engine has it from now on, and the save keeps it.</summary>
         public static void BuyArch() => Buy(UpgradeId.BrickArch);
 
@@ -686,23 +717,53 @@ namespace RealisticFiring.Upgrades
             target.Load(fleet, perLoco);
         }
 
-        /// <summary>Merges fleet-wide and per-locomotive upgrades from <paramref name="source"/> into <paramref name="existing"/>, keeping unknown keys.</summary>
+        /// <summary>
+        /// Merges fleet-wide and per-locomotive upgrades from <paramref name="source"/> into
+        /// <paramref name="existing"/>, keeping unknown keys. The fleet's and each locomotive's
+        /// known keys follow the ledger, so one taken back (the S282's Back to coal) leaves the
+        /// record; a locomotive's record left with nothing goes. An older version reads a key that
+        /// is gone as not bought.
+        /// </summary>
         internal static JObject WriteJson(JObject existing, UpgradeLedger source)
         {
-            if (source == null || !source.HasAnyBought)
+            if (source == null || (!source.HasAnyBought && existing == null))
                 return existing;
             var record = existing != null ? (JObject)existing.DeepClone() : new JObject();
+            foreach (var (flag, key) in UpgradeKeys.All)
+                if ((source.FleetBought & flag) != flag)
+                    record.Remove(key);
             WriteMask(record, source.FleetBought);
+            var locos = record[UpgradeKeys.Locomotives] as JObject;
+            if (locos != null)
+            {
+                foreach (var prop in locos.Properties().ToList())
+                {
+                    if (!(prop.Value is JObject entry))
+                        continue;
+                    source.LocomotiveBought.TryGetValue(prop.Name.Trim(), out var bought);
+                    foreach (var (flag, key) in UpgradeKeys.All)
+                        if ((bought & flag) != flag)
+                            entry.Remove(key);
+                    if (!entry.HasValues)
+                        prop.Remove();
+                }
+            }
             if (source.LocomotiveBought.Count > 0)
             {
-                var locos = record[UpgradeKeys.Locomotives] as JObject ?? new JObject();
+                locos = locos ?? new JObject();
                 foreach (var pair in source.LocomotiveBought)
                 {
                     var entry = locos[pair.Key] as JObject ?? new JObject();
                     WriteMask(entry, pair.Value);
                     locos[pair.Key] = entry;
                 }
-                record[UpgradeKeys.Locomotives] = locos;
+            }
+            if (locos != null)
+            {
+                if (locos.HasValues)
+                    record[UpgradeKeys.Locomotives] = locos;
+                else
+                    record.Remove(UpgradeKeys.Locomotives);
             }
             return record;
         }
@@ -760,7 +821,7 @@ namespace RealisticFiring.Upgrades
         // doesn't know are kept.
         private static void Write(SaveGameData data)
         {
-            if (data == null || !Ledger.HasAnyBought)
+            if (data == null || (!Ledger.HasAnyBought && data.GetJObject(SaveKey) == null))
                 return;
             var written = WriteJson(data.GetJObject(SaveKey), Ledger);
             if (written != null)

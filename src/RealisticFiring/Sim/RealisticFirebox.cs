@@ -101,6 +101,8 @@ namespace RealisticFiring.Sim
             : base(fDef.ID)
         {
             Car = car;
+            Fees = new OwnedEngineFees(car);
+            SmokeFees.Fees = Fees;
             startupMaxPressure = fDef.startupMaxPressure;
             Model = new FireModel(new FireboxParameters(
                 fDef.maxCoalCapacity,
@@ -175,6 +177,9 @@ namespace RealisticFiring.Sim
         public FireboxSmoke Smoke { get; } = new FireboxSmoke();
 
         internal SmokeFees SmokeFees { get; } = new SmokeFees();
+
+        /// <summary>The ash dump's and town smoke's fees: on the stock meter, or the wallet on an owned engine.</summary>
+        internal OwnedEngineFees Fees { get; }
 
         /// <summary>
         /// Each livery's grate slope, in degrees, as measured from its coal
@@ -661,6 +666,7 @@ namespace RealisticFiring.Sim
             Smoke.Step(delta, Model);
             SmokeFees.Tick(delta, coalEnvDamage, Car, SmokeNuisance.CoalSmoke(Model), Model.FireOn && Model.ConsumptionRate > 0f,
                 boilerPressure.Value < startupMaxPressure && Mathf.Abs(forwardSpeed.Value) < 1f);
+            Fees.Tick(delta);
 
             fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
             heatReadOut.Value = Model.Heat;
@@ -862,7 +868,9 @@ namespace RealisticFiring.Sim
         /// <summary>
         /// Emptying outside a servicing track adds the ash actually let out
         /// to the game's coal environmental meter. Its normal debt, payment,
-        /// and coalEnvDmg save path then handle the charge.
+        /// and coalEnvDmg save path then handle the charge. On an owned
+        /// engine, whose environmental fee the game ignores, it is paid from
+        /// the wallet instead (<see cref="OwnedEngineFees"/>).
         /// </summary>
         internal void EmptyAshpan(float opening, float delta, bool atServiceTrack)
         {
@@ -870,7 +878,7 @@ namespace RealisticFiring.Sim
                 return;
             var emptied = Model.OpenAshpan(opening, delta);
             if (!atServiceTrack && emptied > 0f)
-                coalEnvDamage.Value += emptied;
+                Fees.AddUnits(PenaltyFee.AshDump, emptied, coalEnvDamage);
         }
 
         private void Shake(ShakeStroke stroke)

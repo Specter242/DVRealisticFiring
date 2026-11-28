@@ -314,4 +314,29 @@ public class FittedFireholeGateTests
         Assert.Equal(0f, gate.StrayDepth);
         Assert.Equal(FireholeEntry.Stray, gate.Classify(P(0.45f, 1.9f, -0.03f), P(0.45f, 1.9f, 0.03f)));
     }
+
+    // The S282 oil burner's peephole as logged in game: 8 cm across about
+    // (0, 1.95), its plane at z 0.05, a frame 0.15 m deep.
+    private static FireholeGate OilPeephole() => FireholeGate.Peephole(0f, 1.95f, 0.04f, 0.05f, 0.15f,
+        -0.6f, 0.6f, 1.2f, 2.6f, 2.5f);
+
+    [Fact] public void ARagThrownAtTheOilPeepholeGoesIn()
+    {
+        var peep = OilPeephole();
+        // Judged by its middle alone, kept 3 cm off each edge, the 8 cm hole left a 2 cm window: a rag 5 cm off
+        // its middle struck the frame and stayed in the cab.
+        var bare = FireholeGate.Fitted(0f, 1.91f, 0.08f, 0.08f, 0.05f, 0.15f, -0.6f, 0.6f, 1.2f, 2.6f, 2.5f);
+        Assert.False(bare.StrikesDoorway(P(0.05f, 1.97f, -0.02f), P(0f, 0f, 3f)));
+        // Its cloth reaching the open peephole, it goes in.
+        Assert.True(peep.StrikesDoorway(P(0.05f, 1.97f, -0.02f), P(0f, 0f, 3f)));
+        Assert.True(peep.StrikesDoorway(P(-0.06f, 1.90f, -0.02f), P(0f, 0f, 3f)));
+        Assert.True(peep.AimsThrough(P(0f, 2.25f, -0.6f), P(0.05f, 1.75f, 0.6f), out _));
+        Assert.False(bare.AimsThrough(P(0f, 2.25f, -0.6f), P(0.05f, 1.75f, 0.6f), out _));
+        // Thrown at the blank plate well away from it, it does not.
+        Assert.False(peep.StrikesDoorway(P(0.15f, 1.95f, -0.02f), P(0f, 0f, 3f)));
+        Assert.False(peep.StrikesDoorway(P(0f, 2.12f, -0.02f), P(0f, 0f, 3f)));
+        // Nor with the peephole's cover shut.
+        peep.Opening = 0f;
+        Assert.False(peep.StrikesDoorway(P(0f, 1.95f, -0.02f), P(0f, 0f, 3f)));
+    }
 }

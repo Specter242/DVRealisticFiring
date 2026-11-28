@@ -316,6 +316,15 @@ namespace RealisticFiring.Sim
             }
         }
 
+ internal static float? FitBlowdown(Boiler boiler, string livery)
+        {
+            if (boiler == null || !LocomotiveProfiles.TryGet(livery, out var profile) || !(profile.Blowdown is BlowdownSpec spec))
+                return null;
+            var maker = MaxBlowdownRate(boiler);
+            MaxBlowdownRate(boiler) = spec.Rate;
+            return maker;
+        }
+
         internal static Guard GuardFor(string livery) =>
             LocomotiveProfiles.TryGet(livery, out var profile) ? profile.LowWaterGuard
             : MakerFitRegistry.TryGetLowWaterGuard(livery, out var maker) ? maker
@@ -342,6 +351,7 @@ namespace RealisticFiring.Sim
             var notes = new List<string>();
             foreach (var boiler in boilers)
             {
+                var maker = FitBlowdown(boiler, livery);
                 var rig = new BoilerWaterRig(car, boiler, engine, guard);
                 ByBoiler[boiler] = rig;
                 if (car != null)
@@ -356,7 +366,7 @@ namespace RealisticFiring.Sim
                 var vessel = Vessel(boiler);
                 notes.Add($"boiler water on '{boiler.id}': {(vessel != null ? vessel.mass : 0f):F0} kg in {TotalVolume(boiler):F0} L, " +
                           $"crown sheet at {CrownSheetLevel(boiler):F2}, outlet at {boiler.steamOutletNormalizedWaterLevel:F2}, " +
-                          $"blowdown {MaxBlowdownRate(boiler):F0} kg/s, throttle {(engine != null ? engine.maxFlowReadOut.Value : 0f):F1} kg/s, " +
+                          $"blowdown {MaxBlowdownRate(boiler):F0} kg/s{(maker is float m ? $" (the maker's {m:F0})" : "")}, throttle {(engine != null ? engine.maxFlowReadOut.Value : 0f):F1} kg/s, " +
                           (guard == Guard.FusiblePlug ? "fusible plug" : guard == Guard.LowWaterAlarm ? "low-water alarm" : "no low-water guard"));
             }
             return string.Join("; ", notes);

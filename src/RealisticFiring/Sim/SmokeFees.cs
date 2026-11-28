@@ -18,6 +18,13 @@ namespace RealisticFiring.Sim
         internal const string ChargeNotice = "Continued heavy smoke in a populated area is adding an environmental fee. Clear the stack to stop it.";
         internal SmokeNuisance Model { get; } = new SmokeNuisance();
 
+        /// <summary>
+        /// The engine's penalty fees, which send the smoke's fee to the
+        /// wallet on an engine whose environmental fee the game ignores; null
+        /// keeps it on the stock meter.
+        /// </summary>
+        internal OwnedEngineFees Fees { get; set; }
+
         private TrackID lastTrack;
         private SmokeDistrict district;
         private TrackID lastLightUpTrack;
@@ -97,13 +104,20 @@ namespace RealisticFiring.Sim
                 || float.IsNaN(meter.Value) || float.IsInfinity(meter.Value))) return default;
             var before = Model.State;
             var flow = Model.Step(seconds, place, soot, burning, exempt);
-            if (flow.Fee > 0 && !Apply(meter, flow.Fee, unitPrice))
+            if (flow.Fee > 0 && !Bill(meter, flow.Fee, unitPrice))
             {
                 Model.Restore(before);
                 return default;
             }
             return flow;
         }
+
+        // On an owned engine in a career, the same units at the price an ordinary engine pays, from the wallet;
+        // otherwise on the stock meter.
+        private bool Bill(Port meter, double fee, float unitPrice) =>
+            Fees != null && Fees.Route == PenaltyRoute.Wallet
+                ? PriceValid(unitPrice) && Fees.AddUnits(PenaltyFee.TownSmoke, fee / unitPrice, meter)
+                : Apply(meter, fee, unitPrice);
 
         // Base-price dollars become the same resource units the stock
         // environmental ledger already uses. Its difficulty modifier,

@@ -278,6 +278,56 @@ namespace RealisticFiring.Core
             return true;
         }
 
+        /// <summary>Whether <paramref name="upgrade"/> is in <paramref name="carGuid"/>'s own per-locomotive record (not the fleet's).</summary>
+        public bool BoughtForLocomotive(UpgradeMask upgrade, string carGuid)
+        {
+            var key = NormalizeGuid(carGuid);
+            return upgrade != UpgradeMask.None && key != null
+                   && locomotiveBought.TryGetValue(key, out var mask) && (mask & upgrade) == upgrade;
+        }
+
+ public bool CanRevert(UpgradeMask upgrade, FittingRule rule, UpgradeScope scope, bool inCareer, string carGuid)
+        {
+            var flags = upgrade & UpgradeMask.All;
+            if (flags == UpgradeMask.None || (flags & ~UpgradeKeys.Alternatives) != UpgradeMask.None
+                || rule != FittingRule.BuyInCareer || !inCareer)
+                return false;
+            return scope == UpgradeScope.FleetWide
+                ? (FleetBought & flags) == flags
+                : (FleetBought & flags) == UpgradeMask.None && BoughtForLocomotive(flags, carGuid);
+        }
+
+        /// <summary>
+        /// Takes <paramref name="upgrade"/> back (see <see cref="CanRevert"/>):
+        /// fleet-wide, out of the fleet's purchases; per locomotive, out of
+        /// <paramref name="carGuid"/>'s own record, dropping the record when
+        /// nothing is left in it. The other scope's purchases stay. Bought again
+        /// later, it is a new purchase. Only alternatives are taken back. Returns
+        /// true if the ledger changed.
+        /// </summary>
+        public bool Revert(UpgradeMask upgrade, UpgradeScope scope, string carGuid = null)
+        {
+            var flags = upgrade & UpgradeMask.All;
+            if (flags == UpgradeMask.None || (flags & ~UpgradeKeys.Alternatives) != UpgradeMask.None)
+                return false;
+            if (scope == UpgradeScope.FleetWide)
+            {
+                if ((FleetBought & flags) == UpgradeMask.None)
+                    return false;
+                FleetBought &= ~flags;
+                return true;
+            }
+            var key = NormalizeGuid(carGuid);
+            if (key == null || !locomotiveBought.TryGetValue(key, out var current) || (current & flags) == UpgradeMask.None)
+                return false;
+            var left = current & ~flags;
+            if (left == UpgradeMask.None)
+                locomotiveBought.Remove(key);
+            else
+                locomotiveBought[key] = left;
+            return true;
+        }
+
         /// <summary>Evaluates a single fitting rule without cross-upgrade prerequisites.</summary>
         public static bool Allowed(FittingRule rule, bool inCareer, bool bought) => Allowed(rule, inCareer, bought, alternative: false);
 

@@ -81,6 +81,32 @@ namespace RealisticFiring.AdapterCheck
                   && !SafetyValveFit.TryGetFit("GWI40xx", out _),
                 "SafetyValveFit resolves lifts and capacities from LocomotiveProfiles");
 
+            // Blowdown rates (tracker item 79): only the S282 and the 8F are fitted, each in the 1 to 1.5 %-a-second band.
+            var blowdowns = LocomotiveProfiles.All.Where(p => p.Blowdown.HasValue).ToList();
+            check(blowdowns.Select(p => p.Id).OrderBy(id => id).SequenceEqual(new[] { "LocoS282A", "em_lms_8f_loc_black" }.OrderBy(id => id))
+                  && LocomotiveProfiles.For("LocoS282A").Blowdown?.Rate == 60f
+                  && LocomotiveProfiles.For("em_lms_8f_loc_grey").Blowdown?.Rate == 30f
+                  && blowdowns.All(p => BlowdownSizing.InBand(p.Blowdown.Value.Rate, p.Blowdown.Value.CabGlassMass)),
+                "only the S282 (60 kg/s) and the 8F (30 kg/s) fit a blowdown, each taking 1 to 1.5 % of its glass a second");
+            LocoSim.Implementations.Boiler Boiler() => (LocoSim.Implementations.Boiler)new LocoSim.Definitions.BoilerDefinition
+            {
+                ID = "boiler", diameter = 1.7f, length = 8.8f, spawnPressure = 12f, spawnWaterLevel = 12000f,
+                safetyValveOpeningPressure = 15f, safetyValveClosingPressure = 14.8f,
+                crownSheetNormalizedWaterLevel = 0.6f, steamOutletNormalizedWaterLevel = 0.98f, maxBlowdownRate = 100f,
+            }.InstantiateImplementation();
+            float Rate(LocoSim.Implementations.Boiler b) =>
+                (float)HarmonyLib.AccessTools.Field(typeof(LocoSim.Implementations.Boiler), "maxBlowdownRate").GetValue(b);
+            var s282Boiler = Boiler();
+            var eightBoiler = Boiler();
+            var s060Boiler = Boiler();
+            var unlisted = Boiler();
+            check(BoilerWaterRig.FitBlowdown(s282Boiler, "LocoS282A") == 100f && Rate(s282Boiler) == 60f
+                  && BoilerWaterRig.FitBlowdown(eightBoiler, "em_lms_8f_loc_grey") == 100f && Rate(eightBoiler) == 30f
+                  && BoilerWaterRig.FitBlowdown(s060Boiler, "LocoS060") == null && Rate(s060Boiler) == 100f
+                  && BoilerWaterRig.FitBlowdown(unlisted, "UnlistedLoco") == null && Rate(unlisted) == 100f
+                  && BoilerWaterRig.FitBlowdown(null, "LocoS282A") == null,
+                "the boiler water's setup fits the S282's and 8F's blowdown and leaves every other boiler's at its maker's");
+
             check(EngineSteamPath.TryFit("LocoS282A", 300f, 6f, out var s282Path)
                   && s282Path.Regulator == RegulatorLocation.BeforeSuperheater && s282Path.PipeVolume == 300
                   && EngineSteamPath.TryFit("S464-730", 500f, 10f, out var j3Path)

@@ -36,6 +36,18 @@ namespace RealisticFiring.Sim
         public float Capacity { get; }
     }
 
+ internal readonly struct BlowdownSpec
+    {
+        public BlowdownSpec(float rate, float cabGlassMass)
+        {
+            Rate = rate;
+            CabGlassMass = cabGlassMass;
+        }
+
+        public float Rate { get; }
+        public float CabGlassMass { get; }
+    }
+
     /// <summary>How an engine's throttle and superheater steam path are laid out.</summary>
     internal enum SteamPathMode
     {
@@ -260,6 +272,9 @@ namespace RealisticFiring.Sim
         public FireboxCharacters.Firebox Firebox { get; set; }
         public BlowerSpec? Blower { get; set; }
         public SafetyValveSpec? SafetyValve { get; set; }
+
+        /// <summary>The blowdown's full flow in place of the maker's; null keeps the maker's.</summary>
+        public BlowdownSpec? Blowdown { get; set; }
         public BoilerWaterRig.Guard LowWaterGuard { get; set; }
         public TryCockRig.Fit? TryCocks { get; set; }
 

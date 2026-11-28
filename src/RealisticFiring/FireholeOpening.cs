@@ -102,11 +102,15 @@ namespace RealisticFiring
             return TryHole(car.carLivery.id, out _);
         }
 
-        private FireholeOpening(Vector3 min, Vector3 max)
+        private FireholeOpening(Vector3 min, Vector3 max, bool peephole = false)
         {
             Min = min;
             Max = max;
+            Peephole = peephole;
         }
+
+        /// <summary>The hole is an oil burner's peephole, smaller than the burning rag pushed in through it.</summary>
+        public bool Peephole { get; }
 
         /// <summary>The hole's lower left and upper right, in the firing frame, in the door's plane.</summary>
         public Vector3 Min { get; }
@@ -143,11 +147,16 @@ namespace RealisticFiring
         {
             SeedNative(car);
             var livery = car != null && car.carLivery != null ? car.carLivery.id : null;
-            // An S282 converted to oil: its fire door blanked by a plate, the peephole the way in (S282OilCab).
+            // An S282 converted to oil: its fire door blanked by a plate, the peephole the way in (S282OilCab),
+            // judged at its mouth on the cab side, where the player sees it: 11 cm nearer than the door's plane, a
+            // view through the mouth crossed that plane under the hole (job 3414).
             if (livery != null && Sim.S282OilConversion.IsOil(car) && Visuals.S282OilTender.Data?.Peephole is Visuals.S282OilTenderData.PeepholeShape peep
                 && TryFitted(livery, out var door))
-                return new FireholeOpening(new Vector3(peep.Middle[0] - peep.Radius, peep.Middle[1] - peep.Radius, door.Plane),
-                    new Vector3(peep.Middle[0] + peep.Radius, peep.Middle[1] + peep.Radius, door.Plane));
+            {
+                var mouth = peep.Middle.Length > 2 ? peep.Middle[2] : door.Plane;
+                return new FireholeOpening(new Vector3(peep.Middle[0] - peep.Radius, peep.Middle[1] - peep.Radius, mouth),
+                    new Vector3(peep.Middle[0] + peep.Radius, peep.Middle[1] + peep.Radius, mouth), peephole: true);
+            }
             if (livery != null && TryFitted(livery, out var fitted))
                 return new FireholeOpening(new Vector3(fitted.Middle - fitted.Width / 2f, fitted.Foot, fitted.Plane),
                     new Vector3(fitted.Middle + fitted.Width / 2f, fitted.Foot + fitted.Height, fitted.Plane));

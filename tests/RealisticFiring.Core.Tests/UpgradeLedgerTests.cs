@@ -44,6 +44,109 @@ public class UpgradeLedgerTests
     }
 
     [Fact]
+    public void BackToCoalTakesOneEnginesOilOutAndLeavesItsCoalFittingsAndTheOthers()
+    {
+        var ledger = new UpgradeLedger();
+        Assert.True(ledger.Buy(UpgradeMask.S282Stoker | UpgradeMask.BrickArch, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoB));
+        Assert.True(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+
+        Assert.True(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA));
+        Assert.False(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        // Its coal fittings bought before are its own again; the other engine keeps its oil.
+        Assert.Equal(UpgradeMask.S282Stoker | UpgradeMask.BrickArch, ledger.LocomotiveBought[LocoA]);
+        Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+
+        // Bought again, it is a new purchase.
+        Assert.True(ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+
+        // An engine whose only purchase was oil leaves no empty record.
+        Assert.True(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoB));
+        Assert.False(ledger.LocomotiveBought.ContainsKey(LocoB));
+    }
+
+    [Fact]
+    public void BackToCoalOnlyWhereBuyInCareerAppliesToThatEngine()
+    {
+        var ledger = new UpgradeLedger();
+        ledger.Buy(UpgradeMask.S282OilBurner | UpgradeMask.S282Booster, UpgradeScope.PerLocomotive, LocoA);
+        bool Can(FittingRule rule, UpgradeScope scope, bool inCareer, string guid) =>
+            ledger.CanRevert(UpgradeMask.S282OilBurner, rule, scope, inCareer, guid);
+
+        Assert.True(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+        // The menu's rule decides.
+        Assert.False(Can(FittingRule.AlwaysFitted, UpgradeScope.PerLocomotive, true, LocoA));
+        Assert.False(Can(FittingRule.NeverFitted, UpgradeScope.PerLocomotive, true, LocoA));
+        // Sandbox, fleet-wide, another engine, or none.
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, false, LocoA));
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.FleetWide, true, LocoA));
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoB));
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, null));
+        // An improvement is never taken back.
+        Assert.False(ledger.CanRevert(UpgradeMask.S282Booster, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+        Assert.False(ledger.Revert(UpgradeMask.S282Booster, UpgradeScope.PerLocomotive, LocoA));
+        Assert.False(ledger.Revert(UpgradeMask.S282Booster | UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsBought(UpgradeMask.S282Booster, UpgradeScope.PerLocomotive, LocoA));
+
+        // Oil bought for the whole fleet stays on every engine: one engine can't go back alone.
+        ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide);
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+        Assert.True(ledger.BoughtForLocomotive(UpgradeMask.S282OilBurner, LocoA));
+    }
+
+    [Fact]
+    public void FleetWideBackToCoalTakesTheFleetsOilAndLeavesEachEnginesOwn()
+    {
+        var ledger = new UpgradeLedger();
+        ledger.Buy(UpgradeMask.S282Stoker | UpgradeMask.S282OilBurner, UpgradeScope.FleetWide);
+        bool Fleet(FittingRule rule, bool inCareer) => ledger.CanRevert(UpgradeMask.S282OilBurner, rule, UpgradeScope.FleetWide, inCareer, null);
+        Assert.True(Fleet(FittingRule.BuyInCareer, true));
+        Assert.False(Fleet(FittingRule.AlwaysFitted, true));
+        Assert.False(Fleet(FittingRule.NeverFitted, true));
+        Assert.False(Fleet(FittingRule.BuyInCareer, false));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282Stoker, FittingRule.BuyInCareer, UpgradeScope.FleetWide, true, null));
+        Assert.False(ledger.Revert(UpgradeMask.S282Stoker, UpgradeScope.FleetWide));
+
+        Assert.True(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide));
+        Assert.False(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide));
+        Assert.Equal(UpgradeMask.S282Stoker, ledger.FleetBought);
+        Assert.False(Fleet(FittingRule.BuyInCareer, true));
+        foreach (var loco in new[] { LocoA, LocoB, null })
+            Assert.False(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.FleetWide, inCareer: true, loco));
+        // Bought again, a new purchase.
+        Assert.True(ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide));
+    }
+
+    [Fact]
+    public void BackToCoalAcrossAScopeChangeFollowsEachScopesOwnPurchases()
+    {
+        // Bought per locomotive, then the career switched to fleet-wide: the fleet has no oil to take back,
+        // and every S282 is coal there; back per locomotive, that engine is oil again and its own Back to coal returns.
+        var ledger = new UpgradeLedger();
+        ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.PerLocomotive, LocoA);
+        Assert.False(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.FleetWide, inCareer: true, LocoA));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.FleetWide, true, null));
+        Assert.False(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.True(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+
+        // Bought fleet-wide, then per locomotive: every engine has it, and none goes back alone. The fleet's
+        // Back to coal leaves an engine's own purchase, which per locomotive keeps that engine oil.
+        ledger.Buy(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide);
+        Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoB));
+        Assert.True(ledger.Revert(UpgradeMask.S282OilBurner, UpgradeScope.FleetWide));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282OilBurner, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        Assert.True(ledger.CanRevert(UpgradeMask.S282OilBurner, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
+    }
+
+    [Fact]
     public void FleetWidePurchaseFitsEveryLocomotive()
     {
         var ledger = new UpgradeLedger();

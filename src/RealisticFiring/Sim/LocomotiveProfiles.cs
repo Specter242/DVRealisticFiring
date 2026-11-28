@@ -78,6 +78,7 @@ namespace RealisticFiring.Sim
                 Blower = new BlowerSpec(0.5f, 0.6f, AirPump.NineAndHalf, 1),
                 // Maker's 203 psi lift kept (within ICC's 6 psi of USRA light Mikado's 200 psi).
                 SafetyValve = new SafetyValveSpec(15.0f, 6f),
+                Blowdown = new BlowdownSpec(60f, 4920f),
                 LowWaterGuard = BoilerWaterRig.Guard.FusiblePlug,
                 // From the stock cab (read from the game's resources, 2026-11-14):
                 // three cocks on a diagonal left of its glass (0.63 to 0.96 over 2.948 to 3.126 m),
@@ -467,6 +468,7 @@ namespace RealisticFiring.Sim
                 Blower = new BlowerSpec(0.4f, 0.26f, AirPump.NineAndHalf, 1),
                 // The 8F's 225 psi, which its maker set as 15.5 bar, gauge.
                 SafetyValve = new SafetyValveSpec(16.5f, 4f),
+                Blowdown = new BlowdownSpec(30f, 2410f),
                 // British practice: lead plugs in the firebox crown.
                 LowWaterGuard = BoilerWaterRig.Guard.FusiblePlug,
                 // LMS 8F: 21 elements, 215 sq ft on 1,650 (domed boilers; lner.info, Haresnape 1970): a small Type A.

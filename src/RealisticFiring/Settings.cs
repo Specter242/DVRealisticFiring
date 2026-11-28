@@ -318,7 +318,9 @@ namespace RealisticFiring
             "The S282 converted to burn oil: an oil tank in the tender's coal space and an\n" +
             "oil burner fired from the cab, in place of the coal fire and the stoker. Buy it\n" +
             "in a career at a career manager's Upgrades screen; in sandbox, Always fitted\n" +
-            "converts every S282. It takes effect when the game next loads.")]
+            "converts every S282. Each S282 is rebuilt where it stands once it stands with\n" +
+            "nobody aboard (in a multiplayer session, when the game next loads). Changing\n" +
+            "to or from Never fitted takes a restart.")]
         public Upgrades.UpgradeRule S282OilBurner = Upgrades.UpgradeRule.BuyInCareer;
 
         [Header("Sound")]
