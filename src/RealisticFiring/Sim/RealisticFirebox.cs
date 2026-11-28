@@ -178,7 +178,7 @@ namespace RealisticFiring.Sim
 
         internal SmokeFees SmokeFees { get; } = new SmokeFees();
 
-        /// <summary>The ash dump's and town smoke's fees: on the stock meter, or the wallet on an owned engine.</summary>
+        /// <summary>The ash dump's and town smoke's fees: on the stock meter, or at the career manager on an owned engine.</summary>
         internal OwnedEngineFees Fees { get; }
 
         /// <summary>
@@ -869,8 +869,8 @@ namespace RealisticFiring.Sim
         /// Emptying outside a servicing track adds the ash actually let out
         /// to the game's coal environmental meter. Its normal debt, payment,
         /// and coalEnvDmg save path then handle the charge. On an owned
-        /// engine, whose environmental fee the game ignores, it is paid from
-        /// the wallet instead (<see cref="OwnedEngineFees"/>).
+        /// engine, whose environmental fee the game ignores, it is owed at the
+        /// career manager instead (<see cref="OwnedEngineFees"/>).
         /// </summary>
         internal void EmptyAshpan(float opening, float delta, bool atServiceTrack)
         {
@@ -941,6 +941,7 @@ namespace RealisticFiring.Sim
         {
             var data = new JObject();
             SmokeFees.Save(data);
+            Fees.Save(data);
             if (Model.FireOn)
                 data.SetBool(FireOnSaveKey, true);
             data.SetFloat(CoalMassSaveKey, Model.CoalMass);
@@ -960,6 +961,7 @@ namespace RealisticFiring.Sim
         public override void SetSaveStateData(JObject savedData)
         {
             SmokeFees.Restore(savedData);
+            Fees.Restore(savedData);
             var fireOn = savedData.GetBool(FireOnSaveKey) == true;
             var coalMass = savedData.GetFloat(CoalMassSaveKey) ?? 0f;
 

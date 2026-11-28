@@ -1,10 +1,11 @@
 using System;
 using DV;
-using DV.InventorySystem;
+using DV.JObjectExtstensions;
 using DV.ThingTypes;
 using DV.ThingTypes.TransitionHelpers;
 using DV.Utils;
 using LocoSim.Implementations;
+using Newtonsoft.Json.Linq;
 using RealisticFiring.Core;
 using RealisticFiring.Upgrades;
 
@@ -15,20 +16,39 @@ namespace RealisticFiring.Sim
         /// <summary>For offline adapter checks: the route for a car in place of the live one.</summary>
         internal static Func<TrainCar, PenaltyRoute> RouteOverride;
 
-        /// <summary>For offline adapter checks: pays a fee in place of the wallet, returning what was paid.</summary>
-        internal static Func<double, double> PayOverride;
-
         /// <summary>For offline adapter checks: the full price of a unit of the stock coal environmental damage.</summary>
         internal static float? UnitPriceOverride;
 
+        /// <summary>For offline adapter checks: each notice in place of the screen.</summary>
+        internal static Action<string> NoticeOverride;
+
         private readonly TrainCar car;
         private readonly PenaltyBill bill = new PenaltyBill();
+        private OwnedEngineDebt debt;
         private double clock;
 
         public OwnedEngineFees(TrainCar car) => this.car = car;
 
-        /// <summary>Gathering, unpaid: for checks and the log.</summary>
+        /// <summary>Gathering for a notice: for checks and the log.</summary>
         internal PenaltyBill Bill => bill;
+
+        /// <summary>The engine's fee at the career manager.</summary>
+        internal OwnedEngineDebt Debt
+        {
+            get
+            {
+                if (debt != null)
+                    return debt;
+                var engine = Engine;
+                var found = OwnedEngineDebt.For(engine, car != null ? car.carType : TrainCarType.NotSet);
+                // Kept only once the engine has its ID, so a rebuilt engine finds the same fee.
+                if (engine != null || car == null)
+                    debt = found;
+                return found;
+            }
+        }
+
+        private string Engine => car != null && car.logicCar != null ? car.ID : null;
 
         /// <summary>Where this engine's penalty fees go now.</summary>
         public PenaltyRoute Route
@@ -48,8 +68,9 @@ namespace RealisticFiring.Sim
         /// <summary>
         /// Adds <paramref name="units"/> of the stock coal environmental
         /// damage for <paramref name="fee"/>: on <paramref name="meter"/>, or
-        /// gathered for the wallet. Returns false, adding nothing, when it
-        /// cannot be billed (a guest, a bad amount, or no price).
+        /// to the engine's fee at the career manager. Returns false, adding
+        /// nothing, when it cannot be billed (a guest, a bad amount, or no
+        /// price).
         /// </summary>
         public bool AddUnits(PenaltyFee fee, double units, Port meter)
         {
@@ -65,16 +86,20 @@ namespace RealisticFiring.Sim
                         return false;
                     meter.Value = value;
                     return true;
-                case PenaltyRoute.Wallet:
+                case PenaltyRoute.Kiosk:
                     // The game's prices are whole cents: taken as such, not as the float's nearest.
                     var price = Math.Round((double)UnitPrice(), 2);
-                    return price > 0.0 && !double.IsInfinity(price) && bill.Accrue(fee, units * price, clock);
+                    if (!(price > 0.0) || double.IsInfinity(price) || !Debt.Add(units))
+                        return false;
+                    // The notice's amount only; the fee itself is the units.
+                    bill.Accrue(fee, units * price, clock);
+                    return true;
                 default:
                     return false;
             }
         }
 
-        /// <summary>Advances the clock and pays what is due. Nothing to do, nothing done.</summary>
+        /// <summary>Advances the clock and tells the player of each fee added. Nothing to do, nothing done.</summary>
         public void Tick(float delta)
         {
             if (delta > 0f && !float.IsInfinity(delta))
@@ -82,37 +107,48 @@ namespace RealisticFiring.Sim
             if (!bill.HasPending)
                 return;
             while (bill.TryTakeDue(clock, out var fee, out var due))
-                Pay(fee, due);
+            {
+                var notice = PenaltyBill.Notice(fee, due, car != null && car.logicCar != null ? car.ID : null);
+                if (NoticeOverride != null)
+                    NoticeOverride(notice);
+                else
+                    FireController.Announce(notice);
+            }
         }
 
-        private void Pay(PenaltyFee fee, double due)
+        /// <summary>Saves the units owed at the career manager, when any are.</summary>
+        internal void Save(JObject data)
         {
-            double paid;
-            if (PayOverride != null)
-            {
-                paid = PayOverride(due);
-            }
+            var owed = debt ?? OwnedEngineDebt.Find(Engine);
+            if (owed != null && owed.Units > 0f)
+                data.SetFloat(OwnedEngineDebt.SaveKey, owed.Units);
+        }
+
+        /// <summary>
+        /// Restores the units owed at the career manager: from the save, or
+        /// none when it has none. A fee still gathering for a notice is let go.
+        /// </summary>
+        internal void Restore(JObject data)
+        {
+            bill.Clear();
+            var saved = data?.GetFloat(OwnedEngineDebt.SaveKey);
+            if (saved.HasValue && saved.Value > 0f)
+                Debt.Restore(saved.Value);
             else
-            {
-                var wallet = SingletonBehaviour<Inventory>.Instance;
-                paid = wallet != null ? PenaltyBill.Payable(due, wallet.PlayerMoney) : 0.0;
-                if (paid > 0.0 && !wallet.RemoveMoney(paid))
-                    paid = 0.0;
-            }
-            var notice = PenaltyBill.Notice(fee, paid, due, car != null ? car.ID : null);
-            FireController.Announce(notice);
+                (debt ?? OwnedEngineDebt.Find(Engine))?.Restore(0f);
         }
 
         // An ordinary engine's price for a unit of coal environmental damage: the game's own, its difficulty's
         // modifier in, doubled where the resource is taxed, as the career manager bills a loco's existing debt.
-        private static float UnitPrice()
+        private float UnitPrice()
         {
             if (UnitPriceOverride.HasValue)
                 return UnitPriceOverride.Value;
             var type = ResourceType.EnvironmentDamageCoal.ToV2();
             if (type == null)
                 return 0f;
-            var price = ResourceTypes.GetFullUnitPriceOfResource(ResourceType.EnvironmentDamageCoal, null, null, Globals.G?.GameParams?.ResourcesParams);
+            var livery = car != null && car.carType != TrainCarType.NotSet ? car.carType.ToV2() : null;
+            var price = ResourceTypes.GetFullUnitPriceOfResource(ResourceType.EnvironmentDamageCoal, livery, null, Globals.G?.GameParams?.ResourcesParams);
             return type.isTaxable ? price * 2f : price;
         }
     }

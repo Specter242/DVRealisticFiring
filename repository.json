@@ -2,6 +2,11 @@
   "Releases": [
     {
       "Id": "RealisticFiring",
+      "Version": "1.27.2",
+      "DownloadUrl": "https://github.com/Specter242/DVRealisticFiring/releases/download/v1.27.2/RealisticFiring-1.27.2.zip"
+    },
+    {
+      "Id": "RealisticFiring",
       "Version": "1.27.1",
       "DownloadUrl": "https://github.com/Specter242/DVRealisticFiring/releases/download/v1.27.1/RealisticFiring-1.27.1.zip"
     },

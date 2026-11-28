@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.27.2 (2026-11-28)
+
+- The environmental fees on engines you own, added in 1.27.1, no longer
+  come out of your wallet. Each engine's fee now appears on the career
+  manager's fees screen as "(engine) environmental", and you pay it there
+  like any other fee. It's kept when you save, and its printed fee sheet
+  shows the emissions like an ordinary engine's.
+
 ## 1.27.1 (2026-11-28)
 
 - Fixed the S282 oil burner not lighting from a burning rag: open the

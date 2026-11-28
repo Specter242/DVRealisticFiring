@@ -194,7 +194,8 @@ Keep the stack to a light haze through town passenger districts. White steam
 is fine. Sustained heavy smoke earns a warning after a minute, with three
 minutes free before an extra environmental fee begins: about $100 a minute,
 capped at $500 per engine per visit at standard prices. On an engine you own,
-such as a demonstrator, it comes out of your wallet as it runs up. A clean
+such as a demonstrator, it is billed as that engine's own fee at the career
+manager, to pay there. A clean
 spell restores the allowance. Fire little and often, give fresh coal enough air, and ease an
 overfed stoker; on the 2901, balance oil, atomizing steam and draft. Normal
 shovelful smoke and a brief hard start usually clear before any fee.
@@ -220,8 +221,8 @@ covered districts and the full allowance rules.
   the fire, and fire a few shovels.
 - **Empty the ashpan at half full** (the overlay shows it). A full pan chokes
   the fire. Use a service, locomotive parking, shed, or roundhouse track;
-  dumping it elsewhere adds an environmental fee (on an engine you own, taken
-  from your wallet at once). Check the handle's hover
+  dumping it elsewhere adds an environmental fee (on an engine you own, a fee
+  of its own at the career manager). Check the handle's hover
   before opening it. From outside, a bright glow under the engine means clean grates.
 
 ## Upgrades and how they change the firing

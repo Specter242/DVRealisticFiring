@@ -24,7 +24,7 @@ namespace RealisticFiring.Sim
     {
         internal SmokeFees SmokeFees { get; } = new SmokeFees();
 
-        /// <summary>Town smoke's fee: on the stock meter, or the wallet on an owned engine.</summary>
+        /// <summary>Town smoke's fee: on the stock meter, or at the career manager on an owned engine.</summary>
         internal OwnedEngineFees Fees { get; }
 
         private const string BrickSaveKey = "rfBrick";
@@ -424,6 +424,7 @@ namespace RealisticFiring.Sim
         {
             var data = new JObject();
             SmokeFees.Save(data);
+            Fees.Save(data);
             if (Model.FireOn)
                 data.SetBool(RealisticFirebox.FireOnSaveKey, true);
             data.SetFloat(RealisticFirebox.CoalMassSaveKey, Model.PooledOil);
@@ -446,6 +447,7 @@ namespace RealisticFiring.Sim
         public override void SetSaveStateData(JObject savedData)
         {
             SmokeFees.Restore(savedData);
+            Fees.Restore(savedData);
             if (S282OilConversion.IsOil(Car) && savedData.GetFloat(BrickSaveKey) == null)
             {
                 // An S282 saved burning coal, out of the shops converted: its

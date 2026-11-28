@@ -558,18 +558,20 @@ namespace RealisticFiring.AdapterCheck
                 "the pan's rear track controls the exemption, including crossings into a shed and missing track data");
         }
 
-        // Tracker item 56: the ash dump's and town smoke's fees on an engine whose environmental fee the game ignores.
         private static void CheckOwnedEngineFees()
         {
             var routeOverride = OwnedEngineFees.RouteOverride;
-            var payOverride = OwnedEngineFees.PayOverride;
             var priceOverride = OwnedEngineFees.UnitPriceOverride;
+            var noticeOverride = OwnedEngineFees.NoticeOverride;
+            var registerOverride = OwnedEngineDebt.RegisterOverride;
             var career = Upgrades.Fittings.InCareerOverride;
             var client = Net.ClientCheck;
             try
             {
-                var paid = new List<double>();
-                OwnedEngineFees.PayOverride = due => { paid.Add(due); return due; };
+                var told = new List<string>();
+                var listed = new List<OwnedEngineDebt>();
+                OwnedEngineFees.NoticeOverride = told.Add;
+                OwnedEngineDebt.RegisterOverride = listed.Add;
                 OwnedEngineFees.UnitPriceOverride = 3.6f;
                 RealisticFirebox Pan()
                 {
@@ -578,57 +580,96 @@ namespace RealisticFiring.AdapterCheck
                     return pan;
                 }
 
-                // An ordinary engine: the stock meter, as before, and nothing from the wallet.
+                // An ordinary engine: the stock meter, as before, and nothing at the career manager.
                 OwnedEngineFees.RouteOverride = _ => PenaltyRoute.StockMeter;
                 var ordinary = Pan();
                 ordinary.EmptyAshpan(1f, .1f, atServiceTrack: false);
                 var ordinaryDumped = 50f - ordinary.Model.Ashpan;
                 for (var i = 0; i < 300; i++) ordinary.Fees.Tick(.02f);
                 Check(ordinaryDumped > 0f && Math.Abs(P(ordinary, "COAL_ENV_DAMAGE_METER").Value - (12f + ordinaryDumped)) < .0001f
-                      && paid.Count == 0 && !ordinary.Fees.Bill.HasPending,
-                    "an ordinary engine's ash dump goes on its stock environmental meter and takes nothing from the wallet");
+                      && told.Count == 0 && listed.Count == 0 && ordinary.Fees.Debt.Units == 0f && !ordinary.Fees.Bill.HasPending,
+                    "an ordinary engine's ash dump goes on its stock environmental meter, with no fee of its own at the career manager");
 
-                // An owned engine in a career: the wallet once, after the hopper is shut, and nothing on the meter.
-                OwnedEngineFees.RouteOverride = _ => PenaltyRoute.Wallet;
+                // An owned engine in a career: a fee of its own at the career manager, told once after the hopper is shut.
+                OwnedEngineFees.RouteOverride = _ => PenaltyRoute.Kiosk;
                 var owned = Pan();
-                var held = 0f;
                 for (var i = 0; i < 10; i++)
                 {
                     owned.EmptyAshpan(1f, .02f, atServiceTrack: false);
                     owned.Fees.Tick(.02f);
-                    held += .02f;
                 }
                 var ownedDumped = 50f - owned.Model.Ashpan;
-                var expected = Math.Floor(ownedDumped * 3.6 * 100.0 + 1e-3) / 100.0;
-                var beforeQuiet = paid.Count;
+                var owedWhileOpen = owned.Fees.Debt.Units;
+                var listedWhileOpen = listed.Count;
+                var beforeQuiet = told.Count;
                 for (var t = 0f; t < 1.5f; t += .02f) owned.Fees.Tick(.02f);
-                var afterQuiet = paid.Count;
+                var afterQuiet = told.Count;
                 for (var t = 0f; t < 5f; t += .02f) owned.Fees.Tick(.02f);
-                Check(ownedDumped > 0f && P(owned, "COAL_ENV_DAMAGE_METER").Value == 12f && beforeQuiet == 0 && afterQuiet == 0
-                      && paid.Count == 1 && Math.Abs(paid[0] - expected) < .0051 && !owned.Fees.Bill.HasPending,
-                    $"an owned engine's ash dump is paid from the wallet once, after its hopper is shut (${(paid.Count > 0 ? paid[0] : 0):F2} for {ownedDumped:F1} kg), and not added to the ignored meter");
-                paid.Clear();
+                var expected = Math.Floor(ownedDumped * 3.6 * 100.0 + 1e-3) / 100.0;
+                Check(ownedDumped > 0f && P(owned, "COAL_ENV_DAMAGE_METER").Value == 12f
+                      && Math.Abs(owedWhileOpen - ownedDumped) < .0001f && listedWhileOpen == 1 && listed[0] == owned.Fees.Debt
+                      && owned.Fees.Debt.GetDebtType() == DV.ServicePenalty.DebtType.ExistingOther && owned.Fees.Debt.IsPayable && owned.Fees.Debt.IsTaxable
+                      && beforeQuiet == 0 && afterQuiet == 0 && told.Count == 1
+                      && told[0] == PenaltyBill.Notice(PenaltyFee.AshDump, expected) && told[0].Contains("career manager") && !told[0].Contains("wallet")
+                      && !owned.Fees.Bill.HasPending,
+                    $"an owned engine's ash dump is owed at the career manager as a payable fee of its own ({owned.Fees.Debt.Units:F1} units for {ownedDumped:F1} kg), "
+                    + $"told once after its hopper is shut ({(told.Count > 0 ? told[0] : "no notice")}), and not added to the ignored meter");
+
+                // Saved with the engine's fire, and back from the save; a save without it owes nothing.
+                var saved = owned.GetSaveStateData();
+                var reloaded = Pan();
+                reloaded.SetSaveStateData(saved);
+                var none = Pan();
+                none.Fees.Debt.Add(5.0);
+                none.SetSaveStateData(new JObject());
+                Check(Math.Abs(((float?)saved[OwnedEngineDebt.SaveKey] ?? 0f) - ownedDumped) < .0001f
+                      && Math.Abs(reloaded.Fees.Debt.Units - ownedDumped) < .0001f && none.Fees.Debt.Units == 0f
+                      && ordinary.GetSaveStateData()[OwnedEngineDebt.SaveKey] == null,
+                    "an owned engine's fee at the career manager is saved with its fire and restored from the save; a save without one owes nothing");
+
+                // Paid at the career manager: nothing owed, nothing saved, listed still.
+                owned.Fees.Debt.Settle();
+                Check(owned.Fees.Debt.Units == 0f && owned.GetSaveStateData()[OwnedEngineDebt.SaveKey] == null,
+                    "paying an owned engine's fee at the career manager clears what it owes");
+                told.Clear();
+                listed.Clear();
+
+                // One fee an engine, by its ID: an engine rebuilt where it stands keeps it and is listed once.
+                OwnedEngineDebt.ForgetAll();
+                var first = OwnedEngineDebt.For("L-022", DV.ThingTypes.TrainCarType.LocoSteamHeavy);
+                first.Add(10.0);
+                var rebuilt = OwnedEngineDebt.For("L-022", DV.ThingTypes.TrainCarType.LocoSteamHeavy);
+                rebuilt.Restore(10f);
+                var other = OwnedEngineDebt.For("L-023", DV.ThingTypes.TrainCarType.LocoSteamHeavy);
+                Check(ReferenceEquals(first, rebuilt) && rebuilt.Units == 10f && listed.Count == 1 && OwnedEngineDebt.Find("L-022") == first
+                      && !ReferenceEquals(first, other) && other.Units == 0f && OwnedEngineDebt.Find("L-024") == null
+                      && first.ID == "L-022 environmental" && !first.Add(double.NaN) && !first.Add(-1.0) && first.Units == 10f,
+                    "an engine's fee at the career manager is kept by its ID, so an engine rebuilt where it stands keeps it and is listed once");
+                OwnedEngineDebt.ForgetAll();
+                listed.Clear();
+
                 var free = Pan();
                 free.EmptyAshpan(1f, .1f, atServiceTrack: true);
                 for (var i = 0; i < 300; i++) free.Fees.Tick(.02f);
-                Check(paid.Count == 0 && free.Model.Ashpan < 50f && P(free, "COAL_ENV_DAMAGE_METER").Value == 12f,
-                    "an owned engine dumping at a service track pays nothing");
+                Check(told.Count == 0 && free.Fees.Debt.Units == 0f && free.Model.Ashpan < 50f && P(free, "COAL_ENV_DAMAGE_METER").Value == 12f,
+                    "an owned engine dumping at a service track owes nothing");
 
-                // Town smoke on an owned engine: the same units, at the ordinary price, from the wallet.
+                // Town smoke on an owned engine: the same units, at the career manager.
                 var smoky = Pan();
                 var meter = P(smoky, "COAL_ENV_DAMAGE_METER");
                 var flow = smoky.SmokeFees.Assess(240, meter, SmokeDistrict.CitySouth, 1, true, false, 2f);
                 for (var t = 0f; t < 3f; t += .02f) smoky.Fees.Tick(.02f);
                 Check(flow.Fee == 100 && smoky.SmokeFees.Model.State.Charged == 100 && meter.Value == 12f
-                      && paid.Count == 1 && Math.Abs(paid[0] - 100.0 / 2.0 * 3.6) < .0051,
-                    $"an owned engine's town-smoke fee is paid from the wallet at the ordinary price ($180 for 50 units at $3.60) and not added to the meter (fee {flow.Fee}, charged {smoky.SmokeFees.Model.State.Charged}, meter {meter.Value}, paid {string.Join(", ", paid)})");
-                paid.Clear();
+                      && Math.Abs(smoky.Fees.Debt.Units - 50f) < .0001f && told.Count == 1
+                      && told[0] == PenaltyBill.Notice(PenaltyFee.TownSmoke, 100.0 / 2.0 * 3.6),
+                    $"an owned engine's town-smoke fee is owed at the career manager (50 units, told as $180 at $3.60) and not added to the meter (fee {flow.Fee}, charged {smoky.SmokeFees.Model.State.Charged}, meter {meter.Value}, owed {smoky.Fees.Debt.Units}, told {string.Join(", ", told)})");
+                told.Clear();
                 OwnedEngineFees.UnitPriceOverride = 0f;
                 var unpriced = Pan();
                 var noFlow = unpriced.SmokeFees.Assess(240, P(unpriced, "COAL_ENV_DAMAGE_METER"), SmokeDistrict.CitySouth, 1, true, false, 2f);
                 unpriced.EmptyAshpan(1f, .1f, atServiceTrack: false);
                 for (var t = 0f; t < 3f; t += .02f) unpriced.Fees.Tick(.02f);
-                Check(noFlow.Fee == 0 && unpriced.SmokeFees.Model.State.Charged == 0 && paid.Count == 0,
+                Check(noFlow.Fee == 0 && unpriced.SmokeFees.Model.State.Charged == 0 && told.Count == 0 && unpriced.Fees.Debt.Units == 0f,
                     "without a price an owned engine's fee is not recorded, as on the stock meter");
                 OwnedEngineFees.UnitPriceOverride = 3.6f;
 
@@ -651,9 +692,9 @@ namespace RealisticFiring.AdapterCheck
                 Upgrades.Fittings.InCareerOverride = true;
                 Net.ClientCheck = () => true;
                 var guest = new OwnedEngineFees(Car(true)).Route;
-                Check(ownedRoute == PenaltyRoute.Wallet && ordinaryRoute == PenaltyRoute.StockMeter && noCar == PenaltyRoute.StockMeter
+                Check(ownedRoute == PenaltyRoute.Kiosk && ordinaryRoute == PenaltyRoute.StockMeter && noCar == PenaltyRoute.StockMeter
                       && sandbox == PenaltyRoute.StockMeter && guest == PenaltyRoute.None,
-                    "only an owned (unique) engine in a career pays from the wallet; ordinary engines and sandbox keep the stock meter, and a guest bills nothing");
+                    "only an owned (unique) engine in a career owes at the career manager; ordinary engines and sandbox keep the stock meter, and a guest bills nothing");
                 Net.ClientCheck = () => false;
 
                 // Nothing gathering, nothing allocated each tick.
@@ -672,8 +713,10 @@ namespace RealisticFiring.AdapterCheck
             finally
             {
                 OwnedEngineFees.RouteOverride = routeOverride;
-                OwnedEngineFees.PayOverride = payOverride;
                 OwnedEngineFees.UnitPriceOverride = priceOverride;
+                OwnedEngineFees.NoticeOverride = noticeOverride;
+                OwnedEngineDebt.RegisterOverride = registerOverride;
+                OwnedEngineDebt.ForgetAll();
                 Upgrades.Fittings.InCareerOverride = career;
                 Net.ClientCheck = client;
             }

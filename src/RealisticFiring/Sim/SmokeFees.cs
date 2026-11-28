@@ -20,7 +20,7 @@ namespace RealisticFiring.Sim
 
         /// <summary>
         /// The engine's penalty fees, which send the smoke's fee to the
-        /// wallet on an engine whose environmental fee the game ignores; null
+        /// career manager on an engine whose environmental fee the game ignores; null
         /// keeps it on the stock meter.
         /// </summary>
         internal OwnedEngineFees Fees { get; set; }
@@ -112,10 +112,10 @@ namespace RealisticFiring.Sim
             return flow;
         }
 
-        // On an owned engine in a career, the same units at the price an ordinary engine pays, from the wallet;
+        // On an owned engine in a career, the same units at the price an ordinary engine pays, at the career manager;
         // otherwise on the stock meter.
         private bool Bill(Port meter, double fee, float unitPrice) =>
-            Fees != null && Fees.Route == PenaltyRoute.Wallet
+            Fees != null && Fees.Route == PenaltyRoute.Kiosk
                 ? PriceValid(unitPrice) && Fees.AddUnits(PenaltyFee.TownSmoke, fee / unitPrice, meter)
                 : Apply(meter, fee, unitPrice);
 

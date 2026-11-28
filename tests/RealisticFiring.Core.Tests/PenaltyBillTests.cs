@@ -5,9 +5,9 @@ namespace RealisticFiring.Core.Tests;
  public class PenaltyBillTests
 {
     [Fact]
-    public void OnlyAnOwnedEngineInACareerPaysFromTheWallet()
+    public void OnlyAnOwnedEngineInACareerOwesItAtTheCareerManager()
     {
-        Assert.Equal(PenaltyRoute.Wallet, PenaltyRouting.For(client: false, career: true, environmentIgnored: true));
+        Assert.Equal(PenaltyRoute.Kiosk, PenaltyRouting.For(client: false, career: true, environmentIgnored: true));
         // An ordinary engine keeps the stock meter, career or not, so it is never billed twice.
         Assert.Equal(PenaltyRoute.StockMeter, PenaltyRouting.For(client: false, career: true, environmentIgnored: false));
         Assert.Equal(PenaltyRoute.StockMeter, PenaltyRouting.For(client: false, career: false, environmentIgnored: false));
@@ -19,7 +19,7 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
-    public void AnAshDumpIsPaidOnceItsHopperHasBeenShutAWhile()
+    public void AnAshDumpIsToldOnceItsHopperHasBeenShutAWhile()
     {
         var bill = new PenaltyBill();
         // Held open 3 s at 0.1 s ticks: 50 kg at $3.60 a kg, in small amounts.
@@ -35,10 +35,10 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
-    public void TownSmokeIsPaidAtLeastOnceAMinuteWhileItGoesOn()
+    public void TownSmokeIsToldAtLeastOnceAMinuteWhileItGoesOn()
     {
         var bill = new PenaltyBill();
-        var paid = new List<double>();
+        var told = new List<double>();
         // $100 a minute in whole dollars ($1 each 0.6 s), for five minutes, then it stops.
         for (var tick = 0; tick <= 3000; tick++)
         {
@@ -48,19 +48,19 @@ namespace RealisticFiring.Core.Tests;
             while (bill.TryTakeDue(t, out var fee, out var dollars))
             {
                 Assert.Equal(PenaltyFee.TownSmoke, fee);
-                paid.Add(dollars);
+                told.Add(dollars);
             }
         }
         while (bill.TryTakeDue(310.0, out _, out var rest))
-            paid.Add(rest);
-        Assert.Equal(500.0, paid.Sum(), 6);
-        Assert.InRange(paid.Count, 5, 6);
-        Assert.All(paid, d => Assert.InRange(d, 1.0, 101.0));
+            told.Add(rest);
+        Assert.Equal(500.0, told.Sum(), 6);
+        Assert.InRange(told.Count, 5, 6);
+        Assert.All(told, d => Assert.InRange(d, 1.0, 101.0));
         Assert.False(bill.HasPending);
     }
 
     [Fact]
-    public void FeesArePaidInWholeCentsAndTheirKindsApart()
+    public void FeesAreToldInWholeCentsAndTheirKindsApart()
     {
         var bill = new PenaltyBill();
         bill.Accrue(PenaltyFee.AshDump, 1.234, 0.0);
@@ -90,26 +90,12 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
-    public void TheWalletPaysWhatItHoldsAndNoMore()
+    public void TheNoticeNamesTheFeeTheAmountAndWhereToPayIt()
     {
-        Assert.Equal(90.0, PenaltyBill.Payable(90.0, 1000.0));
-        Assert.Equal(40.0, PenaltyBill.Payable(90.0, 40.0));
-        Assert.Equal(0.0, PenaltyBill.Payable(90.0, 0.0));
-        Assert.Equal(0.0, PenaltyBill.Payable(90.0, -3.0));
-        Assert.Equal(0.0, PenaltyBill.Payable(0.0, 1000.0));
-        Assert.Equal(0.0, PenaltyBill.Payable(double.NaN, 1000.0));
-    }
-
-    [Fact]
-    public void TheNoticeNamesTheFeeAndTheAmount()
-    {
-        Assert.Equal("Ash dumped outside a service area (S282-007): $1,234.50 environmental fee paid from your wallet.",
-            PenaltyBill.Notice(PenaltyFee.AshDump, 1234.5, 1234.5, "S282-007"));
-        Assert.Equal("Heavy smoke in town: $100.00 environmental fee paid from your wallet.",
-            PenaltyBill.Notice(PenaltyFee.TownSmoke, 100.0, 100.0));
-        Assert.Equal("Ash dumped outside a service area: $40.00 of a $90.00 environmental fee paid; your wallet is empty.",
-            PenaltyBill.Notice(PenaltyFee.AshDump, 40.0, 90.0));
-        Assert.Equal("Heavy smoke in town: a $90.00 environmental fee, but your wallet is empty.",
-            PenaltyBill.Notice(PenaltyFee.TownSmoke, 0.0, 90.0));
+        Assert.Equal("Ash dumped outside a service area (S282-007): a $1,234.50 environmental fee, to pay at the career manager.",
+            PenaltyBill.Notice(PenaltyFee.AshDump, 1234.5, "S282-007"));
+        Assert.Equal("Heavy smoke in town: a $100.00 environmental fee, to pay at the career manager.",
+            PenaltyBill.Notice(PenaltyFee.TownSmoke, 100.0));
+        Assert.DoesNotContain("wallet", PenaltyBill.Notice(PenaltyFee.AshDump, 40.0));
     }
 }
