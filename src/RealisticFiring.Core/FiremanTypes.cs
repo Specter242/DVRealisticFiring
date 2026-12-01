@@ -262,6 +262,9 @@ namespace RealisticFiring.Core
         /// <summary>Rock the grate now.</summary>
         public ShakeStroke? Shake;
 
+        /// <summary>Level the fire around this zone now with the rake (<see cref="FireModel.Rake"/>), the door open.</summary>
+        public GrateZone? Rake;
+
         /// <summary>The injector lever, 0 shut to 1 open (its water valve, where it has a steam valve).</summary>
         public float Injector;
 
@@ -283,14 +286,53 @@ namespace RealisticFiring.Core
         /// <summary>The ashpan damper, 0 shut to 1 open.</summary>
         public float Damper;
 
-        /// <summary>The stoker: its engine's throttle, its operating lever, and its jet valves, each 0 to 1.</summary>
+        /// <summary>
+        /// The stoker: its engine's throttle, its operating lever, and its jet
+        /// valves, each 0 to 1. Each side's front and back jet is set on its
+        /// own, so he can steer one side's coal where that side runs short.
+        /// </summary>
         public float StokerThrottle;
         public StokerDirection StokerDirection;
         public float MasterJet;
-        public float BackJets;
-        public float FrontJets;
+        public float LeftBackJet;
+        public float RightBackJet;
+        public float LeftFrontJet;
+        public float RightFrontJet;
         public float FinesJet;
         public bool ClearStokerTable;
+
+        /// <summary>The back jets, both sides, as one figure (their mean).</summary>
+        public float BackJets => 0.5f * (LeftBackJet + RightBackJet);
+
+        /// <summary>The front jets, both sides, as one figure (their mean).</summary>
+        public float FrontJets => 0.5f * (LeftFrontJet + RightFrontJet);
+
+        /// <summary>The stoker's controls as he sets them.</summary>
+        public StokerControls StokerSettings => new StokerControls
+        {
+            Direction = StokerDirection,
+            Throttle = StokerThrottle,
+            MasterJet = MasterJet,
+            LeftBack = LeftBackJet,
+            RightBack = RightBackJet,
+            LeftFront = LeftFrontJet,
+            RightFront = RightFrontJet,
+            Fines = FinesJet,
+        };
+
+        /// <summary>One jet's valve as he sets it.</summary>
+        public float Jet(StokerJet jet)
+        {
+            switch (jet)
+            {
+                case StokerJet.LeftBack: return LeftBackJet;
+                case StokerJet.RightBack: return RightBackJet;
+                case StokerJet.LeftFront: return LeftFrontJet;
+                case StokerJet.RightFront: return RightFrontJet;
+                case StokerJet.Fines: return FinesJet;
+                default: throw new ArgumentOutOfRangeException(nameof(jet), jet, null);
+            }
+        }
 
         /// <summary>The oil burner: its firing valve, atomizer, and oil heater, each 0 to 1, and flue sand to throw now, in kg.</summary>
         public float FiringValve;

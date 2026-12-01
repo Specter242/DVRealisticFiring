@@ -224,6 +224,13 @@ namespace RealisticFiring.Core
         public float StaccatoTime = 0.3f;
         public float StaccatoDelay = 0.018f;
 
+ public float CadenceTarget = 0.13f;
+        public float CadenceFrom = 11f;
+        public float CadenceFull = 14f;
+        public float CadenceMostDepth = 1.0f;
+        public float CadencePerDepth = 0.16f;
+        public float CadenceTime = 0.4f;
+
  public float SupplyFills = 2.8f;
         public float SupplyEase = 0.05f;
     }
@@ -306,6 +313,12 @@ namespace RealisticFiring.Core
         // keeps the mean power.
         private double accent, accentDecay, accentDepth, accentNorm = 1.0;
         private int accentWait;
+        // The beat measured before the accent (Cadence*): the 5 ms loudness, its running mean and beat-rate part, the
+        // beat's phase, how many 5 ms steps it has seen, and the beat rate now.
+        private double hopSum, envMean, beatRe, beatIm, beatPhase, beatsNow;
+        private int hopCount, hopsSeen;
+        private readonly int hopLength;
+        private readonly double hopShare;
         // The sound a second the steam pipe can feed: the amplitude's share past SupplyFills, and its target.
         private double supplied = 1.0, suppliedTarget = 1.0, suppliedStep;
         private readonly double jetRing, roarRing, bodyRing, toneHold;
@@ -319,6 +332,8 @@ namespace RealisticFiring.Core
             random = new Random(seed);
             texture = new Random(seed ^ 0x5bd1e995);
             faces = new Face[Math.Max(1, spec.Cylinders) * 2];
+            hopLength = Math.Max(1, sampleRate / 200);
+            hopShare = Math.Min(1.0, (double)hopLength / sampleRate / Math.Max(0.05, this.tuning.CadenceTime));
             for (var c = 0; c < Math.Max(1, spec.Cylinders); c++)
             {
                 for (var end = 0; end < 2; end++)
@@ -436,7 +451,9 @@ namespace RealisticFiring.Core
                 accent = 1.0;
             accent *= accentDecay;
             supplied += (suppliedTarget - supplied) * suppliedStep;
-            var radiated = top.LowPass(high) * ((1.0 + accentDepth * accent) * accentNorm);
+            var plain = top.LowPass(high);
+            Measure(plain);
+            var radiated = plain * ((1.0 + accentDepth * accent) * accentNorm);
 
             // A DC blocker, then a soft limit.
             var y = radiated - dcIn + 0.995 * dcOut;
@@ -553,8 +570,22 @@ namespace RealisticFiring.Core
         // mean of (1 + d·a)² over a beat, a = e^(-t/τ), the gain keeps the power.
         private void Staccato(double beatsPerSecond)
         {
+            beatsNow = beatsPerSecond;
             var reach = Clamp((beatsPerSecond - tuning.StaccatoFrom) / Math.Max(0.1, tuning.StaccatoFull - tuning.StaccatoFrom), 0.0, 1.0);
-            accentDepth = Math.Max(0.0, tuning.StaccatoDepth) * reach * reach * (3.0 - 2.0 * reach);
+            var fixedDepth = Math.Max(0.0, tuning.StaccatoDepth) * reach * reach * (3.0 - 2.0 * reach);
+            if (tuning.StaccatoDepth <= 0f)
+                accentDepth = 0.0;
+            else if (tuning.CadenceTarget > 0f && hopsSeen * hopShare >= 1.0)
+            {
+                // Just enough to bring the measured beat up to the target, eased in from CadenceFrom, and moved to
+                // gently (about a fifth of a second) so the accent never jumps.
+                var inReach = Clamp((beatsPerSecond - tuning.CadenceFrom) / Math.Max(0.1, tuning.CadenceFull - tuning.CadenceFrom), 0.0, 1.0);
+                var want = inReach * inReach * (3.0 - 2.0 * inReach)
+                    * Clamp((tuning.CadenceTarget - Cadence) / Math.Max(1e-3, tuning.CadencePerDepth), 0.0, Math.Max(0.0, tuning.CadenceMostDepth));
+                accentDepth = want <= 0.0 && accentDepth < 1e-4 ? 0.0 : accentDepth + (want - accentDepth) * Math.Min(1.0, ControlEvery / (0.2 * rate));
+            }
+            else
+                accentDepth = fixedDepth;
             if (accentDepth <= 0.0)
             {
                 accentNorm = 1.0;
@@ -567,6 +598,28 @@ namespace RealisticFiring.Core
             var mean = (1.0 - Math.Exp(-r)) / r;
             var meanSquare = (1.0 - Math.Exp(-2.0 * r)) / (2.0 * r);
             accentNorm = 1.0 / Math.Sqrt(1.0 + 2.0 * accentDepth * mean + accentDepth * accentDepth * meanSquare);
+        }
+
+        /// <summary>The beat measured before the accent: the 5 ms loudness's beat-rate part, a share of its mean.</summary>
+        public double Cadence => envMean > 1e-9 ? 2.0 * Math.Sqrt(beatRe * beatRe + beatIm * beatIm) / envMean : 0.0;
+
+        // Each 5 ms: the loudness, its running mean, and its part at the beat rate, all over about CadenceTime.
+        private void Measure(double plain)
+        {
+            hopSum += plain * plain;
+            if (++hopCount < hopLength)
+                return;
+            var env = Math.Sqrt(hopSum / hopLength);
+            hopSum = 0.0;
+            hopCount = 0;
+            hopsSeen++;
+            beatPhase += 2.0 * Math.PI * beatsNow * hopLength / rate;
+            if (beatPhase > 2.0 * Math.PI)
+                beatPhase -= 2.0 * Math.PI * Math.Floor(beatPhase / (2.0 * Math.PI));
+            envMean += (env - envMean) * hopShare;
+            var swing = env - envMean;
+            beatRe += (swing * Math.Cos(beatPhase) - beatRe) * hopShare;
+            beatIm += (swing * Math.Sin(beatPhase) - beatIm) * hopShare;
         }
 
         // The steam chest's pressure, bar absolute, as the regulator can feed it: the game's, until the cylinders ask more

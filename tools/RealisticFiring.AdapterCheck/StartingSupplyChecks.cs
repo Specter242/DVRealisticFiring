@@ -42,6 +42,40 @@ namespace RealisticFiring.AdapterCheck
             var site = typeof(StartingSupplySite);
             check(Calls(site, "Supply", site, "SetDownHere") && IteratorCalls(site, "SetDownHere", typeof(SupplyPlan), nameof(SupplyPlan.Refills)),
                 "a supply place fills any crate or tin set down by it, whichever place it came from (SupplyPlan.Refills)");
+            var fuel = typeof(StartingFuelItem);
+            var litter = typeof(SupplyLitter);
+            check(!Calls(site, "Supply", fuel, nameof(StartingFuelItem.Clear)) && fuel.GetMethod("ReturnToStock", Declared) == null,
+                "a crate set down by a supply place stays the player's (no longer handed back to the place); the sweep clears it once they go");
+            check(Calls(typeof(StartingSupplies), "Update", litter, nameof(SupplyLitter.Sweep))
+                  && Calls(litter, nameof(SupplyLitter.Sweep), fuel, nameof(StartingFuelItem.Clears))
+                  && Calls(litter, nameof(SupplyLitter.Sweep), fuel, nameof(StartingFuelItem.Clear))
+                  && Calls(litter, nameof(SupplyLitter.Sweep), litter, nameof(SupplyLitter.ClearLostAndFound))
+                  && Calls(fuel, nameof(StartingFuelItem.Clears), typeof(SupplyPlan), nameof(SupplyPlan.Clears)),
+                "every 5 s a player's crate or tin lying loose over 150 m from them is cleared away (SupplyPlan.Clears)");
+            check(Calls(litter, nameof(SupplyLitter.ClearLostAndFound), typeof(StartingFuelItem), nameof(StartingFuelItem.Clears))
+                  && Calls(litter, nameof(SupplyLitter.ClearLostAndFound), typeof(StartingFuelItem), nameof(StartingFuelItem.Clear)),
+                "crates and tins in the Lost & Found are cleared away, not kept there");
+            check(Calls(fuel, nameof(StartingFuelItem.Clear), typeof(StorageController), nameof(StorageController.RemoveItemFromStorageItemList))
+                  && Calls(fuel, nameof(StartingFuelItem.Clear), typeof(UnityEngine.Object), nameof(UnityEngine.Object.Destroy)),
+                "a cleared crate leaves its storage (not saved, not swept) and the world");
+            var stashed = fuel.GetProperty(nameof(StartingFuelItem.Stashed), Declared)?.GetGetMethod(true);
+            check(stashed != null && CallsIn(stashed, typeof(TrainCar), nameof(TrainCar.Resolve))
+                  && Calls(fuel, nameof(StartingFuelItem.Clears), fuel, "get_" + nameof(StartingFuelItem.Stashed)),
+                "a crate aboard a car is stashed by the game's own test (TrainCar.Resolve, as its save and Lost & Found sweep use) and kept");
+            check(Calls(fuel, nameof(StartingFuelItem.Clears), typeof(ItemUtils), nameof(ItemUtils.IsBoundToPlayer)),
+                "a crate held, in the inventory, or on the belt is kept");
+            var sweep = typeof(SupplySweepPatch);
+            var target = AccessTools.DeclaredMethod(typeof(StorageController), nameof(StorageController.MoveItemsFromWorldToLostAndFound));
+            check(target != null && sweep.GetCustomAttributes(typeof(HarmonyPatch), false).Length > 0
+                  && Calls(sweep, "Prefix", fuel, "get_" + nameof(StartingFuelItem.Stashed))
+                  && Calls(sweep, "Postfix", litter, nameof(SupplyLitter.ClearLostAndFound))
+                  && sweep.GetMethod("Finalizer", Declared) != null,
+                "the game's sweeps to the Lost & Found (its summon buttons, a fast travel) leave a stashed crate where it is and clear a loose one");
+            check(PatchProcessor.GetOriginalInstructions(target).Any(i => i.operand is MethodBase m && m.Name == "get_BelongsToPlayer"),
+                "the game's sweep still passes items that are nobody's, which hides a stashed crate from it");
+            check(SupplyPlan.Clears(true, false, false, false, false, 200f) && !SupplyPlan.Clears(true, false, false, false, true, 5000f)
+                  && SupplyPlan.Clears(true, true, false, false, false, float.NaN) && !SupplyPlan.Clears(false, false, false, false, false, 5000f),
+                "a loose crate 200 m off and one in the Lost & Found are cleared; one aboard an engine and a place's own stock are kept");
             check(Calls(site, "Update", site, "WantsRefill") && Calls(site, "WantsRefill", site, "SetDownHere"),
                 "a guest's game asks the host to fill a crate or tin set down by a supply place");
 

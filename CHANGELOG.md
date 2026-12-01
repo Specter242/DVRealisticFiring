@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.28.0 (2026-12-01)
+
+- Realistic chuffs are back, synthesized from each engine's own cylinders
+  and steam: every steam engine Realistic Firing fires has its own exhaust
+  beat, from a slow start to full speed, where it keeps its cadence instead
+  of turning into a rush of wind. Sound → Realistic chuffs turns them off,
+  and Sound → Chuff volume sets how loud they are.
+- The automatic fireman keeps a stoked fire even across the grate: he aims
+  the stoker's jets at each side's thin spots and rakes or hand-fires any
+  pile that builds up. He puts the feed pump on soon after you start and
+  keeps it on while drifting, and on a black stack he eases the stoker
+  instead of stopping it, so the pressure holds on a long pull.
+- Firewood crates and rag tins you've set down are cleared once you're
+  well away, instead of piling up in the Lost & Found. One stashed in a cab
+  or on a car stays there, and the Lost & Found's summon button no longer
+  takes it off the engine.
+- On Rearranged S282's 2-8-0, the mod's cab controls, the firehole and the
+  fire now sit in its moved cab.
+- The mod's valves and controls are already in the cabs of the nearest
+  steam engines as you walk up, instead of appearing when you board.
+  Firebox → Cabs loaded nearby sets how many (0 to 6); lower it if a
+  roundhouse full of engines runs slowly.
+
 ## 1.27.3 (2026-11-28)
 
 - Fixed the auto fireman falling behind on oil burners such as the 2901:

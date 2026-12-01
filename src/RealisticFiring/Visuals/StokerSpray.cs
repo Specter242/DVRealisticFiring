@@ -498,10 +498,12 @@ namespace RealisticFiring.Visuals
 #endif
                 && FireholeOpening.SeedForBench(car) && FireholeOpening.TryHole(car.carLivery.id, out var fitted))
             {
+                // The hole is in the firing frame (moved with a moved cab).
+                var firing = FiringFrame.Of(car);
                 var at = new Vector3(fitted.Middle, fitted.Foot - PlateBelowHole, fitted.Plane);
-                var point = bed.BoxPoint(car.transform.TransformPoint(at));
+                var point = bed.BoxPoint(firing.TransformPoint(at));
                 plateBox = point + new Vector3(0f, PlateInside, 0f);
-                var side = bed.BoxPoint(car.transform.TransformPoint(at + Vector3.right * (fitted.Width * 0.25f)));
+                var side = bed.BoxPoint(firing.TransformPoint(at + Vector3.right * (fitted.Width * 0.25f)));
                 nozzleAside = Mathf.Abs(side.x - point.x);
                 return;
             }
@@ -536,11 +538,13 @@ namespace RealisticFiring.Visuals
             plateBox = new Vector3(0.5f * (min.x + max.x), Mathf.Max(max.y, 0f) + PlateInside, min.z);
             if (car != null)
             {
-                var reach = CarSpace.LocalBounds(car.transform, colliders[0]);
+                // The hole is in the firing frame (moved with a moved cab).
+                var firing = FiringFrame.Of(car);
+                var reach = CarSpace.LocalBounds(firing, colliders[0]);
                 for (var i = 1; i < colliders.Length; i++)
-                    reach.Encapsulate(CarSpace.LocalBounds(car.transform, colliders[i]));
+                    reach.Encapsulate(CarSpace.LocalBounds(firing, colliders[i]));
                 var hole = FireholeOpening.For(car, reach);
-                var foot = bed.BoxPoint(car.transform.TransformPoint(new Vector3(0.5f * (hole.Min.x + hole.Max.x), hole.Min.y - PlateBelowHole, hole.Min.z)));
+                var foot = bed.BoxPoint(firing.TransformPoint(new Vector3(0.5f * (hole.Min.x + hole.Max.x), hole.Min.y - PlateBelowHole, hole.Min.z)));
                 plateBox = new Vector3(foot.x, plateBox.y, foot.z);
             }
             if (firebox.Car != null)

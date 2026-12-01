@@ -146,13 +146,27 @@ namespace RealisticFiring.Core
         /// <summary>
         /// With a feed pump fitted, once the engine has run with steam on this
         /// long, in s, he feeds with the pump, the injector shut, however light
-        /// the work; standing or drifting he goes back to the injector, as the
-        /// period practice was (an open heater has no exhaust to warm the feed).
+        /// the work; standing he goes back to the injector, as the period
+        /// practice was (an open heater has no exhaust to warm the feed). Until
+        /// tracker #99 he waited two minutes, and the pump fed little of a
+        /// short run.
         /// </summary>
-        public const float PumpAfter = 120f;
+        public const float PumpAfter = 30f;
 
-        /// <summary>Standing or drifting this long, in s, he shuts the pump for the injector: not for a moment's easing.</summary>
+        /// <summary>Standing this long, in s, he shuts the pump for the injector: not for a moment's stop.</summary>
         public const float PumpDrop = 15f;
+
+        /// <summary>
+        /// Drifting, he keeps the pump rather than changing feeds, its valve
+        /// choked to at most this as the steam shuts (for
+        /// <see cref="PumpChokeTime"/>) and whenever he hears it race
+        /// (tracker #99): under an open heater's racing valve (0.3), so its
+        /// water flashing as the exhaust stops does not race the pump.
+        /// </summary>
+        public const float PumpDriftValve = 0.25f;
+
+        /// <summary>How long after the steam shuts he keeps the pump choked to <see cref="PumpDriftValve"/>, in s: an open heater's water flashes off over a few seconds (<see cref="FeedPumpSpec.FlashTime"/>).</summary>
+        public const float PumpChokeTime = 20f;
 
         /// <summary>The water valve he starts a two-valve injector on, before he regulates it; at least its least.</summary>
         public const float StartWater = 0.6f;
@@ -217,6 +231,7 @@ namespace RealisticFiring.Core
         private float lastPressure = float.NaN;
         private float steamOnFor;
         private float steamOffFor;
+        private float standingFor;
         private bool feeding;
         private float feedingFor = LeastRest;
         // His reading of the glass, as the water would stand level.
@@ -536,16 +551,17 @@ namespace RealisticFiring.Core
             GlassTarget = goal + r.GlassTilt;
 
             // Once the engine has run a while with steam on, a fitted pump does
-            // the feeding, light work or hard; standing or drifting, the
-            // injector. Running light, the heard work alone shut a warm pump
-            // (a player, 2026-10-16).
+            // the feeding, light work or hard, and through a drift, choked;
+            // standing, the injector. Running light, the heard work alone shut
+            // a warm pump (a player, 2026-10-16).
             var steamOn = !r.Standing && r.Throttle >= ShutThrottle;
             steamOnFor = steamOn ? steamOnFor + dt : 0f;
             steamOffFor = steamOn ? 0f : steamOffFor + dt;
+            standingFor = r.Standing ? standingFor + dt : 0f;
             pumpRest = Math.Max(0f, pumpRest - dt);
             if (r.HasPump && (r.Pump == FeedPumpState.Tripped || r.Pump == FeedPumpState.LostSuction))
                 pumpRest = PumpRest;
-            var usePump = r.HasPump && pumpRest <= 0f && (onPump ? steamOffFor < PumpDrop : steamOnFor >= PumpAfter);
+            var usePump = r.HasPump && pumpRest <= 0f && (onPump ? standingFor < PumpDrop : steamOnFor >= PumpAfter);
             if (usePump != onPump)
             {
                 onPump = usePump;
@@ -591,6 +607,27 @@ namespace RealisticFiring.Core
                 actions.Pump = canFeed
                     ? Regulate(dt, r, goal, least, r.PumpFullFeed, ref pumpLever, ref pumpPerWork, hardAhead)
                     : 0f;
+                // Choked under where it races as the steam shuts, while an open
+                // heater's water flashes off, and whenever he hears it race;
+                // standing, until he changes feeds. Past that, drifting, he
+                // feeds by the glass as working: choked for the whole drift it
+                // could not soak up the heat as the injector had near the
+                // safety valve, the pressure stood higher, and his damper
+                // check held the draft back over the pull's heavy fire, which
+                // smoked (the S282 on the bench, 40 s black in a 3 min drift
+                // after a hard pull on 1.27.3, 79 s choked).
+                // With the safety valve about to lift he soaks its heat up with the
+                // feed, choked or not, unless the pump is heard racing.
+                var lifting = r.Pressure >= r.SafetyValve - LiftMargin;
+                // Soaking with the safety valve about to lift and the steam shut, wide open at once:
+                // turned up a glance at a time, the heat of a pull's fire lifted it as the steam shut.
+                if (lifting && soaking && !steamOn && canFeed && r.Pump != FeedPumpState.Racing)
+                    actions.Pump = pumpLever = 1f;
+                if (actions.Pump > 0f && (!steamOn && !lifting && (r.Standing || steamOffFor < PumpChokeTime) || r.Pump == FeedPumpState.Racing))
+                {
+                    actions.Pump = Math.Min(actions.Pump, PumpDriftValve);
+                    pumpLever = Math.Min(pumpLever, PumpDriftValve);
+                }
                 if (actions.Pump <= 0f)
                 {
                     pumpLever = float.NaN;

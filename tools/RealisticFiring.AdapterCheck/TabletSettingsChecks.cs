@@ -33,7 +33,7 @@ namespace RealisticFiring.AdapterCheck
         // The window's tabs (its Controls split into On screen and Keys) and their rows, in order.
         private static readonly (string Heading, string[] Fields)[] Layout =
         {
-            ("Display", new[] { "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow" }.Concat(Chimney).ToArray()),
+            ("Display", new[] { "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
             ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency",
                 "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
             ("Boiler", new[] { "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",

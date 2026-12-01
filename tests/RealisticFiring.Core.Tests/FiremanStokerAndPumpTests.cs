@@ -31,21 +31,58 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
-    public void WaitingForSmokeStopsTheStokerAndItResumesWhenTheStackClears()
+    public void ABlackStackOverHisMarkStopsTheStokerAndItResumesWhenTheStackClears()
     {
         var (fire, man, r) = FeedingStoker();
-        fire.AddCoal(10f, GrateZone.UnderDoor);
+        // Over his mark: a heavy bed smoking black is overfired.
+        fire.AddCoal(1.3f * man.CoalTarget - fire.CoalMass, GrateZone.UnderDoor);
         FireTestKit.Run(fire, FireTestKit.Inputs(.2f), 30f);
         Assert.True(fire.SootDensity > AutoFireman.BlackSmoke, $"soot {fire.SootDensity}");
         var a = man.Step(.1f, fire, r);
+        Assert.True(fire.CoalMass > man.CoalTarget, $"bed {fire.CoalMass:F0} against his mark {man.CoalTarget:F0}");
         Assert.True(man.WaitingOnSmoke);
+        Assert.False(man.EasingOnSmoke);
         Assert.Equal(0f, a.StokerThrottle);
         Assert.Equal(0f, a.Shovelful);
         Assert.False(man.Stoking);
-        FireTestKit.Run(fire, FireTestKit.Inputs(25f, .2f), 60f);
+        FireTestKit.Run(fire, FireTestKit.Inputs(25f, .2f), 120f);
         Assert.True(fire.SootDensity < AutoFireman.BlackSmoke);
-        a = man.Step(.1f, fire, r);
+        for (var i = 0; i < 20; i++) a = man.Step(.1f, fire, r);
         Assert.True(a.StokerThrottle > 0f);
+    }
+
+    [Fact]
+    public void ABlackStackUnderHisMarkWorkingEasesTheStokerAndOpensTheDraftRatherThanStoppingIt()
+    {
+        // Tracker #78: stopped for black smoke about half the time with the
+        // bed 15 to 25 % under his mark, the pressure fell 4 bar in four minutes.
+        var (fire, man, r) = FeedingStoker();
+        var feeding = man.Step(.1f, fire, r);
+        fire.AddCoal(10f, GrateZone.UnderDoor);
+        FireTestKit.Run(fire, FireTestKit.Inputs(.2f), 30f);
+        Assert.True(fire.SootDensity > AutoFireman.BlackSmoke, $"soot {fire.SootDensity}");
+        // The bed burning as it was when he last watched it.
+        for (var i = 0; i < 100; i++) man.Step(.1f, FireTestKit.BurningFire(Footplate.S282, fire.CoalMass, FireTestKit.CleanCoal), r);
+        FiremanActions a = default;
+        for (var i = 0; i < 40; i++) a = man.Step(.1f, fire, r);
+        output.WriteLine($"bed {fire.CoalMass:F0}/{man.CoalTarget:F0}, throttle {a.StokerThrottle:F2} (feeding {feeding.StokerThrottle:F2}), blower {a.Blower:F2}, damper {a.Damper:F2}, door {a.Door:F2}");
+        Assert.True(fire.CoalMass < man.CoalTarget);
+        Assert.True(man.WaitingOnSmoke);
+        Assert.True(man.EasingOnSmoke);
+        Assert.True(man.Stoking);
+        Assert.True(a.StokerThrottle > 0f, "he stopped the stoker under his mark");
+        // No catching up: no more than SmokeFeed of what he saw the bed burn.
+        Assert.True(a.StokerThrottle < feeding.StokerThrottle);
+        Assert.Equal(0f, a.Shovelful);
+        Assert.True(a.Blower >= AutoFireman.SmokeWorkingBlower);
+        Assert.Equal(1f, a.Damper);
+        Assert.True(a.Door >= AutoFireman.DoorCrack);
+
+        // At the safety valve it still stops: that is the pressure's stop, not the smoke's.
+        r.Pressure = 14.9f;
+        a = man.Step(.1f, fire, r);
+        Assert.Equal(0f, a.StokerThrottle);
+        Assert.False(man.EasingOnSmoke);
     }
 
     [Theory]
@@ -203,8 +240,12 @@ namespace RealisticFiring.Core.Tests;
         engine.EngineSteam = Cruise;
         var low = 1f;
         var high = 0f;
-        engine.Run(60f);
+        // Half a minute's running, not two (tracker #99).
+        Assert.Equal(30f, AutoFireman.PumpAfter);
+        engine.Run(AutoFireman.PumpAfter - 5f);
         Assert.False(engine.Fireman.OnPump);
+        engine.Run(10f);
+        Assert.True(engine.Fireman.OnPump);
         engine.Run(600f, e =>
         {
             if (e.Time > AutoFireman.PumpAfter + 60f)
@@ -223,13 +264,16 @@ namespace RealisticFiring.Core.Tests;
 
         engine.EngineSteam = 0f;
         engine.Standing = true;
-        engine.Run(30f);
+        engine.Run(AutoFireman.PumpDrop / 2f);
+        Assert.True(engine.Fireman.OnPump);
+        Assert.InRange(engine.PumpValve, 0f, AutoFireman.PumpDriftValve);
+        engine.Run(AutoFireman.PumpDrop);
         Assert.False(engine.Fireman.OnPump);
         Assert.Equal(0f, engine.PumpValve);
     }
 
     [Fact]
-    public void RunningLightWithSteamOnHeKeepsThePump()
+    public void RunningLightWithSteamOnHeKeepsThePumpAndDriftingToo()
     {
         // Light engine with the throttle cracked: far under the work he
         // counted as working, which shut a warm pump (a player, 2026-10-16).
@@ -241,13 +285,89 @@ namespace RealisticFiring.Core.Tests;
         engine.Run(600f, e => dropped |= !e.Fireman.OnPump);
         Assert.False(dropped, "he shut the pump running light with steam on");
 
-        // Drifting, steam shut: a moment's easing keeps it, a while goes to the injector.
+        // Drifting, steam shut: he keeps the pump through the drift and never
+        // changes feeds (tracker #99; until then he went back to the injector
+        // after 15 s).
         engine.Throttle = 0f;
         engine.EngineSteam = 0f;
-        engine.Run(AutoFireman.PumpDrop / 2f);
+        var injector = 0f;
+        engine.Run(180f, e =>
+        {
+            dropped |= !e.Fireman.OnPump;
+            injector = Math.Max(injector, e.InjectorLever);
+        });
+        output.WriteLine($"drifting 3 min: on the pump throughout {!dropped}, the injector at most {injector:F2}, glass {engine.Glass:F2}");
+        Assert.False(dropped, "he changed feeds drifting");
+        Assert.Equal(0f, injector);
+        // Drifting near the safety valve he soaks the heat up with feed, as ever.
+        Assert.InRange(engine.Glass, AutoFireman.GlassGoal - 0.1f, AutoFireman.GlassSoak + 0.05f);
+
+        // Steam on again, the pump carries on without a change of feeds.
+        engine.Throttle = 0.6f;
+        engine.EngineSteam = Climb;
+        engine.Run(120f, e =>
+        {
+            dropped |= !e.Fireman.OnPump;
+            injector = Math.Max(injector, e.InjectorLever);
+        });
+        Assert.False(dropped);
+        Assert.Equal(0f, injector);
+    }
+
+    [Fact]
+    public void AsTheSteamShutsThePumpIsChokedThenFedByTheGlassAgain()
+    {
+        var engine = new Footplate(injectorDelivery: 4.6f, pumpFeed: 4.2f) { EngineSteam = Cruise };
+        engine.Run(AutoFireman.PumpAfter + 60f);
         Assert.True(engine.Fireman.OnPump);
-        engine.Run(AutoFireman.PumpDrop);
-        Assert.False(engine.Fireman.OnPump);
+        // Drifting, the glass low, the pressure at his mark: he wants a good feed.
+        var readings = engine.Readings;
+        readings.Throttle = 0f;
+        readings.Work = 0f;
+        readings.Pressure = engine.Fireman.PressureTarget;
+        readings.Glass = 0.3f;
+        var most = 0f;
+        FiremanActions a = default;
+        for (var t = 0f; t < AutoFireman.PumpChokeTime - 1f; t += Footplate.Dt)
+        {
+            a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
+            most = Math.Max(most, a.Pump);
+        }
+        Assert.True(engine.Fireman.OnPump);
+        Assert.InRange(most, FeedPumpSpec.ShutOpening, AutoFireman.PumpDriftValve);
+        for (var t = 0f; t < 20f; t += Footplate.Dt)
+            a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
+        Assert.True(engine.Fireman.OnPump);
+        Assert.True(a.Pump > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2} after the choke");
+        // With the safety valve about to lift, soaking, he opens it wide at once.
+        readings.Pressure = readings.SafetyValve - 0.1f;
+        readings.Glass = 0.6f;
+        for (var t = 0f; t < 10f; t += Footplate.Dt)
+            a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
+        Assert.Equal(1f, a.Pump);
+    }
+
+    [Fact]
+    public void APumpHeardRacingIsChokedUnderWhereItRaces()
+    {
+        var engine = new Footplate(injectorDelivery: 4.6f, pumpFeed: 4.2f) { EngineSteam = Cruise };
+        engine.Run(AutoFireman.PumpAfter + 60f);
+        Assert.True(engine.Fireman.OnPump);
+        // The glass low with the pressure at his mark: he wants a good feed.
+        var readings = engine.Readings;
+        readings.Pump = FeedPumpState.Racing;
+        readings.Pressure = engine.Fireman.PressureTarget;
+        readings.Glass = 0.3f;
+        FiremanActions a = default;
+        for (var i = 0; i < 200; i++)
+            a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
+        Assert.True(engine.Fireman.OnPump);
+        Assert.InRange(a.Pump, FeedPumpSpec.ShutOpening, AutoFireman.PumpDriftValve);
+        // Not racing, the low glass opens it up.
+        readings.Pump = FeedPumpState.Feeding;
+        for (var i = 0; i < 200; i++)
+            a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
+        Assert.True(a.Pump > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2}");
     }
 
     [Theory]

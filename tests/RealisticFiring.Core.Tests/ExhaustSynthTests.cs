@@ -148,10 +148,10 @@ public class ExhaustSynthTests
             var beats = turns * 4.0;
             var kept = Sound(new ExhaustTuning(), state, 5f);
             var roar = Sound(new ExhaustTuning { StaccatoDepth = 0f }, state, 5f);
-            var gun = Sound(new ExhaustTuning { StaccatoFrom = 12f, StaccatoFull = 18f, StaccatoDepth = 1.1f }, state, 5f);
+            var gun = Sound(new ExhaustTuning { StaccatoFrom = 12f, StaccatoFull = 18f, StaccatoDepth = 1.1f, CadenceTarget = 0f }, state, 5f);
             Assert.InRange(Beat(kept, beats), 0.06, 0.14);
             Assert.True(Beat(kept, beats) >= Beat(roar, beats) - 0.005, $"{beats}: {Beat(kept, beats):0.000} under the roar's {Beat(roar, beats):0.000}");
-            Assert.True(Beat(kept, beats) < 0.55 * Beat(gun, beats), $"{beats}: {Beat(kept, beats):0.000} against 997's {Beat(gun, beats):0.000}");
+            Assert.True(Beat(kept, beats) < 0.67 * Beat(gun, beats), $"{beats}: {Beat(kept, beats):0.000} against 997's {Beat(gun, beats):0.000}");
             Assert.InRange(20.0 * Math.Log10(Rms(kept) / Rms(roar)), -1.0, 1.0);
         }
         var fastest = new ExhaustState { TurnsPerSecond = 6f, Cutoff = 0.22f, Chest = 12.5f };

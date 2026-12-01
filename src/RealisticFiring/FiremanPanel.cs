@@ -184,7 +184,9 @@ namespace RealisticFiring
                 {
                     Label = "Fire",
                     Value = $"{rig.Firebox.Model.CoalMass:F0} kg · wants {coal.CoalTarget:F0} kg" +
-                            (coal.RoundLeft > 0 ? " · firing" : coal.WaitingOnSmoke ? " · waiting for the smoke" : ""),
+                            (coal.RoundLeft > 0 ? " · firing" : coal.Raking ? " · raking a pile level"
+                                : coal.EasingOnSmoke ? " · stoker eased for the smoke" : coal.WaitingOnSmoke ? " · waiting for the smoke"
+                                : coal.DriftDraft ? " · blower on for the smoke" : coal.SmokeLimited ? " · fired lighter for the smoke" : ""),
                 });
                 rows.Add(new Row { Label = "Firing for", Value = $"{man.PlannedSteam:F1} kg/s of steam" });
                 if (r.HasStoker)
@@ -193,7 +195,7 @@ namespace RealisticFiring
                         : r.StokerTableLoaded
                             ? new Row { Label = "Stoker", Value = "coal on the table · using the hook", Level = AdviceLevel.Watch }
                         : coal.Stoking
-                            ? new Row { Label = "Stoker", Value = $"{P0(rig.Actions.StokerThrottle)} · jets front {P0(rig.Actions.FrontJets)}, back {P0(rig.Actions.BackJets)}" }
+                            ? new Row { Label = "Stoker", Value = $"{P0(rig.Actions.StokerThrottle)} · jets front {P0(rig.Actions.LeftFrontJet)}/{P0(rig.Actions.RightFrontJet)}, back {P0(rig.Actions.LeftBackJet)}/{P0(rig.Actions.RightBackJet)}" }
                             : new Row { Label = "Stoker", Value = "shut · master jet cracked" });
             }
             else if (rig.OilFireman is AutoOilFireman oil)
@@ -407,10 +409,12 @@ namespace RealisticFiring
             {
                 var fire = rig.Firebox.Model;
                 yield return $"Fire {fire.CoalMass:F0} kg, wants {coal.CoalTarget:F0} kg for {man.PlannedSteam:F1} kg/s of steam" +
-                             (coal.RoundLeft > 0 ? ", firing" : coal.WaitingOnSmoke ? ", waiting for the smoke to clear" : "");
+                             (coal.RoundLeft > 0 ? ", firing" : coal.Raking ? ", raking a pile level"
+                                 : coal.EasingOnSmoke ? ", the stoker eased and the draft opened for the smoke" : coal.WaitingOnSmoke ? ", waiting for the smoke to clear"
+                                 : coal.DriftDraft ? ", the blower and damper open to burn the smoke" : coal.SmokeLimited ? $", firing {coal.SmokeTrim:P0} lighter and the bed left uneven for the smoke" : "");
                 if (r.HasStoker)
                     yield return r.StokerJammed ? "Stoker jammed: he is reversing it to clear the screw"
-                        : coal.Stoking ? $"Stoker running at {rig.Actions.StokerThrottle:P0}, jets: front {rig.Actions.FrontJets:P0}, back {rig.Actions.BackJets:P0}"
+                        : coal.Stoking ? $"Stoker running at {rig.Actions.StokerThrottle:P0}, jets: front {rig.Actions.LeftFrontJet:P0} left, {rig.Actions.RightFrontJet:P0} right, back {rig.Actions.LeftBackJet:P0} left, {rig.Actions.RightBackJet:P0} right"
                         : "Stoker shut, the master jet cracked to keep the plate cool";
             }
             else if (rig.OilFireman is AutoOilFireman oil)

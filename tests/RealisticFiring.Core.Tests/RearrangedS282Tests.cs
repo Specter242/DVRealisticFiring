@@ -135,4 +135,44 @@ namespace RealisticFiring.Core.Tests;
         Assert.True(BoilerResize.CarriesWater(0f, Volume, 25f, 0f, Volume * 1.2f, 25f));
         Assert.Equal(1f, BoilerResize.Carried(0f, 0f));
     }
+
+    // Rearranged 3.0.1's 2-8-0 Consolidation (tracker #92, job 3460): the S282's cab, its
+    // loaded interior and its teleport point 1.23 m forward of the stock cab.
+    private static readonly (float, float, float) StockCab = (1.10f, 1.37f, -0.59f);
+
+    [Fact]
+    public void A_cab_no_mod_moved_has_no_shift()
+    {
+        Assert.Equal((0f, 0f, 0f), CabShift.Of((0f, 0f, 0f), (0f, 0f, 0f), StockCab, StockCab));
+        Assert.False(CabShift.Moves(CabShift.Of(null, null, StockCab, StockCab)));
+        Assert.False(CabShift.Moves(CabShift.Of(null, null, null, null)));
+        // The game's reparenting of the teleport point, rounded: not a move.
+        Assert.False(CabShift.Moves(CabShift.Of(null, null, (1.10f, 1.37f, -0.5895f), StockCab)));
+    }
+
+    [Fact]
+    public void The_2_8_0s_cab_is_shifted_forward_by_its_loaded_interior()
+    {
+        var shift = CabShift.Of((0f, 0f, 1.23f), (0f, 0f, 0f), (1.10f, 1.37f, 0.64f), StockCab);
+        Assert.True(CabShift.Moves(shift));
+        Assert.Equal(1.23f, shift.Z, 4);
+        Assert.Equal(0f, shift.X, 4);
+    }
+
+    [Fact]
+    public void The_teleport_point_gives_the_shift_while_the_cab_is_unloaded()
+    {
+        var shift = CabShift.Of(null, (0f, 0f, 0f), (1.10f, 1.37f, 0.64f), StockCab);
+        Assert.Equal(1.23f, shift.Z, 3);
+    }
+
+    [Fact]
+    public void The_loaded_interior_comes_before_the_teleport_point()
+    {
+        // The point moved and the interior not yet (or the other way about): the mod's parts are
+        // built in the interior and move with it, so its place is the one they go by.
+        Assert.Equal((0f, 0f, 0f), CabShift.Of((0f, 0f, 0f), (0f, 0f, 0f), (1.10f, 1.37f, 0.64f), StockCab));
+        // A longer body (the 4-12-2's) moves the cab back.
+        Assert.Equal(-0.9f, CabShift.Of((0f, 0f, -0.9f), (0f, 0f, 0f), StockCab, StockCab).Z, 4);
+    }
 }

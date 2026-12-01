@@ -269,6 +269,13 @@ namespace RealisticFiring.Sim
         /// <summary>Prototype maximum actual evaporation, kg/s, when the boiler is sized to its prototype.</summary>
         public float? PrototypeEvaporation { get; set; }
 
+        /// <summary>
+        /// The prototype's cylinders, bore and stroke in m, where known: what the
+        /// chuff synthesizer voices (ExhaustSpecs), whatever the game's engine
+        /// definition sizes its steam by. Null takes the game's.
+        /// </summary>
+        public (float Bore, float Stroke)? PrototypeCylinders { get; set; }
+
         public FireboxCharacters.Firebox Firebox { get; set; }
         public BlowerSpec? Blower { get; set; }
         public SafetyValveSpec? SafetyValve { get; set; }

@@ -64,6 +64,7 @@ namespace RealisticFiring.Sim
                 Id = "LocoS282A",
                 Liveries = new[] { "LocoS282A" },
                 CoalFirebox = true,
+                PrototypeCylinders = (0.660f, 0.762f),
                 // Its drawn arch covers about the front half of the grate (BrickArch): a full arch, as the tested engines'.
                 // A road engine's fire (about 150 lb/sq ft/h at its most): BE's 3-1/4-in tubes with 0.150-in nozzles,
                 // on 24-in centers along its 1.9 m of grate, staggered: six (council round 1).
@@ -139,6 +140,8 @@ namespace RealisticFiring.Sim
             new LocomotiveProfile
             {
                 Id = "LocoS060",
+                // The USATC S100's 16-1/2 by 24 in. (Wikipedia, "USATC S100 Class"), as the game's engine has them.
+                PrototypeCylinders = (0.419f, 0.610f),
                 Liveries = new[] { "LocoS060" },
                 CoalFirebox = true,
                 // Short arch (0.68 m of a 1.86 m grate, 37 %): reaches about three-quarters as far as a full arch's half.

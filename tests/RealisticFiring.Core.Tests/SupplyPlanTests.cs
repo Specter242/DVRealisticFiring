@@ -197,6 +197,45 @@ public class SupplyPlanTests
         Assert.False(SupplyPlan.Refills(0f, 2.5f, 0f, held: false));
     }
 
+    [Fact] public void APlayersCrateLeftLyingLooseIsClearedOnceThePlayerIsFarOff()
+    {
+        // Set down at a supply place or dropped on open ground alike.
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: 20f));
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: SupplyPlan.ClearReach));
+        Assert.True(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: SupplyPlan.ClearReach + 1f));
+        Assert.True(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: 5000f));
+    }
+
+    [Fact] public void ACrateIsClearedBeforeTheGameWouldSweepItToLostAndFound() =>
+        // RespawnOnDrop sends a player's item there 200 m off; unowned ones sleep at 192 m.
+        Assert.True(SupplyPlan.ClearReach < 192f && SupplyPlan.ClearReach >= 150f);
+
+    [Fact] public void ACrateStashedHeldOrCarriedIsKeptHoweverFarThePlayerIs()
+    {
+        // Aboard an engine or tender (or on a home's shelf), in a hand, or in the inventory.
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: true, playerDistance: 5000f));
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: true, carried: false, aboard: false, playerDistance: 5000f));
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: true, aboard: false, playerDistance: 5000f));
+    }
+
+    [Fact] public void ACrateInTheLostAndFoundIsAlwaysCleared()
+    {
+        Assert.True(SupplyPlan.Clears(claimed: true, inLostAndFound: true, held: false, carried: false, aboard: false, playerDistance: float.NaN));
+        Assert.True(SupplyPlan.Clears(claimed: true, inLostAndFound: true, held: false, carried: false, aboard: false, playerDistance: 1f));
+    }
+
+    [Fact] public void ASupplyPlacesOwnStockIsNeverCleared()
+    {
+        Assert.False(SupplyPlan.Clears(claimed: false, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: 5000f));
+        Assert.False(SupplyPlan.Clears(claimed: false, inLostAndFound: true, held: false, carried: false, aboard: false, playerDistance: 5000f));
+    }
+
+    [Fact] public void ALooseCrateIsNotClearedWhileThePlayersDistanceIsUnknown()
+    {
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: float.NaN));
+        Assert.False(SupplyPlan.Clears(claimed: true, inLostAndFound: false, held: false, carried: false, aboard: false, playerDistance: float.PositiveInfinity));
+    }
+
     [Fact] public void ACrateWhoseDistanceIsNoNumberIsNotRefilled()
     {
         Assert.False(SupplyPlan.Refills(float.NaN, 0f, 0f, held: false));

@@ -198,7 +198,7 @@ namespace RealisticFiring.Visuals
         public static void EnsureFitted()
         {
             var refit = fittedVersion != Upgrades.Fittings.Version || AnyGuidChanged();
-            if (!refit && Time.unscaledTime < nextCheck)
+            if (!refit && !CabPreload.FreshCab && Time.unscaledTime < nextCheck)
                 return;
             nextCheck = Time.unscaledTime + 1f;
             fittedVersion = Upgrades.Fittings.Version;

@@ -1,4 +1,3 @@
-#if !PUBLIC_RELEASE
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -42,14 +41,10 @@ namespace RealisticFiring.Visuals
         // A drifting engine's panting now, as a share of a working beat; read at each beat.
         private float breath;
 
-#if PUBLIC_RELEASE
-        private bool SynthHeard => false;
-#else
-        // The synthesized exhaust on the S282 in test builds (ChuffSynth), in place of the recordings while steam is on.
+        // The synthesized exhaust, on the engines it is heard on (ChuffSynth), in place of the recordings while steam is on.
         private ChuffSynth synth;
 
         private bool SynthHeard => synth != null && ChuffSynth.Heard;
-#endif
 
         private ChuffPlayer(ChuffClipsSimReader reader, TrainCar car, ReciprocatingSteamEngine engine, ChuffSpace space)
         {
@@ -79,9 +74,7 @@ namespace RealisticFiring.Visuals
                 space = stack.gameObject.AddComponent<ChuffSpace>();
             space.Init(car, reader);
             var player = new ChuffPlayer(reader, car, engine, space);
-#if !PUBLIC_RELEASE
             player.synth = ChuffSynth.For(space, car, engine, config);
-#endif
             ByReader[reader] = player;
             foreach (var loop in reader.chuffLoops ?? new ChuffClipsSimReader.ChuffLoop[0])
                 if (loop != null)
@@ -99,10 +92,8 @@ namespace RealisticFiring.Visuals
                 ByLoop.Remove(loop);
             if (player.space != null)
                 player.space.Sleep();
-#if !PUBLIC_RELEASE
             if (player.synth != null)
                 player.synth.Sleep();
-#endif
         }
 
         /// <summary>A beat, in place of the game's; false leaves it to the game.</summary>
@@ -289,4 +280,3 @@ namespace RealisticFiring.Visuals
         }
     }
 }
-#endif

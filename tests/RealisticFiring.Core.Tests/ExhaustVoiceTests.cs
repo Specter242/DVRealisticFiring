@@ -156,6 +156,31 @@ public class ExhaustVoiceTests
     }
 
     [Fact]
+    public void The_merged_sound_at_speed_is_eased_down_and_slower_beats_are_left_alone()
+    {
+        Assert.Equal(1.0, ExhaustVoice.MergedGain(7.0, true));
+        Assert.Equal(1.0, ExhaustVoice.MergedGain(ExhaustVoice.MergeFrom, false));
+        Assert.Equal(1.0, ExhaustVoice.MergedGain(double.NaN, true));
+        Assert.Equal(-3.0, 20.0 * Math.Log10(ExhaustVoice.MergedGain(19.0, true)), 6);
+        Assert.Equal(-7.0, 20.0 * Math.Log10(ExhaustVoice.MergedGain(19.0, false)), 6);
+        Assert.Equal(ExhaustVoice.MergedGain(-19.0, false), ExhaustVoice.MergedGain(19.0, false));
+        var last = 1.0;
+        for (var b = 12.0; b <= 30.0; b += 0.5)
+        {
+            var g = ExhaustVoice.MergedGain(b, false);
+            Assert.True(g <= last + 1e-12, $"{b}: {g} over {last}");
+            last = g;
+        }
+        // Outside more than in the cab, where the recordings' level was nearer.
+        Assert.True(ExhaustVoice.MergedGain(16.0, false) < ExhaustVoice.MergedGain(16.0, true));
+        Assert.Equal(-9.0, 20.0 * Math.Log10(ExhaustVoice.MergedGain(26.0, true)), 6);
+        Assert.Equal(-13.0, 20.0 * Math.Log10(ExhaustVoice.MergedGain(26.0, false)), 6);
+        Assert.Equal(ExhaustVoice.MergedGain(26.0, true), ExhaustVoice.MergedGain(40.0, true));
+        var middle = 20.0 * Math.Log10(ExhaustVoice.MergedGain(22.5, true));
+        Assert.True(middle < -3.0 && middle > -9.0, $"22.5 beats a second in the cab: {middle} dB");
+    }
+
+    [Fact]
     public void Slow_beats_are_lifted_and_brisk_ones_left_alone()
     {
         Assert.Equal(1.0, ExhaustVoice.LiftFor(1.7));

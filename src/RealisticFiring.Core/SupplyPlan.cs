@@ -198,6 +198,23 @@ namespace RealisticFiring.Core
  public static bool Refills(float dx, float dy, float dz, bool held) =>
             !held && Finite(dx) && Finite(dy) && Finite(dz) && Sq(dx) + Sq(dy) + Sq(dz) < RefillReach * RefillReach;
 
+        /// <summary>
+        /// How far from the player a crate or tin left lying loose is cleared
+        /// away, m: past where a supply place stocks (150 m) and short of
+        /// where the game would sweep a player's item to Lost &amp; Found
+        /// (<c>RespawnOnDrop</c>, 200 m) or put an unowned one to sleep
+        /// (<c>ItemDisablerGrid</c>, 192 m).
+        /// </summary>
+        public const float ClearReach = 150f;
+
+ public static bool Clears(bool claimed, bool inLostAndFound, bool held, bool carried, bool aboard, float playerDistance)
+        {
+            if (!claimed) return false;
+            if (inLostAndFound) return true;
+            if (held || carried || aboard) return false;
+            return Finite(playerDistance) && playerDistance > ClearReach;
+        }
+
  public static string Bearing(float dx, float dz, float facingX, float facingZ)
         {
             if (!Finite(dx) || !Finite(dz) || !Finite(facingX) || !Finite(facingZ) || Sq(facingX) + Sq(facingZ) < 1e-8f)

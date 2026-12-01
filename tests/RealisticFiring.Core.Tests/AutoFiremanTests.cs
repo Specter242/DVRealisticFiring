@@ -912,11 +912,9 @@ namespace RealisticFiring.Core.Tests;
                 Last = Man.Step(FireTestKit.Dt, Fire, Readings);
                 if (Last.Shovelful > 0f)
                     shovel.Deliver(Fire, Last.Shovelful, Last.Aim);
-                var controls = new StokerControls
-                {
-                    Direction = Last.StokerDirection, Throttle = Last.StokerThrottle, MasterJet = Last.MasterJet,
-                    LeftBack = Last.BackJets, RightBack = Last.BackJets, LeftFront = Last.FrontJets, RightFront = Last.FrontJets, Fines = Last.FinesJet,
-                };
+                if (Last.Rake.HasValue)
+                    Fire.Rake(Last.Rake.Value);
+                var controls = Last.StokerSettings;
                 stoker.Step(FireTestKit.Dt, new StokerInputs { Controls = controls, BoilerPressure = Readings.Pressure, TenderCoal = 10000f, AirFlow = air }, Fire);
                 Fire.Step(FireTestKit.Dt, new FireInputs
                 {

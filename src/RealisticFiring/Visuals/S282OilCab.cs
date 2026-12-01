@@ -51,7 +51,7 @@ namespace RealisticFiring.Visuals
         /// <summary>Fits every loaded S282 cab that lacks its oil burner's equipment.</summary>
         internal static void EnsureFitted()
         {
-            if (!Main.Session.S282OilBurner || Time.unscaledTime < nextCheck)
+            if (!Main.Session.S282OilBurner || !CabPreload.FreshCab && Time.unscaledTime < nextCheck)
                 return;
             nextCheck = Time.unscaledTime + 1f;
             var spawner = CarSpawner.Instance;

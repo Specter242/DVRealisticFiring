@@ -90,6 +90,8 @@ namespace RealisticFiring
                 "High: full detail. Medium: flames at half resolution, half the coal lumps, 20 surface updates/s; much cheaper leaning into the firebox. Low: fewer flame samples too, a quarter of the lumps, 10 updates/s. Firelight stays the same.");
             s.AshpanGlow = Slider("Ashpan glow", s.AshpanGlow, 0f, 3f, 1, "×",
                 "Light beneath the engine, dimmed by ash. 0 turns it off.");
+            s.NearbyCabs = (int)Slider("Cabs loaded nearby", Mathf.Clamp(s.NearbyCabs, 0, Settings.MaxNearbyCabs), 0f, Settings.MaxNearbyCabs, 0, "",
+                "How many of the nearest steam engines keep their full cab, with the mod's valves and controls, while you stand near them, so nothing appears as you board. Lower it if a roundhouse full of engines runs slowly; 0 loads a cab only once aboard.");
             End();
 
             Begin("CHIMNEY", stackHandedOff
@@ -262,14 +264,12 @@ namespace RealisticFiring
 
         private void Sound(Settings s)
         {
-#if !PUBLIC_RELEASE
             Begin("CHUFFS", "How the chimney's beats sound.");
             s.RealisticChuffs = Toggle("Realistic chuffs", s.RealisticChuffs,
                 "Each beat as loud as the steam it lets go, the soft and hard sounds blending, each engine's own slightly uneven beat, " +
                 "a drifting engine's panting, and echoes off walls, cuttings and tunnels. Off, the game's own chuffs.");
             s.ChuffVolume = Slider("Chuff volume", s.ChuffVolume, 0f, 200f, 0, "%", "How loud the realistic chuffs are. 100 is normal; 0 is silent.");
             End();
-#endif
 
             Begin("VOLUME", "Adjust individual effects. 1 is normal volume; 0 is silent.");
             s.OilBurnerVolume = Slider("Oil burner", s.OilBurnerVolume, 0f, 2f, 1, "×", "The roar and drumming of the burner.");

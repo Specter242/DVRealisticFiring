@@ -22,8 +22,11 @@ namespace RealisticFiring.Items
         private float nextScan;
         private void Update()
         {
-            if (Time.time < nextScan || PlayerManager.PlayerTransform == null || !SuppliesEnabled) return;
+            if (Time.time < nextScan || PlayerManager.PlayerTransform == null) return;
             nextScan = Time.time + 5f;
+            // Crates and tins already out stay tidy with the supplies off too.
+            SupplyLitter.Sweep();
+            if (!SuppliesEnabled) return;
             FireStartingItems.Register();
             foreach (var fire in FireboxRegistry.All) Attach(fire.Car);
             foreach (var oil in RealisticOilFirebox.All) Attach(oil.Car);
@@ -607,6 +610,8 @@ namespace RealisticFiring.Items
             }
             // Any other set down by the place is filled too: a player's from
             // here or from another place (a crate carried off never refilled).
+            // Left lying here, it is cleared away once the player goes
+            // (SupplyLitter), so none piles up.
             foreach (var item in SetDownHere(kind))
                 if (item != stock) item.Count = FireStartingItems.ContainerCapacity;
             if (stock != null)

@@ -49,7 +49,7 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds any loaded oil burner cab's valves that are missing.</summary>
         public static void EnsureBuilt()
         {
-            if (Time.unscaledTime < nextCheck)
+            if (!CabPreload.FreshCab && Time.unscaledTime < nextCheck)
                 return;
             nextCheck = Time.unscaledTime + 1f;
             foreach (var firebox in RealisticOilFirebox.All)

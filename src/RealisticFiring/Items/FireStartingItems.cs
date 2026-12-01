@@ -369,14 +369,63 @@ namespace RealisticFiring.Items
             if (save != null) { save.ItemSaveDataRequested -= Save; save.ItemSaveDataLoaded -= Restore; }
         }
 
-        // Station stock becomes the player's when picked up: saved, and like
-        // any of their things swept to Lost & Found when left behind.
+        // Station stock becomes the player's when picked up: saved, and kept
+        // where they stash it; left lying loose, cleared away rather than
+        // swept to Lost & Found (SupplyLitter).
         private void OnGrabbed(ControlImplBase _)
         {
             var spec = GetComponent<InventoryItemSpec>();
             if (spec == null || spec.BelongsToPlayer || Net.ItemsRemote) return;
             spec.BelongsToPlayer = true;
             SingletonBehaviour<StorageController>.Instance.AddItemToWorldStorage(item);
+        }
+
+        /// <summary>
+        /// Stashed where the game keeps a player's item: aboard a car (in
+        /// its cab, on its deck: the car's interior, which the item is
+        /// parented to when it settles on any of the car's colliders,
+        /// <c>ItemReparentingBase.OnCollisionEnter</c>) or on a home's shelf
+        /// (<c>ItemStaticParent</c>). The game saves one aboard with the
+        /// car's GUID, its place in the car's frame (<c>StorageSerializer</c>),
+        /// and loads it back into that car (<c>StartingItemsController</c>);
+        /// it rides with the car, never put to sleep (<c>ItemDisabler</c>)
+        /// nor swept to Lost &amp; Found (<c>RespawnOnDrop</c>'s spawn parent).
+        /// </summary>
+        internal bool Stashed => TrainCar.Resolve(gameObject) != null || GetComponentInParent<ItemStaticParent>() != null;
+
+        /// <summary>
+        /// Whether this crate or tin is cleared away (<see cref="SupplyPlan.Clears"/>):
+        /// a player's, in the Lost &amp; Found or lying loose with the player
+        /// more than <see cref="SupplyPlan.ClearReach"/> from it
+        /// (<paramref name="playerDistance"/>). Never one held, carried, or
+        /// <see cref="Stashed"/>.
+        /// </summary>
+        internal bool Clears(StorageController storage, float playerDistance)
+        {
+            if (Consumed || item == null || storage == null || !FireStartingItems.IsContainer(Kind)) return false;
+            var spec = GetComponent<InventoryItemSpec>();
+            if (spec == null) return false;
+            var belongs = storage.GetBelongingStorage(item);
+            var inLostAndFound = belongs != null && belongs == storage.StorageLostAndFound;
+            // Inventory, belt, an item container, an installed gadget: any storage but the world's and Lost & Found's.
+            var carried = item.IsBoundToPlayer(includeInStashedContainer: true)
+                          || belongs != null && belongs != storage.StorageWorld && !inLostAndFound;
+            return SupplyPlan.Clears(spec.BelongsToPlayer, inLostAndFound, Held, carried, item.IsSnapped || Stashed, playerDistance);
+        }
+
+        /// <summary>
+        /// Clears this crate or tin away: out of its storage, so neither
+        /// saved nor swept, and gone from the world. The host's (or a game
+        /// whose items are its own) alone.
+        /// </summary>
+        internal void Clear()
+        {
+            if (Consumed || Net.ItemsRemote) return;
+            Consumed = true;
+            var storage = SingletonBehaviour<StorageController>.Instance;
+            if (storage != null && item != null && storage.GetBelongingStorage(item) != null)
+                storage.RemoveItemFromStorageItemList(item);
+            Destroy(gameObject);
         }
 
         // A held container's use: a piece out on top of it, for VR hands (the

@@ -44,8 +44,20 @@ namespace RealisticFiring.Core
         public const float HurriedRoundGap = 5f;
         private const float DoorLead = 0.4f;
 
-        /// <summary>With the stoker feeding, he fires by hand only a corner it starves, at most this many shovelfuls a round.</summary>
-        public const int StokerRound = 2;
+        /// <summary>With the stoker feeding, he fires by hand only the zones it starves, at most this many shovelfuls a round.</summary>
+        public const int StokerRound = 3;
+
+        /// <summary>
+        /// A zone carrying more than this many times its share of the bed (the
+        /// shares going with the square of each zone's draft, as he fires) and
+        /// at least a shovelful over it is a pile, and he levels it with the
+        /// rake through the door (<see cref="FireModel.Rake"/>), no oftener
+        /// than every <see cref="RakeGap"/> seconds: a thick zone draws less
+        /// air, so the thin ones about it burn away first (tracker #99, the
+        /// FEF-3's sides at 13 to 14 kg and the rest at 2 to 6).
+        /// </summary>
+        public const float RakeOver = 1.8f;
+        public const float RakeGap = 45f;
 
         public const float BoostedThrowInterval = 1f;
         private const float BoostedRoundGap = 8f;
@@ -54,6 +66,17 @@ namespace RealisticFiring.Core
 
         /// <summary>He fires no more while the stack is this black (the fire's soot density).</summary>
         public const float BlackSmoke = 0.35f;
+
+        /// <summary>
+        /// With the stack black and the bed under his mark, working, he eases
+        /// the stoker to this share of what he sees the bed burn rather than
+        /// stopping it, opens the blower to <see cref="SmokeWorkingBlower"/>,
+        /// and has the door cracked to burn the smoke (tracker #78: stopped about half
+        /// the time, the fire 15 to 25 % under his mark, the pressure fell 4 bar
+        /// in four minutes). Over his mark he still stops it.
+        /// </summary>
+        public const float SmokeFeed = 0.75f;
+        public const float SmokeWorkingBlower = 0.3f;
 
         /// <summary>
         /// For the draft, a black stack has cleared when its soot falls under
@@ -75,6 +98,26 @@ namespace RealisticFiring.Core
         private const float StandingVentClears = 0.2f;
         private const float StandingSmokeDoorLimit = 0.5f;
         public const float DoorCrack = 0.15f;
+
+        // Working on a stoker, the door cracked for a darkening stack opens to
+        // at most this at black.
+        private const float WorkingSmokeDoor = 0.3f;
+
+        private const float SmokeWatch = 60f;
+        private const float SmokyStack = 0.1f;
+        private const float SmokyStackClears = 0.06f;
+        private const float SmokeTrimFrom = 0.15f;
+        private const float SmokeTrimRate = 0.01f;
+        private const float SmokeTrimMost = 0.3f;
+
+        // Drifting with the pull's heavy fire still on the grate (over his mark
+        // by more than AtMark) and the stack darkening (soot over
+        // DriftSmokeFrom), he opens the blower wide and the damper, and the
+        // door to burn the smoke as standing, short of the safety valve:
+        // firemen put the blower on as they shut off. Held back by his damper
+        // check over a heavy fire, a drift after a hard pull smoked.
+        private const float DriftSmokeFrom = 0.12f;
+        private const float DriftSmokeClears = 0.05f;
         public const float CrackTime = 10f;
 
         // Blower: standing or drifting, raising steam or building the fire,
@@ -132,11 +175,11 @@ namespace RealisticFiring.Core
 
         // The stoker: he feeds what he sees the bed burn, read over about
         // BurnWatch s, and brings the fire to his mark over about StokerCatchUp
-        // s; reverses a jam at this throttle; and sets the jets about the
-        // working setting (master 1.4 bar, front, back, and fines part open),
-        // the front and fines turned down as the work rises (the draft carries
-        // the coal forward), and both ends steered toward where the bed runs
-        // short. Shut, the master is left cracked so the table keeps cool.
+        // s; reverses a jam at this throttle; and sets the jets from the
+        // working setting (master 1.4 bar, fines part open, turned down as the
+        // work rises since the draft carries the coal forward), each side's
+        // front and back jets thrown where that side runs short (AimLanes).
+        // Shut, the master is left cracked so the table keeps cool.
         private const float StokerCatchUp = 40f;
         private const float BurnWatch = 10f;
         private const float JamThrottle = 0.5f;
@@ -144,10 +187,38 @@ namespace RealisticFiring.Core
         private const float WorkingFront = 0.6f;
         private const float WorkingBack = 0.6f;
         private const float WorkingFines = 0.5f;
-        private const float FrontEasing = 0.1f;
+        private const float WorkingFrontEasing = 0.1f;
         private const float FinesEasing = 0.2f;
-        private const float JetSteer = 0.4f;
         public const float CrackedMaster = 0.03f;
+
+        // Where he throws each front lane: the stoker's front jet reaches row
+        // 2 × its pressure / FrontReach plus about a third of a row a unit of
+        // draft, a back jet its corner at BackReach (the firing guide's
+        // figures, StokerSpec), the manifold at most ManifoldMost bar. He
+        // reckons the draft from the work he hears. Each side's front lane he
+        // aims at the row of its side that runs furthest short (the back, the
+        // middle, or the front), holding an aim at least LaneDwell seconds and
+        // changing it for a row more than a shovelful further short. Steered
+        // only by the front row against the back, the lanes piled their coal
+        // on the middle row's sides (tracker #99). He aims half a row short of
+        // the end rows' middles (LaneReach): aimed at them (0.2 and 1.7 rows)
+        // the bed came out flatter still, and with no thin spots to pass air
+        // through it a smoky coal on a poor draft smoked black for longer (the
+        // bench in FiremanEvenFireReport). A back jet he never opens past
+        // where its lane overshoots its corner on to the side's middle row
+        // (BackOvershoot, under the stoker's 1.3), and eases toward BackEased
+        // as the corner runs over its share, dropping part of its lane under
+        // the door.
+        private const float FrontReach = 1.6f;
+        private const float BackReach = 0.8f;
+        private const float ManifoldMost = 4.1f;
+        private const float DraftCarry = 0.3f;
+        private const float DraftPerWork = 1.5f;
+        private const float BackOvershoot = 1.15f;
+        private const float BackEased = 0.6f;
+        private const float LaneDwell = 10f;
+        private const float LeastJet = 0.15f;
+        private static readonly float[] LaneReach = { 0.5f, 1f, 1.5f };
 
         private int roundLeft;
         private float roundClock;
@@ -181,7 +252,16 @@ namespace RealisticFiring.Core
         private float stokerHeavyTime, stokerReverseLeft, stokerReverseCooldown;
         // How fast he sees the bed burn away, kg/s.
         private float seenBurn;
-        private bool blackStack, smokeCracked, smokeVented, checkingLight, pressureHigh;
+        private bool blackStack, smokeCracked, workCracked, smokeVented, checkingLight, pressureHigh, smokyStack, driftSmoking;
+        // The stack's soot as he has watched it over SmokeWatch, and how much lighter he carries his mark for it.
+        private float smokeSeen, smokeTrim;
+        // The row each side's front lane is aimed at (left, right), and how long.
+        private readonly int[] laneRow = { 1, 1 };
+        private readonly float[] laneHeld = new float[2];
+        // A rake under way (its clock, -1 for none), its zone, and the time since the last.
+        private float rakeClock = -1f;
+        private GrateZone rakeZone;
+        private float sinceRake = float.PositiveInfinity;
         private readonly HeldSetting doorRest = new HeldSetting(SettingStep, SettingNotice, SettingDwell);
         private readonly HeldSetting damper = new HeldSetting(SettingStep, SettingNotice, SettingDwell);
 
@@ -197,6 +277,21 @@ namespace RealisticFiring.Core
         /// <summary>Whether he has the stoker feeding.</summary>
         public bool Stoking { get; private set; }
 
+        /// <summary>Whether he has the stoker eased for a black stack with the bed under his mark (<see cref="SmokeFeed"/>).</summary>
+        public bool EasingOnSmoke { get; private set; }
+
+        /// <summary>Whether he has let the stoker's lanes go back to their working throw for a smoky stack at his mark (<see cref="SmokyStack"/>).</summary>
+        public bool SmokeLimited => smokyStack;
+
+        /// <summary>How much lighter than the steam asks he carries his mark for a darkening stack, as a share of it.</summary>
+        public float SmokeTrim => smokeTrim;
+
+        /// <summary>Whether, drifting with the pull's heavy fire smoking, he has the blower wide and the damper open.</summary>
+        public bool DriftDraft => driftSmoking && !pressureHigh;
+
+        /// <summary>Whether he is raking a pile level.</summary>
+        public bool Raking => rakeClock >= 0f;
+
         public FiremanActions Step(float dt, FireModel fire, FiremanReadings r)
         {
             if (fire == null)
@@ -205,8 +300,13 @@ namespace RealisticFiring.Core
             if (Mode == FiremanMode.Off || !(dt > 0f) || (fire.StarterMass > 0f && fire.BurningMass < 0.5f))
             {
                 roundLeft = 0;
+                rakeClock = -1f;
+                laneRow[0] = laneRow[1] = 1;
+                laneHeld[0] = laneHeld[1] = 0f;
+                EasingOnSmoke = false;
                 stokerHeavyTime = stokerReverseLeft = stokerReverseCooldown = seenBurn = 0f;
-                blackStack = smokeCracked = smokeVented = checkingLight = pressureHigh = false;
+                blackStack = smokeCracked = workCracked = smokeVented = checkingLight = pressureHigh = smokyStack = driftSmoking = false;
+                smokeSeen = smokeTrim = 0f;
                 doorRest.Reset();
                 damper.Reset();
                 return actions;
@@ -276,6 +376,15 @@ namespace RealisticFiring.Core
             }
             if (warmingTooFast || protectSuperheater)
                 target = least;
+            // Only the working stack counts: a drift's or a stand's smoke is the pull's fire burning down,
+            // and carried into the next pull it let the lanes go there (job 3472).
+            smokeSeen += ((j.Working ? fire.SootDensity : 0f) - smokeSeen) * Math.Min(1f, dt / SmokeWatch);
+            smokyStack = smokeSeen > SmokyStack || smokyStack && smokeSeen >= SmokyStackClears;
+            smokeTrim = j.Working && fire.SootDensity > SmokeTrimFrom
+                ? Math.Min(SmokeTrimMost, smokeTrim + SmokeTrimRate * dt)
+                : Math.Max(0f, smokeTrim - 0.25f * SmokeTrimRate * dt);
+            if (j.Working)
+                target *= 1f - smokeTrim;
             CoalTarget = Clamp(target, least, MaxFire * p.MaxCoalCapacity);
 
             WaitingOnSmoke = fire.SootDensity > BlackSmoke && coal > least;
@@ -288,8 +397,14 @@ namespace RealisticFiring.Core
             // Both ways of adding coal obey the same smoke and pressure stops.
             // Below the minimum live bed, the pressure stop still permits rescue.
             var mayFire = !WaitingOnSmoke && (!lifting || coal < least) && !warmingTooFast && !protectSuperheater;
+            // But working with the bed under his mark, a black stack eases the
+            // stoker rather than stopping it (SmokeFeed): stopped, the fire
+            // fell further under his mark at each black spell and the pressure
+            // with it. Over his mark it stops, as before: that is overfiring.
+            EasingOnSmoke = r.HasStoker && blackStack && j.Working && coal < CoalTarget && coal > least
+                            && !lifting && !warmingTooFast && !protectSuperheater;
             Stoking = r.HasStoker && (j.Working || boost >= BoostStokes && !coldBoiler) && fire.FireOn && !outOfWater
-                      && Mode != FiremanMode.KeepAlive && mayFire;
+                      && Mode != FiremanMode.KeepAlive && (mayFire || EasingOnSmoke);
             // He watches the bed burn away (the startup boost's quicker burning with it).
             seenBurn += (Math.Max(0f, fire.ConsumptionRate) - seenBurn) * Math.Min(1f, dt / BurnWatch);
             if (r.HasStoker)
@@ -302,12 +417,15 @@ namespace RealisticFiring.Core
             var shovel = Math.Max(0.1f, thinStart
                 ? Math.Min(r.ShovelMass, Math.Max(ShovelSize.Normal, ThinThrowShare * ColdDraftFire * p.MaxCoalCapacity))
                 : r.ShovelMass);
-            // With the stoker feeding he fires only a corner it starves;
-            // otherwise, or with the start-up boost burning faster than a
-            // stoker feeds, the whole of what the fire is short.
+            // With the stoker feeding he fires only the zones it starves (most
+            // often the middle column, which its lanes mostly miss), up to
+            // StokerRound a round, and none with the bed half his margin over
+            // his mark; otherwise, or with the start-up boost
+            // burning faster than a stoker feeds, the whole of what the fire is
+            // short.
             var boosted = boost > 1.01f;
             var corners = Stoking && !boosted;
-            var deficit = corners ? ZoneShortfall(fire, CoalTarget) : CoalTarget - coal;
+            var deficit = corners ? (coal < (1f + 0.5f * AtMark) * CoalTarget ? ZoneShortfall(fire, CoalTarget) : 0f) : CoalTarget - coal;
             // Re-read the gauge between throws instead of finishing a round
             // ordered before the pressure rose or the demand eased.
             if (roundLeft > 0 && (lifting && coal >= least || deficit < 0.5f * shovel))
@@ -323,6 +441,30 @@ namespace RealisticFiring.Core
             var massTime = boosted ? 1f : Math.Max(1f, shovel / ShovelSize.Normal);
             var rest = boosted ? (far ? BoostedHurriedRoundGap : BoostedRoundGap)
                 : (far ? HurriedRoundGap : RoundGap) * massTime;
+            // A pile he levels with the rake before he fires again: the
+            // door open as for a throw, the rake at its middle.
+            sinceRake += dt;
+            if (rakeClock < 0f && roundLeft == 0 && fire.FireOn && !WaitingOnSmoke && sinceRake >= RakeGap
+                && sinceRound >= 2f * DoorLead && Pile(fire, shovel) is GrateZone pile)
+            {
+                rakeZone = pile;
+                rakeClock = 0f;
+            }
+            if (rakeClock >= 0f)
+            {
+                var before = rakeClock;
+                rakeClock += dt;
+                if (before < DoorLead && rakeClock >= DoorLead)
+                    actions.Rake = rakeZone;
+                actions.Door = rakeClock < 2f * DoorLead ? 1f : 0f;
+                if (rakeClock >= 2f * DoorLead)
+                {
+                    rakeClock = -1f;
+                    sinceRake = 0f;
+                }
+                return;
+            }
+
             if (roundLeft == 0 && fire.FireOn && !outOfWater && mayFire
                 && deficit >= (corners ? 1f : 0.5f) * shovel && r.TenderCoal >= shovel
                 && sinceRound >= rest / boost)
@@ -380,7 +522,12 @@ namespace RealisticFiring.Core
                 // the smoke instead.
                 smokeCracked = !j.Working && fire.Jets == null
                                && (fire.SmokeDensity > SmokeToCrack || smokeCracked && fire.SmokeDensity >= SmokeCrackClears);
+                workCracked = j.Working && r.HasStoker && fire.Jets == null
+                              && (fire.SootDensity > SmokeToCrack || workCracked && fire.SootDensity >= SmokeCrackClears);
                 actions.Door = fire.FireOn && (crackLeft > 0f || smokeCracked || lifting) ? DoorCrack : 0f;
+                if (workCracked && fire.FireOn)
+                    actions.Door = Math.Max(actions.Door, DoorCrack + (WorkingSmokeDoor - DoorCrack)
+                        * Clamp((fire.SootDensity - SmokeToCrack) / (BlackSmoke - SmokeToCrack), 0f, 1f));
             }
         }
 
@@ -390,8 +537,8 @@ namespace RealisticFiring.Core
         private static void WorkingJets(ref FiremanActions actions)
         {
             actions.MasterJet = WorkingMaster;
-            actions.FrontJets = WorkingFront;
-            actions.BackJets = WorkingBack;
+            actions.LeftFrontJet = actions.RightFrontJet = WorkingFront;
+            actions.LeftBackJet = actions.RightBackJet = WorkingBack;
             actions.FinesJet = WorkingFines;
         }
 
@@ -446,15 +593,20 @@ namespace RealisticFiring.Core
             var full = Math.Max(0.01f, r.StokerFullFeed);
             var off = (coal - CoalTarget) / Math.Max(0.1f, AtMark * CoalTarget);
             var feed = off >= 0f ? seenBurn * Math.Max(0f, 1f - off) : seenBurn + Math.Max(0f, planned - seenBurn) * Math.Min(1f, -off);
-            actions.StokerThrottle = Clamp(feed / full + (CoalTarget - coal) / (full * StokerCatchUp), 0f, 1f);
+            // As the stack darkens toward black he catches up the more slowly,
+            // none at black: the catching up after a black spell, at once and
+            // in full, sent it black again.
+            var catchUp = (CoalTarget - coal) / (full * StokerCatchUp);
+            if (catchUp > 0f)
+                catchUp *= 1f - Clamp((fire.SootDensity - SmokeToCrack) / (BlackSmoke - SmokeToCrack), 0f, 1f);
+            actions.StokerThrottle = EasingOnSmoke
+                // A black stack under his mark: less than the bed burns, no catching up, until it clears.
+                ? Clamp(SmokeFeed * seenBurn / full, 0f, 1f)
+                : Clamp(feed / full + catchUp, 0f, 1f);
 
-            // Where the bed runs short, front or back, he opens those jets and eases the others.
-            var (front, back) = RowShortfalls(fire, CoalTarget);
-            var rowShare = Math.Max(0.1f, CoalTarget / GrateLayout.Rows);
-            var steer = Clamp((back - front) / rowShare, -1f, 1f) * JetSteer;
+            // Each side's lanes thrown where that side runs short.
             actions.MasterJet = WorkingMaster;
-            actions.FrontJets = Clamp(WorkingFront - FrontEasing * HeardWork - 0.5f * steer, 0.3f, 1f);
-            actions.BackJets = Clamp(WorkingBack + steer, 0.3f, 1f);
+            AimLanes(dt, fire, r, ref actions);
             actions.FinesJet = Clamp(WorkingFines - FinesEasing * HeardWork, 0.2f, 0.8f);
             if (clearTable)
             {
@@ -464,6 +616,33 @@ namespace RealisticFiring.Core
                 actions.MasterJet = WorkingMaster + .08f;
                 actions.ClearStokerTable = true;
             }
+        }
+
+        // The zone furthest over its share of the bed, if it carries more than
+        // RakeOver times that share and a shovelful over it: shares go as the
+        // square of each zone's draft, as NeediestZone weighs them.
+        private static GrateZone? Pile(FireModel fire, float shovel)
+        {
+            var weights = 0f;
+            for (var i = 0; i < GrateLayout.ZoneCount; i++)
+                weights += fire.DraftWeight((GrateZone)i) * fire.DraftWeight((GrateZone)i);
+            if (!(weights > 0f))
+                return null;
+            var coal = fire.CoalMass;
+            GrateZone? pile = null;
+            var most = RakeOver;
+            for (var i = 0; i < GrateLayout.ZoneCount; i++)
+            {
+                var weight = fire.DraftWeight((GrateZone)i);
+                var share = coal * weight * weight / weights;
+                var held = fire.Zones[i].Coal;
+                if (share > 0f && held - share >= shovel && held / share > most)
+                {
+                    most = held / share;
+                    pile = (GrateZone)i;
+                }
+            }
+            return pile;
         }
 
         // The zone furthest short of its share of the coal he wants, by how
@@ -484,28 +663,68 @@ namespace RealisticFiring.Core
             return shortest;
         }
 
-        // How far the front and back rows fall short of their shares, in kg.
-        private static (float Front, float Back) RowShortfalls(FireModel fire, float wanted)
+        // Each side column's lanes: the front jet thrown to the row of that
+        // side furthest short of its share of the bed (held a while,
+        // changed for a row a shovelful further short), the back jet to its
+        // corner while that runs short, eased to drop part of its lane under
+        // the door (the middle column) as the corner runs over, and never so
+        // hard that it overshoots into the side's middle row.
+        private void AimLanes(float dt, FireModel fire, FiremanReadings r, ref FiremanActions actions)
         {
             var weights = 0f;
             for (var i = 0; i < GrateLayout.ZoneCount; i++)
                 weights += fire.DraftWeight((GrateZone)i) * fire.DraftWeight((GrateZone)i);
-            float front = 0f, back = 0f;
-            for (var column = 0; column < GrateLayout.Columns; column++)
+            var manifold = WorkingMaster * Math.Min(ManifoldMost, Math.Max(0.1f, r.Pressure - 1f));
+            var carry = DraftCarry * Math.Min(1.5f, DraftPerWork * HeardWork);
+            var margin = Math.Max(1f, r.ShovelMass);
+            // Shares of the bed as it is: where it is thin, not how far all of
+            // it is short of his mark (the stoker's throttle sees to that).
+            var bed = fire.CoalMass;
+            for (var side = 0; side < 2; side++)
             {
-                foreach (var (row, isFront) in new[] { (GrateLayout.Rows - 1, true), (0, false) })
+                var column = side == 0 ? 0 : GrateLayout.Columns - 1;
+                float Short(int row)
                 {
                     var zone = GrateLayout.At(row, column);
                     var weight = fire.DraftWeight(zone);
-                    var share = weights > 0f ? wanted * weight * weight / weights : wanted / GrateLayout.ZoneCount;
-                    var shortfall = share - fire.Zones[(int)zone].Coal;
-                    if (isFront)
-                        front += shortfall;
-                    else
-                        back += shortfall;
+                    var share = weights > 0f ? bed * weight * weight / weights : bed / GrateLayout.ZoneCount;
+                    return share - fire.Zones[(int)zone].Coal;
+                }
+
+                laneHeld[side] += dt;
+                var best = laneRow[side];
+                for (var row = 0; row < GrateLayout.Rows; row++)
+                {
+                    if (Short(row) > Short(best))
+                        best = row;
+                }
+                if (best != laneRow[side] && laneHeld[side] >= LaneDwell && Short(best) > Short(laneRow[side]) + margin)
+                {
+                    laneRow[side] = best;
+                    laneHeld[side] = 0f;
+                }
+                var front = Clamp((LaneReach[laneRow[side]] - carry) * FrontReach / 2f / manifold, LeastJet, 1f);
+                // A smoky stack: the lane's working throw, the bed left to pile (SmokyStack).
+                if (smokyStack && Math.Abs(fire.CoalMass - CoalTarget) <= AtMark * CoalTarget)
+                    front = Clamp(WorkingFront - WorkingFrontEasing * HeardWork, LeastJet, 1f);
+
+                var corner = GrateLayout.At(0, column);
+                var cornerWeight = fire.DraftWeight(corner);
+                var cornerShare = Math.Max(0.1f, weights > 0f ? bed * cornerWeight * cornerWeight / weights : bed / GrateLayout.ZoneCount);
+                var cornerShort = Short(0) / cornerShare;
+                var backReach = BackOvershoot + Math.Min(0f, Math.Max(-1f, cornerShort)) * (BackOvershoot - BackEased);
+                var back = Clamp((backReach - carry) * BackReach / manifold, LeastJet, 1f);
+                if (side == 0)
+                {
+                    actions.LeftFrontJet = front;
+                    actions.LeftBackJet = back;
+                }
+                else
+                {
+                    actions.RightFrontJet = front;
+                    actions.RightBackJet = back;
                 }
             }
-            return (front, back);
         }
 
         private void Blower(float dt, FireModel fire, FiremanReadings r, Judgement j, ref FiremanActions actions)
@@ -555,10 +774,20 @@ namespace RealisticFiring.Core
                       || j.Working && !checkingLight && damperWanted > held
                       || r.Pressure >= r.SafetyValve - LiftMargin && damperWanted <= held - SettingStep
                       || warmingTooFast && damperWanted <= held - SettingStep);
-            smokeVented = !j.Working && r.Standing
+            var heavyDrift = !j.Working && !r.Standing && fire.CoalMass > (1f + AtMark) * CoalTarget;
+            // Worked out before the working return, so it clears as the steam goes on.
+            driftSmoking = heavyDrift && (fire.SootDensity > DriftSmokeFrom || driftSmoking && fire.SootDensity >= DriftSmokeClears);
+            smokeVented = !j.Working && (r.Standing || heavyDrift)
                           && (fire.SootDensity > StandingSmokeToVent || smokeVented && fire.SootDensity >= StandingVentClears);
             if (j.Working)
+            {
+                // Working, the exhaust draws the fire; the blower helps only a
+                // black stack over a bed he is keeping up (the stoker eased,
+                // not stopped), short of the pressure where it would lift.
+                if (EasingOnSmoke && !pressureHigh && r.Pressure < r.SafetyValve - SoakMargin)
+                    actions.Blower = SmokeWorkingBlower;
                 return;
+            }
             var blower = Mode == FiremanMode.KeepAlive ? KeepAliveBlower : IdleBlower;
             if (r.Standing && (j.Building || r.Pressure < PressureTarget - 1f))
                 blower = coldBoiler ? WarmUpBlower : RaisingBlower;
@@ -572,6 +801,19 @@ namespace RealisticFiring.Core
             // Use the secondary-air door below to clear smoke at a full boiler.
             if (r.Pressure >= r.SafetyValve - SoakMargin || warmingTooFast)
                 blower = QuietBlower;
+            // Drifting with the pull's heavy fire: the damper no further shut
+            // than for a black stack, and while it smokes (DriftSmokeFrom, clear
+            // under DriftSmokeClears) the blower wide and the damper open, short
+            // of the safety valve (his high-pressure mark, which clears only a
+            // little under it). Opened and checked by the smoke and the
+            // pressure turn about, the damper went wide and shut every half
+            // minute; on the safety valve's own mark, every few seconds.
+            if (heavyDrift && !pressureHigh && !warmingTooFast)
+            {
+                damperWanted = Math.Max(damperWanted, driftSmoking ? 1f : SmokeDamper);
+                if (driftSmoking)
+                    blower = RaisingBlower;
+            }
             actions.Blower = blower;
             // At a stop, use secondary air to burn the remaining tar before
             // it becomes a prolonged dark stack. More blower would force
@@ -610,7 +852,7 @@ namespace RealisticFiring.Core
             sinceShake += dt;
             // Work heard, at half work or more counting in full.
             workClock += dt * Clamp(HeardWork / 0.5f, 0f, 1f);
-            if (!fire.FireOn || roundLeft > 0)
+            if (!fire.FireOn || roundLeft > 0 || rakeClock >= 0f)
                 return;
             // A dull red fire: ash. He shakes it with the engine eased.
             var bed = fire.CoalMass + fire.AshMass;

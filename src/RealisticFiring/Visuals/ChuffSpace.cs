@@ -1,4 +1,3 @@
-#if !PUBLIC_RELEASE
 using System.Collections.Generic;
 using DV.ModularAudioCar;
 using RealisticStackEffects;
@@ -323,7 +322,6 @@ namespace RealisticFiring.Visuals
                 source.SetCustomCurve(AudioSourceCurveType.Spread, curves.spread);
         }
 
-#if !PUBLIC_RELEASE
         /// <summary>
         /// A source of its own at the stack for the synthesized exhaust
         /// (<see cref="ChuffSynth"/>), heard as the beats are and dulled and
@@ -339,7 +337,6 @@ namespace RealisticFiring.Visuals
             echo.dryMix = 1f;
             loopEchoes.Add(echo);
         }
-#endif
 
         private T Filter<T>(GameObject on) where T : Behaviour
         {
@@ -377,4 +374,3 @@ namespace RealisticFiring.Visuals
         }
     }
 }
-#endif

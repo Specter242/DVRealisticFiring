@@ -360,6 +360,8 @@ namespace RealisticFiring.Sim
                     Throw(actions.Shovelful, actions.Aim);
                 if (actions.Shake.HasValue)
                     Firebox.ShakeGrate(actions.Shake.Value);
+                if (actions.Rake.HasValue)
+                    Firebox.Rake(actions.Rake.Value);
                 if (readings.HasStoker)
                     WorkStoker(actions);
             }
@@ -449,10 +451,7 @@ namespace RealisticFiring.Sim
             for (var i = 0; i < stokerJets.Length; i++)
             {
                 var jet = StokerJetControls.Valves[i].Jet;
-                var want = jet == null ? actions.MasterJet
-                    : jet == StokerJet.LeftBack || jet == StokerJet.RightBack ? actions.BackJets
-                    : jet == StokerJet.LeftFront || jet == StokerJet.RightFront ? actions.FrontJets
-                    : actions.FinesJet;
+                var want = jet == null ? actions.MasterJet : actions.Jet(jet.Value);
                 stokerJets[i].Work(want, clock);
             }
         }

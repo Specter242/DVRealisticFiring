@@ -48,7 +48,7 @@ internal sealed class Footplate
     public static FireboxParameters S282 => new FireboxParameters(150f, 120f, 0.5f, 10f, 5f, 15f);
 
     public Footplate(FiremanMode mode = FiremanMode.Road, float coal = 40f, float pressure = 14.5f, float glass = 0.55f,
-        float injectorDelivery = 4f, float stokerFeed = 0f, float pumpFeed = 0f, FootplateEngine? engine = null)
+        float injectorDelivery = 4f, float stokerFeed = 0f, float pumpFeed = 0f, FootplateEngine? engine = null, FireTuning? tuning = null)
     {
         engine ??= FootplateEngine.S282Like;
         HeatPerBar = engine.HeatPerBar;
@@ -62,7 +62,7 @@ internal sealed class Footplate
         if (pumpFeed > 0f)
             Pump = new FeedPump(new FeedPumpSpec(FeedHeaterType.Open, pumpFeed));
         Injector = new Injector(new InjectorSpec(injectorDelivery, Math.Max(15f, SafetyValve)));
-        Fire = FireTestKit.BurningFire(engine.Firebox, coal, FireTestKit.CleanCoal);
+        Fire = FireTestKit.BurningFire(engine.Firebox, coal, tuning ?? FireTestKit.CleanCoal);
         if (engine.Character != null)
             Fire.Character = engine.Character;
         Fire.GrateArea = engine.GrateArea;
@@ -90,6 +90,9 @@ internal sealed class Footplate
     public FeedPump? Pump { get; }
 
     public StokerControls StokerControls;
+
+    /// <summary>The stoker's jets left at the working setting whatever the fireman asks, as on a loco without jet valves.</summary>
+    public bool FixedJets;
     public float PumpValve;
     public FeedPumpFlow PumpFlow;
     public float Stoked;
@@ -174,7 +177,10 @@ internal sealed class Footplate
     // The draft as the mod fits it: the blower's steam entrains more air a kg than the exhaust's.
     public SteamDraft Draft => new SteamDraft(BlowerSteam, PassiveAir, Entrainment, SafetyValve);
     public float BlowerFlow => Draft.BlowerSteam(Pressure, Blower);
-    public float Air => Draft.Air(EngineSteam + AirPumpSteam, BlowerFlow, Damper);
+    public float Air => DraftScale * Draft.Air(EngineSteam + AirPumpSteam, BlowerFlow, Damper);
+
+    /// <summary>The draft as a share of what the fit gives, for an engine that steams poorly (1 as fitted).</summary>
+    public float DraftScale = 1f;
 
     /// <summary>Steam an air pump takes, kg/s, its exhaust up the stack with the engine's.</summary>
     public float AirPumpSteam;
@@ -186,6 +192,7 @@ internal sealed class Footplate
     public float BlownOff;
     public readonly List<float> Throws = new List<float>();
     public readonly List<ShakeStroke> Shakes = new List<ShakeStroke>();
+    public readonly List<GrateZone> Rakes = new List<GrateZone>();
     public readonly List<FiremanActions> Log = new List<FiremanActions>();
     public bool InjectorBroke;
     public FiremanActions Last;
@@ -270,6 +277,11 @@ internal sealed class Footplate
                 Fire.ShakeGrate(actions.Shake.Value);
                 Shakes.Add(actions.Shake.Value);
             }
+            if (actions.Rake.HasValue)
+            {
+                Fire.Rake(actions.Rake.Value);
+                Rakes.Add(actions.Rake.Value);
+            }
             Door = actions.Door;
             JetValve = actions.OverFireJets;
             Blower = actions.Blower;
@@ -279,17 +291,13 @@ internal sealed class Footplate
             if (InjectorSteam.HasValue)
                 InjectorSteam = actions.InjectorSteam;
             PumpValve = actions.Pump;
-            StokerControls = new StokerControls
+            StokerControls = actions.StokerSettings;
+            if (FixedJets)
             {
-                Direction = actions.StokerDirection,
-                Throttle = actions.StokerThrottle,
-                MasterJet = actions.MasterJet,
-                LeftBack = actions.BackJets,
-                RightBack = actions.BackJets,
-                LeftFront = actions.FrontJets,
-                RightFront = actions.FrontJets,
-                Fines = actions.FinesJet,
-            };
+                var working = StokerControls.Working(actions.StokerThrottle);
+                working.Direction = actions.StokerDirection;
+                StokerControls = working;
+            }
         }
 
         var stokerSteam = 0f;

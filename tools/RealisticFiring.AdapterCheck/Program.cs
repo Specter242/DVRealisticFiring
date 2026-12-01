@@ -257,6 +257,7 @@ namespace RealisticFiring.AdapterCheck
             CheckStoker(gameParams, def);
             QjCabChecks.Run(Check);
             ChuffChecks.Run(Check);
+            ChuffSynthEngineChecks.Run(Check);
             QjBackendChecks.Run(Check);
             PlumeTimingChecks.Run(Check);
             InjectorAudioChecks.Run(Check);

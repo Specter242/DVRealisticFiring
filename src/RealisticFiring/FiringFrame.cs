@@ -30,23 +30,25 @@ namespace RealisticFiring
 
         /// <summary>
         /// <paramref name="car"/>'s firing frame: its own transform, or an
-        /// empty child of it turned half about.
+        /// empty child of it turned half about, or moved with a moved cab.
         /// </summary>
         internal static Transform Of(TrainCar car)
         {
             if (car == null)
                 return null;
-            if (!Reversed(car))
+            var reversed = Reversed(car);
+            var shift = Visuals.CabFrame.Shift(car);
+            if (!reversed && shift == Vector3.zero)
                 return car.transform;
             var holder = Frames.GetValue(car, _ => new Holder());
             if (holder.Frame == null)
             {
                 var frame = new GameObject("RealisticFiring firing frame").transform;
                 frame.SetParent(car.transform, false);
-                frame.localPosition = Vector3.zero;
-                frame.localRotation = HalfTurn;
                 holder.Frame = frame;
             }
+            holder.Frame.localPosition = shift;
+            holder.Frame.localRotation = reversed ? HalfTurn : Quaternion.identity;
             return holder.Frame;
         }
 
@@ -63,7 +65,11 @@ namespace RealisticFiring
             return turned;
         }
 
-        /// <summary>A box in <paramref name="car"/>'s frame, in its firing frame.</summary>
-        internal static Bounds FromCar(TrainCar car, Bounds box) => FromCar(Reversed(car), box);
+        /// <summary>A box in <paramref name="car"/>'s frame, in its firing frame (from a moved cab's place, where it is moved).</summary>
+        internal static Bounds FromCar(TrainCar car, Bounds box)
+        {
+            box.center -= Visuals.CabFrame.Shift(car);
+            return FromCar(Reversed(car), box);
+        }
     }
 }

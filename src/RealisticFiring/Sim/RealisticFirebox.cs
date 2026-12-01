@@ -206,20 +206,32 @@ namespace RealisticFiring.Sim
 
         /// <summary>
         /// Each livery's grate, as a box in the car's frame (from the grate up
-        /// to the coal pile's top), measured when a cab first loads.
+        /// to the coal pile's top), measured when a cab first loads. Kept for
+        /// the cab where the game puts it: a grate measured in a cab another
+        /// mod has moved (Visuals.CabFrame) is kept less that cab's shift.
         /// </summary>
         public static readonly System.Collections.Generic.Dictionary<string, Bounds> GrateBoxes =
             new System.Collections.Generic.Dictionary<string, Bounds>();
 
-        /// <summary>This loco's grate in its car frame, once a cab of its livery has loaded.</summary>
-        public Bounds? GrateBox =>
-            Car != null && Car.carLivery != null && GrateBoxes.TryGetValue(Car.carLivery.id, out var box) ? box : (Bounds?)null;
+        /// <summary>This loco's grate in its car frame, once a cab of its livery has loaded (moved with its cab).</summary>
+        public Bounds? GrateBox
+        {
+            get
+            {
+                if (Car == null || Car.carLivery == null || !GrateBoxes.TryGetValue(Car.carLivery.id, out var box))
+                    return null;
+                box.center += Visuals.CabFrame.Shift(Car);
+                return box;
+            }
+        }
 
         /// <summary>Records where the grate lies in the car, for its livery.</summary>
         public void SetGrateBox(Bounds carFrame)
         {
-            if (Car != null && Car.carLivery != null)
-                GrateBoxes[Car.carLivery.id] = carFrame;
+            if (Car == null || Car.carLivery == null)
+                return;
+            carFrame.center -= Visuals.CabFrame.Shift(Car);
+            GrateBoxes[Car.carLivery.id] = carFrame;
         }
 
         /// <summary>Accepts a mesh measurement while preserving a known physical grate area.</summary>

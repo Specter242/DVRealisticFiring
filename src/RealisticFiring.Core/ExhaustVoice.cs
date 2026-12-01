@@ -48,6 +48,13 @@ namespace RealisticFiring.Core
         private const double LiftPower = 1.5;
         private const double LiftTime = 0.3;
         private const double LiftDropTime = 0.02;
+        public const double MergeFrom = 12.0;
+        public const double MergeFull = 19.0;
+        public const double MergeCabDb = -3.0;
+        public const double MergeLinesideDb = -7.0;
+        public const double DeepFull = 26.0;
+        public const double DeepCabDb = -6.0;
+        public const double DeepLinesideDb = -6.0;
 
         private readonly ExhaustSynth synth;
         private readonly double rate;
@@ -112,6 +119,28 @@ namespace RealisticFiring.Core
 
         /// <summary>The lift slow beats get now (1 at and above <see cref="LiftTurns"/>).</summary>
         public double Lift => Volatile.Read(ref lift);
+
+        /// <summary>
+        /// The gain the merged sound gets at <paramref name="groundBeatsPerSecond"/>, the beats a second of the
+        /// engine's speed over the ground: 1 up to <see cref="MergeFrom"/>, eased down to
+        /// <see cref="MergeCabDb"/> (in the cab) or <see cref="MergeLinesideDb"/> at <see cref="MergeFull"/>, then a
+        /// further <see cref="DeepCabDb"/> or <see cref="DeepLinesideDb"/> by <see cref="DeepFull"/> and above.
+        /// </summary>
+        public static double MergedGain(double groundBeatsPerSecond, bool inCab)
+        {
+            var b = Math.Abs(groundBeatsPerSecond);
+            if (double.IsNaN(b) || b <= MergeFrom)
+                return 1.0;
+            var db = (inCab ? MergeCabDb : MergeLinesideDb) * Smooth((b - MergeFrom) / (MergeFull - MergeFrom))
+                     + (inCab ? DeepCabDb : DeepLinesideDb) * Smooth((b - MergeFull) / (DeepFull - MergeFull));
+            return Math.Pow(10.0, db / 20.0);
+        }
+
+        private static double Smooth(double x)
+        {
+            var reach = Math.Max(0.0, Math.Min(1.0, x));
+            return reach * reach * (3.0 - 2.0 * reach);
+        }
 
         /// <summary>The lift for a crank at <paramref name="turnsPerSecond"/>.</summary>
         public static double LiftFor(double turnsPerSecond)

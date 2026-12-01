@@ -122,6 +122,8 @@ namespace RealisticFiring
             }
             catch (System.Exception e) { Faults.Report("the mod's keys", null, e); }
             useGUILayout = NeedsGuiLayout;
+            try { Visuals.CabPreload.Update(); }
+            catch (System.Exception e) { Faults.Report("the nearby engines' cabs", null, e); }
             try { Sim.AutoFireDoorRig.Tick(); }
             catch (System.Exception e) { Faults.Report("the automatic fire door", null, e); }
             try { Visuals.StokerCab.EnsureBuilt(); }
@@ -160,6 +162,7 @@ namespace RealisticFiring
             catch (System.Exception e) { Faults.Report("the oil flareback", null, e); }
             try { Visuals.JetBlowback.Update(); }
             catch (System.Exception e) { Faults.Report("the jets' blowback", null, e); }
+            Visuals.CabPreload.EndOfUpdate();
 #if !PUBLIC_RELEASE
             PerfMeter.Stop(PerfSection.Controller, start);
 #endif
