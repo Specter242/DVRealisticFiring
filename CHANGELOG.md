@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.28.1 (2026-12-01)
+
+- Fixed two bugs in 1.28.0's nearby cabs. With keyboard driving allowed
+  anywhere on the vehicle, or a controller connected, a key such as the
+  cylinder cocks' also worked every engine whose cab the mod keeps loaded
+  nearby. And boarding one of those engines could blow its whistle.
+
 ## 1.28.0 (2026-12-01)
 
 - Realistic chuffs are back, synthesized from each engine's own cylinders

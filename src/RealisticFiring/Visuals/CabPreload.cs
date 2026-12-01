@@ -1,7 +1,10 @@
 using System.Collections.Generic;
 using System.Linq;
 using DV;
+using DV.CabControls;
+using DV.Simulation.Controllers;
 using HarmonyLib;
+using Obi;
 using RealisticFiring.Sim;
 using UnityEngine;
 
@@ -15,8 +18,15 @@ namespace RealisticFiring.Visuals
         private static readonly HashSet<TrainCar> kept = new HashSet<TrainCar>();
         private static float nextCheck;
 
-        // Rope solvers this paused, by the cab they belong to.
+        // Rope solvers and keyboard controls this paused, by the cab they belong to.
         private static readonly Dictionary<TrainCar, List<Behaviour>> paused = new Dictionary<TrainCar, List<Behaviour>>();
+
+        // The same solvers and keyboard controls, for the patches to look up.
+        private static readonly HashSet<Behaviour> idle = new HashSet<Behaviour>();
+
+        // Whistle cords just woken, and when they may blow the whistle again: the game's own wait for a new cab's.
+        private static readonly Dictionary<WhistleRopeController, float> settling = new Dictionary<WhistleRopeController, float>();
+        private const float SettleSeconds = 1.5f;
 
         // The detail step TrainPhysicsLod.SetLod is applying, while it runs.
         private static int? applying;
@@ -27,7 +37,7 @@ namespace RealisticFiring.Visuals
         /// <summary>How many cabs are kept loaded now, beside the engine the player is on.</summary>
         internal static int Count => kept.Count;
 
-        /// <summary>How many kept cabs have their rope solvers paused now.</summary>
+        /// <summary>How many kept cabs have their rope solvers and keys paused now.</summary>
         internal static int Paused => paused.Count;
 
         internal static int Cap => Mathf.Clamp(Main.Settings.NearbyCabs, 0, Settings.MaxNearbyCabs);
@@ -90,7 +100,7 @@ namespace RealisticFiring.Visuals
 
         private static bool IsRopeSolver(Behaviour b) => b != null && b.GetType().Name.StartsWith("ObiSolver");
 
-        // Pauses a kept cab's rope solvers, once, while nobody is aboard.
+        // Pauses a kept cab's rope solvers, and stops its keys, once, while nobody is aboard.
         private static void Pause(TrainCar car)
         {
             if (paused.ContainsKey(car) || car.loadedInterior == null || car.physicsLod == null || car.physicsLod.PlayerInCar)
@@ -98,18 +108,33 @@ namespace RealisticFiring.Visuals
             var solvers = car.loadedInterior.GetComponentsInChildren<Behaviour>(true).Where(b => IsRopeSolver(b) && b.enabled).ToList();
             foreach (var solver in solvers)
                 solver.enabled = false;
-            paused[car] = solvers;
+            var held = solvers.Concat(car.loadedInterior.GetComponentsInChildren<InteractablesKeyboardControl>(true)).ToList();
+            paused[car] = held;
+            idle.UnionWith(held);
         }
 
-        // Runs a cab's rope solvers again: as the player boards, or as the cab is let go.
+        // Runs a cab's rope solvers and keys again: as the player boards, or as the cab is let go.
         private static void Wake(TrainCar car)
         {
-            if (!paused.TryGetValue(car, out var solvers))
+            if (!Forget(car, out var held))
                 return;
+            foreach (var b in held)
+                if (b != null && IsRopeSolver(b))
+                    b.enabled = true;
+            settling.Keys.Where(w => w == null).ToList().ForEach(w => settling.Remove(w));
+            if (car != null && car.loadedInterior != null)
+                foreach (var whistle in car.loadedInterior.GetComponentsInChildren<WhistleRopeController>(true))
+                    settling[whistle] = Time.time + SettleSeconds;
+        }
+
+        private static bool Forget(TrainCar car, out List<Behaviour> held)
+        {
+            if (!paused.TryGetValue(car, out held))
+                return false;
             paused.Remove(car);
-            foreach (var solver in solvers)
-                if (solver != null)
-                    solver.enabled = true;
+            idle.ExceptWith(held);
+            idle.RemoveWhere(b => b == null);
+            return true;
         }
 
         /// <summary>
@@ -154,9 +179,44 @@ namespace RealisticFiring.Visuals
             {
                 if (Keeps(__instance))
                     return false;
-                paused.Remove(__instance);
+                Forget(__instance, out _);
                 return true;
             }
+        }
+
+        // A kept cab's keyboard control skips its tick until the player boards.
+        [HarmonyPatch(typeof(InteractablesKeyboardControl), "Update")]
+        private static class KeysPatch
+        {
+            private static bool Prefix(InteractablesKeyboardControl __instance) => !idle.Contains(__instance);
+        }
+
+        [HarmonyPatch(typeof(InteractablesKeyboardControl), "FixedUpdate")]
+        private static class FixedKeysPatch
+        {
+            private static bool Prefix(InteractablesKeyboardControl __instance) => !idle.Contains(__instance);
+        }
+
+        // A woken cord's whistle waits while the cord settles.
+        [HarmonyPatch(typeof(WhistleRopeController), "Update")]
+        private static class WhistleSettlePatch
+        {
+            private static bool Prefix(WhistleRopeController __instance)
+            {
+                if (settling.Count == 0 || !settling.TryGetValue(__instance, out var until))
+                    return true;
+                if (Time.time < until)
+                    return false;
+                settling.Remove(__instance);
+                return true;
+            }
+        }
+
+        // A paused rope solver takes no forces: it would only gather them for the moment it runs again.
+        [HarmonyPatch(typeof(CabItemObiRope), nameof(CabItemObiRope.ApplyForce))]
+        private static class RopeForcePatch
+        {
+            private static bool Prefix(ObiSolver ___solver) => ___solver == null || !idle.Contains(___solver);
         }
 
         [HarmonyPatch(typeof(TrainCar), nameof(TrainCar.LoadInterior))]
