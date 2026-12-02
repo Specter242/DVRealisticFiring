@@ -4,6 +4,10 @@ namespace RealisticFiring.Core.Tests;
 
  public class BoilerWaterTests
 {
+    private readonly Xunit.Abstractions.ITestOutputHelper output;
+
+    public BoilerWaterTests(Xunit.Abstractions.ITestOutputHelper output) => this.output = output;
+
     private const float Water = 8000f;
     private const float Evaporation = 3f;
     private const float Dt = 0.1f;
@@ -218,6 +222,181 @@ namespace RealisticFiring.Core.Tests;
         water.Quality = FeedWaterQuality.Good;
 
         Assert.Equal(before, water.FoamingConcentration);
+    }
+
+    private static BoilerWater At(float pace, FeedWaterQuality quality = FeedWaterQuality.Average) =>
+        new BoilerWater(quality, Water) { Pace = pace };
+
+    [Theory]
+    [InlineData(2f)]
+    [InlineData(4f)]
+    [InlineData(8f)]
+    public void AFasterPaceConcentratesThatManyTimesSooner(float pace)
+    {
+        var life = At(1f);
+        var fast = At(pace);
+
+        Run(life, boilerfuls: 4f);
+        Run(fast, boilerfuls: 4f / pace);
+
+        Assert.Equal(life.FoamingConcentration, fast.FoamingConcentration, 0.03f * life.FoamingConcentration);
+        Assert.Equal(life.Concentration, fast.Concentration, 0.03f * life.Concentration);
+    }
+
+    [Theory]
+    [InlineData(FeedWaterQuality.Average, 0.2f)]
+    [InlineData(FeedWaterQuality.Bad, 0.35f)]
+    public void TheSameShareBlownDownHoldsTheSameWaterAtAnyPace(FeedWaterQuality quality, float share)
+    {
+        var life = At(1f, quality);
+        Run(life, boilerfuls: 40f, blowdownShare: share);
+        foreach (var pace in new[] { 4f, 8f })
+        {
+            var fast = At(pace, quality);
+            Run(fast, boilerfuls: 40f / pace, blowdownShare: share);
+            Assert.Equal(life.FoamingConcentration, fast.FoamingConcentration, 0.1f * life.FoamingConcentration);
+        }
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(4f)]
+    [InlineData(8f)]
+    public void AtAnyPaceADrainAndRefillFreshensTheWaterAndAFillCountsOnce(float pace)
+    {
+        var water = At(pace, FeedWaterQuality.Bad);
+        Run(water, boilerfuls: 3f / pace);
+        Stand(water, 3600f);
+        var sediment = water.SettledSludge;
+
+        for (var mass = Water; mass > 0f; mass -= 100f * Dt)
+        {
+            water.Step(Dt, new BoilerWaterInputs { WaterMass = Math.Max(0f, mass - 100f * Dt), BlownDown = Math.Min(mass, 100f * Dt) });
+            Assert.True(water.Solids >= 0f && water.SuspendedSludge >= 0f && water.SettledSludge >= 0f);
+        }
+        for (var mass = 0f; mass < Water; mass += 15f * Dt)
+            water.Step(Dt, new BoilerWaterInputs { WaterMass = mass + 15f * Dt, Fed = 15f * Dt });
+
+        Assert.Equal((1f - BoilerWater.SludgeShare) * water.FeedConcentration, water.Concentration, 0.05f * water.FeedConcentration);
+        Assert.True(water.SettledSludge > 0.2f * sediment, $"sediment {sediment:F2} -> {water.SettledSludge:F2} kg");
+    }
+
+    [Fact]
+    public void BoilingDownAndFillingUpAgainCountsTheSameAsFeedingSteadily()
+    {
+        var steady = At(4f);
+        Run(steady, boilerfuls: 1f);
+
+        // A fifth boiled away, then fed back, five times over.
+        var cycled = At(4f);
+        for (var cycle = 0; cycle < 5; cycle++)
+        {
+            for (var mass = Water; mass > 0.8f * Water; mass -= Evaporation * Dt)
+                cycled.Step(Dt, new BoilerWaterInputs { WaterMass = mass - Evaporation * Dt, Work = 1f, Fullness = 0.5f });
+            for (var mass = 0.8f * Water; mass < Water; mass += 10f * Dt)
+                cycled.Step(Dt, new BoilerWaterInputs { WaterMass = mass + 10f * Dt, Fed = 10f * Dt, Work = 1f, Fullness = 0.5f });
+        }
+
+        Assert.Equal(steady.FoamingConcentration, cycled.FoamingConcentration, 0.05f * steady.FoamingConcentration);
+    }
+
+    [Fact]
+    public void WaterTheGameTakesOutAtOnceAddsNoSolids()
+    {
+        var water = At(8f);
+        Run(water, boilerfuls: 0.2f);
+        var held = water.Solids + water.SuspendedSludge + water.SettledSludge;
+
+        water.Step(Dt, new BoilerWaterInputs { WaterMass = 100f });
+
+        Assert.Equal(held, water.Solids + water.SuspendedSludge + water.SettledSludge, 4);
+    }
+
+    // The S282's 11.4 t at a steady rate, the feed keeping up, never blown
+    // down: hours until it foams, and until its gauge glass, never blown
+    // through, grows sluggish; NaN past a day.
+    private static (float Foams, float Sluggish) Neglected(FeedWaterQuality quality, float pace, float steam)
+    {
+        const float mass = 11400f;
+        const float dt = 0.5f;
+        var water = new BoilerWater(quality, mass) { Pace = pace };
+        var glass = new GaugeGlassChoke();
+        var foams = float.NaN;
+        var sluggish = float.NaN;
+        for (var t = 0f; t < 86400f && (float.IsNaN(foams) || float.IsNaN(sluggish)); t += dt)
+        {
+            water.Step(dt, new BoilerWaterInputs { WaterMass = mass, Fed = steam * dt, Work = steam / 6f, Fullness = 0.5f });
+            glass.Step(dt, new GaugeGlassChokeInputs
+            {
+                SurfaceLevel = 0.8f, GlassBottom = 0.63f, GlassTop = 0.96f, ImpuritiesEnabled = true,
+                FoamingConcentration = water.FoamingConcentration, SuspendedSludgePpm = water.SuspendedSludge / mass * 1e6f,
+                Foam = water.Foam, Work = steam / 6f, Pressure = 14f, Boiling = true,
+            });
+            if (float.IsNaN(foams) && water.FoamingConcentration >= BoilerWater.FoamOnsetPpm)
+                foams = t / 3600f;
+            if (float.IsNaN(sluggish) && glass.Choke >= GaugeGlassChoke.SluggishThreshold)
+                sluggish = t / 3600f;
+        }
+        return (foams, sluggish);
+    }
+
+    [Fact]
+    public void AtTheDefaultPaceNeglectedAverageWaterFoamsInAboutTwoHoursOfModerateWork()
+    {
+        var pace = new BoilerWater(FeedWaterQuality.Average, 1f) { Pace = 4f }.Pace;
+        var moderate = Neglected(FeedWaterQuality.Average, pace, 3.03f);
+        var hard = Neglected(FeedWaterQuality.Average, pace, 4.75f);
+        output.WriteLine($"MEASURED x{pace}: 3.03 kg/s foams {moderate.Foams:F2} h, 4.75 kg/s foams {hard.Foams:F2} h");
+        Assert.InRange(moderate.Foams, 1.6f, 2.4f);
+        Assert.InRange(hard.Foams, 0.8f, 1.4f);
+    }
+
+    [Fact]
+    public void ThePaceBringsFoamInStepAndAChokingGlassSoonerByLess()
+    {
+        foreach (var quality in new[] { FeedWaterQuality.Good, FeedWaterQuality.Average, FeedWaterQuality.Bad })
+        foreach (var pace in new[] { 1f, 2f, 4f, 6f, 8f })
+        {
+            var light = Neglected(quality, pace, 2f);
+            var hard = Neglected(quality, pace, 4f);
+            output.WriteLine($"TABLE {quality} x{pace}: 2 kg/s foams {light.Foams:F2} h, glass sluggish {light.Sluggish:F2} h; 4 kg/s foams {hard.Foams:F2} h, glass sluggish {hard.Sluggish:F2} h");
+        }
+        var life = Neglected(FeedWaterQuality.Average, 1f, 2f);
+        var four = Neglected(FeedWaterQuality.Average, 4f, 2f);
+        Assert.Equal(life.Foams / 4f, four.Foams, 0.03f * life.Foams);
+        Assert.InRange(four.Foams, 2.8f, 3.3f);
+        // The glass chokes on its own clock once the water is dirty, not the pace's: sooner at a faster pace, but by
+        // less, so from about 4 times on the water foams as soon as the glass grows sluggish.
+        Assert.True(life.Sluggish < life.Foams && four.Sluggish > four.Foams);
+        Assert.True(four.Sluggish > 0.25f * life.Sluggish && four.Sluggish > 1f, $"{four.Sluggish:F2} h to {life.Sluggish:F2} h");
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(4f)]
+    [InlineData(8f)]
+    public void TheFiremanHoldsTheWaterAtAnyPace(float pace)
+    {
+        var engine = new Footplate(injectorDelivery: 6f) { EngineSteam = 2f };
+        engine.Impurities = new BoilerWater(FeedWaterQuality.Average, 12000f) { Pace = pace };
+        engine.Impurities.Restore(2100e-6f * 10000f, 0f, 900e-6f * 10000f, 10000f);
+        var blown = 0f;
+        var fed = 0f;
+        var most = 0f;
+        var foam = 0f;
+        var least = 1f;
+        engine.Run(7200f, e =>
+        {
+            blown += e.Blowdown > 0f ? 20f * Footplate.Dt : 0f;
+            fed += 2f * Footplate.Dt;
+            most = Math.Max(most, e.Impurities!.Concentration);
+            foam = Math.Max(foam, e.Impurities.Foam);
+            least = Math.Min(least, e.Glass);
+        });
+        output.WriteLine($"pace {pace}: blew {blown:F0} kg against {fed:F0} kg of steam ({blown / fed:P0}), dissolved at most {most:F0} ppm, at the end {engine.Impurities.Concentration:F0} " +
+                         $"({engine.Impurities.FoamingConcentration:F0} foaming), foam at most {foam:F2}, glass at least {least:F2}");
+        Assert.True(most < 2600f, $"{most:F0} ppm");
+        Assert.True(least > 0.2f, $"glass {least:F2}");
     }
 }
 

@@ -197,12 +197,12 @@ namespace RealisticFiring.Sim
             public float WorkAhead;
         }
 
-        /// <summary>What he read and did on the last tick he worked.</summary>
-        public FiremanReadings Readings { get; private set; }
+        /// <summary>What he read and did on the last tick he worked; on a multiplayer guest, what is shown of the host's.</summary>
+        public FiremanReadings Readings => Fireman.Readings;
 
-        /// <summary>The boiler's pressure as its gauge port reads it, bar absolute: on a multiplayer guest too, where <see cref="Readings"/> stay the host's to take.</summary>
+        /// <summary>The boiler's pressure as its gauge port reads it, bar absolute: on a multiplayer guest too, where no pressure comes in <see cref="Readings"/>.</summary>
         public float BoilerPressure => boiler.pressureReadOut.Value;
-        public FiremanActions Actions { get; private set; }
+        public FiremanActions Actions => Fireman.Actions;
 
         /// <summary>The current water as the cab glass and F6 show it.</summary>
         public float GlassShown => GaugeGlass.Read(Car, boiler.waterLevelReadOut.id, boiler.waterLevelReadOut.Value);
@@ -229,7 +229,18 @@ namespace RealisticFiring.Sim
 
         /// <summary>The controls he works, and whether the player has one of them.</summary>
         public IEnumerable<(string Name, bool Fitted, float YieldLeft)> Hands =>
-            AllHands.Select(h => (h.Name, h.Port != null, Mathf.Max(0f, h.YieldUntil - clock)));
+            AllHands.Select(h => (h.Name, h.Port != null, h.YieldLeft(clock)));
+
+        /// <summary>The controls the player has for now, and for how long yet, in s; on a multiplayer guest, the host's word (<see cref="MirrorHeld"/>).</summary>
+        public IReadOnlyList<(string Name, float Left)> Held =>
+            Net.IsClient
+                ? mirroredHeld ?? new (string Name, float Left)[0]
+                : Hands.Where(h => h.YieldLeft > 0f).Select(h => (h.Name, h.YieldLeft)).ToArray();
+
+        private IReadOnlyList<(string Name, float Left)> mirroredHeld;
+
+        /// <summary>On a multiplayer guest: the controls the host's fireman leaves to a player for now.</summary>
+        internal void MirrorHeld(IReadOnlyList<(string Name, float Left)> held) => mirroredHeld = held;
 
         /// <summary>
         /// Gives a coal-fired loco its fireman. Returns a line for the log,
@@ -338,8 +349,7 @@ namespace RealisticFiring.Sim
             var actions = CoalFireman != null
                 ? CoalFireman.Step(dt, Firebox.Model, readings)
                 : OilFireman.Step(dt, OilFirebox.Model, readings);
-            Readings = readings;
-            Actions = actions;
+            Fireman.Worked(readings, actions);
 
 #if !PUBLIC_RELEASE
             // The whole statement inside the directive: with only its body
@@ -654,7 +664,7 @@ namespace RealisticFiring.Sim
         // a normal 3 kg (always a real one; the stock shovel's 36 kg on the
         // S282 at the setting's 0 is gone). The player's mouse wheel picks
         // only the player's own.
-        private float ShovelfulMass() => Core.ShovelSize.Fireman(Main.Settings.Shovelful);
+        private float ShovelfulMass() => Core.ShovelSize.Fireman(Main.EffectiveShovelful);
 
         // Tender coal as it goes on the fire: the pile's mass over the
         // firebox's consumption multiplier, as the game's shovel moves it.

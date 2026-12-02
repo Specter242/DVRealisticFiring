@@ -128,6 +128,13 @@ namespace RealisticFiring.Core
             return true;
         }
 
+        /// <summary>Takes the host's <see cref="ShakeCinders"/> on a multiplayer guest; one that is no mass is ignored.</summary>
+        public void MirrorShakeCinders(float total)
+        {
+            if (total >= 0f && !float.IsInfinity(total))
+                ShakeCinders = total;
+        }
+
         /// <summary>Restores zones written by <see cref="SaveZones"/>; false if the data does not fit.</summary>
         public bool RestoreZones(bool fireOn, float[] data)
         {

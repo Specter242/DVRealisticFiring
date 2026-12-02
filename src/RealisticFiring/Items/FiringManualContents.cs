@@ -5,7 +5,7 @@ namespace RealisticFiring.Items
 {
     internal static class FiringManualContents
     {
-        internal const int PageCount = 19, ContentsPage = 1, Width = 1184, Height = 1684;
+        internal const int PageCount = 20, ContentsPage = 1, Width = 1184, Height = 1684;
         internal readonly struct Entry
         {
             internal readonly string Title;
@@ -32,6 +32,7 @@ namespace RealisticFiring.Items
             new Entry("Numbers to remember", 16, new Rect(72f, 1254f, 1040f, 66f)),
             new Entry("Throttle and stored steam", 17, new Rect(72f, 1320f, 1040f, 66f)),
             new Entry("Upgrades", 18, new Rect(72f, 1386f, 1040f, 66f)),
+            new Entry("Boiler water", 19, new Rect(72f, 1452f, 1040f, 66f)),
         };
 
         internal static bool TryDestination(int row, int page, out int destination)

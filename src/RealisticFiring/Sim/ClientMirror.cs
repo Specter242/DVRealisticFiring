@@ -13,9 +13,9 @@ namespace RealisticFiring.Sim
         // to older readers (tag 255, length 65535), so they drop this packet
         // before interpreting any changed struct fields.
         internal const int HeaderSize = 11;
-        private static readonly ulong LayoutHash = HashLayout("sections-v12-fittings-glasschoke-impurities-care-flags-slice-caboose" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
+        private static readonly ulong LayoutHash = HashLayout("sections-v14-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
             + Codec<InjectorFlow>.Layout + Codec<FeedPumpFlow>.Layout + Codec<BoosterFlow>.Layout + Codec<OilFireState>.Layout
-            + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout);
+            + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout + Codec<FiremanState>.Layout);
         internal static string LayoutSignature => LayoutHash.ToString("x16");
 
         private static ulong HashLayout(string layout)
@@ -76,19 +76,20 @@ namespace RealisticFiring.Sim
                 : (UpgradeMask?)null;
             return Capture(firebox, rig, water, booster, oil, throttle,
                 FiremanRig.TryGet(car, out var fireman) ? fireman.Fireman : null,
-                stove, out reliable, superheater, carFittings, (ushort)Upgrades.Fittings.Version);
+                stove, out reliable, superheater, carFittings, (ushort)Upgrades.Fittings.Version, fireman?.Held);
         }
 
         internal static byte[] Capture(RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water, RealisticBooster booster, RealisticOilFirebox oil,
             EngineSteamPath throttle, AutoFiremanBase fireman, CabooseStoveRig stove, out bool reliable,
-            EngineSuperheater superheater = null, UpgradeMask? carFittings = null, ushort fittingsVersion = 0)
+            EngineSuperheater superheater = null, UpgradeMask? carFittings = null, ushort fittingsVersion = 0,
+            IReadOnlyList<(string Name, float Left)> held = null)
         {
             var mirrorStove = stove != null && stove.ShouldMirror;
             reliable = mirrorStove && stove.NeedsReliableMirror;
             var data = Capture(firebox, rig, water, booster, oil, throttle, fireman, superheater, carFittings, fittingsVersion,
                 stove: mirrorStove ? stove.Model : null,
                 fallbackDoorOpen: mirrorStove && stove.FallbackDoorOpen,
-                includeColdStove: mirrorStove);
+                includeColdStove: mirrorStove, held: held);
             if (mirrorStove && data != null)
                 stove.MarkMirrorSent();
             if (data == null)
@@ -118,14 +119,16 @@ namespace RealisticFiring.Sim
                         Upgrades.Fittings.SetCarFromHost(car, mask, version);
                 },
                 stove: stove != null ? stove.Model : null,
-                setFallbackDoor: stove != null ? (Action<bool>)(open => stove.FallbackDoorOpen = open) : null);
+                setFallbackDoor: stove != null ? (Action<bool>)(open => stove.FallbackDoorOpen = open) : null,
+                onHeld: fireman != null ? (Action<IReadOnlyList<(string Name, float Left)>>)fireman.MirrorHeld : null);
         }
 
         /// <summary>The state of these parts (any may be null); null with nothing to send.</summary>
         internal static byte[] Capture(RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water, RealisticBooster booster, RealisticOilFirebox oil,
             EngineSteamPath throttle = null, AutoFiremanBase fireman = null, EngineSuperheater superheater = null,
             UpgradeMask? carFittings = null, ushort fittingsVersion = 0,
-            CabooseStoveModel stove = null, bool fallbackDoorOpen = false, bool includeColdStove = false)
+            CabooseStoveModel stove = null, bool fallbackDoorOpen = false, bool includeColdStove = false,
+            IReadOnlyList<(string Name, float Left)> held = null)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
@@ -146,6 +149,7 @@ namespace RealisticFiring.Sim
                         foreach (var value in model.SaveStarters()) w.Write(value);
                         foreach (var starter in model.Starters) { w.Write(starter.Heat); w.Write(starter.Smoke); }
                         w.Write(firebox.SlicedRecently);
+                        w.Write(model.ShakeCinders);
                     });
                 if (rig != null)
                 {
@@ -214,12 +218,24 @@ namespace RealisticFiring.Sim
                     Section(writer, Throttle, w => Codec<SteamPathSnapshot>.Write(w, throttle.Snapshot()));
                 // The fireman's mode and call: a guest's panel and tablet
                 // showed its own last order, Off until it gave one, whatever
-                // the host's fireman was doing (audit 2026-11-09).
+                // the host's fireman was doing (audit 2026-11-09). And what
+                // they show of his decisions: a guest's own never works, so
+                // its targets and a call's time left never moved (AUDIT-3,
+                // 2026-12-02).
                 if (fireman != null)
                     Section(writer, Fireman, w =>
                     {
                         w.Write((byte)fireman.Mode);
                         w.Write((byte)fireman.Call);
+                        Codec<FiremanState>.Write(w, fireman.Snapshot());
+                        var yours = held?.Take(MostHeld).ToList();
+                        w.Write((byte)(yours?.Count ?? 0));
+                        if (yours != null)
+                            foreach (var (name, left) in yours)
+                            {
+                                w.Write(name);
+                                w.Write(FiremanHand.BoundLeft(left));
+                            }
                     });
                 if (carFittings.HasValue)
                     Section(writer, Fittings, w =>
@@ -256,7 +272,8 @@ namespace RealisticFiring.Sim
         internal static void Apply(byte[] data, RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water, RealisticBooster booster,
             RealisticOilFirebox oil, string carName = null, EngineSteamPath throttle = null, AutoFiremanBase fireman = null,
             EngineSuperheater superheater = null, Action<UpgradeMask, ushort> onFittings = null,
-            CabooseStoveModel stove = null, Action<bool> setFallbackDoor = null)
+            CabooseStoveModel stove = null, Action<bool> setFallbackDoor = null,
+            Action<IReadOnlyList<(string Name, float Left)>> onHeld = null)
         {
             if (data == null || data.Length < HeaderSize || data[0] != 255 || data[1] != 255 || data[2] != 255)
                 return;
@@ -270,6 +287,8 @@ namespace RealisticFiring.Sim
             {
                 if (data.Length - at < header)
                 {
+                    if (data[at] == Fireman)
+                        fireman?.HostUnheard();
                     Main.Mod?.Logger.Warning($"{carName}: the host's state ends in a broken section header");
                     return;
                 }
@@ -278,16 +297,20 @@ namespace RealisticFiring.Sim
                 at += header;
                 if (length > data.Length - at)
                 {
+                    if (tag == Fireman)
+                        fireman?.HostUnheard();
                     Main.Mod?.Logger.Warning($"{carName}: the host's state section {tag} runs past the end");
                     return;
                 }
                 try
                 {
                     using (var reader = new BinaryReader(new MemoryStream(data, at, length, writable: false)))
-                        ApplySection(tag, reader, firebox, rig, water, booster, oil, throttle, fireman, superheater, onFittings, stove, setFallbackDoor);
+                        ApplySection(tag, reader, firebox, rig, water, booster, oil, throttle, fireman, superheater, onFittings, stove, setFallbackDoor, onHeld);
                 }
                 catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException || e is FormatException)
                 {
+                    if (tag == Fireman)
+                        fireman?.HostUnheard();
                     // Once for each car's section: it comes four times a second.
                     if (Unread.Add($"{carName}/{tag}"))
                         Main.Mod?.Logger.Warning($"{carName}: the host's state section {tag} did not read");
@@ -296,12 +319,16 @@ namespace RealisticFiring.Sim
             }
         }
 
+        // The controls a fireman may leave to the player, and a name's length, at most.
+        private const int MostHeld = 32;
+        private const int MostHeldName = 40;
+
         private static readonly HashSet<string> Unread = new HashSet<string>();
 
         private static void ApplySection(byte tag, BinaryReader r, RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water,
             RealisticBooster booster, RealisticOilFirebox oil, EngineSteamPath throttle, AutoFiremanBase fireman,
             EngineSuperheater superheater, Action<UpgradeMask, ushort> onFittings,
-            CabooseStoveModel stove, Action<bool> setFallbackDoor)
+            CabooseStoveModel stove, Action<bool> setFallbackDoor, Action<IReadOnlyList<(string Name, float Left)>> onHeld)
         {
             switch (tag)
             {
@@ -318,9 +345,26 @@ namespace RealisticFiring.Sim
                     var call = r.ReadByte();
                     if (!Enum.IsDefined(typeof(FiremanMode), (int)mode) || !Enum.IsDefined(typeof(FiremanCall), (int)call))
                         throw new InvalidDataException("no such fireman mode or call");
+                    var state = Codec<FiremanState>.Read(r);
+                    if (!state.Valid)
+                        throw new InvalidDataException("a fireman's figure out of bounds");
+                    var count = r.ReadByte();
+                    if (count > MostHeld)
+                        throw new InvalidDataException("more controls than a cab has");
+                    var held = new List<(string Name, float Left)>();
+                    for (var i = 0; i < count; i++)
+                    {
+                        var name = r.ReadString();
+                        var left = Finite(r);
+                        if (name.Length == 0 || name.Length > MostHeldName || name.Any(char.IsControl) || left < 0f || left > FiremanHand.YieldTime)
+                            throw new InvalidDataException("no such control in the player's hands");
+                        held.Add((name, left));
+                    }
                     fireman.Mode = (FiremanMode)mode;
                     if (fireman.Call != (FiremanCall)call)
                         fireman.Call = (FiremanCall)call;
+                    fireman.Mirror(state);
+                    onHeld?.Invoke(held);
                     break;
                 }
                 // Each section is read whole before any of it is shown.
@@ -338,10 +382,12 @@ namespace RealisticFiring.Sim
                     var starterOutputs = new float[GrateLayout.ZoneCount * 2];
                     for (var i = 0; i < starterOutputs.Length; i++) starterOutputs[i] = Finite(r);
                     var slicedRecently = r.ReadBoolean();
+                    var shakeCinders = Finite(r);
                     firebox.Model.RestoreStarters(starters);
                     for (var i = 0; i < GrateLayout.ZoneCount; i++) firebox.Model.Starters[i].MirrorOutput(starterOutputs[i * 2], starterOutputs[i * 2 + 1]);
                     firebox.Model.MirrorZones(fireOn, zones);
                     firebox.MirrorSlicedRecently(slicedRecently);
+                    firebox.MirrorShakeCinders(shakeCinders);
                     firebox.Model.RestoreAshpan(ashpan);
                     firebox.LastStoker = stoker;
                     firebox.StokerEngineSpeed = speed;

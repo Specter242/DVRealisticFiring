@@ -528,7 +528,9 @@ namespace RealisticStackEffects
             if (under)
             {
                 var along = tunnel.Along * Vector3.Dot(wind, tunnel.Along);
-                if (roof.OverStack.HasValue)
+                if (tunnel.Hall)
+                    along = wind * TunnelSmoke.HallWindShare;
+                else if (roof.OverStack is TunnelRoof.Sample bore && !bore.Hall)
                     along += (tunnel.Along * Vector3.Dot(carVelocity, tunnel.Along) - along) * TunnelSmoke.PistonShare;
                 wind = along;
             }
@@ -561,7 +563,7 @@ namespace RealisticStackEffects
                         parcel.Direction = Turned(parcel.Direction, Vector3.up, tunnel.Along, parcel.Seed);
                 }
                 var side = Vector3.Dot(parcel.Position - tunnel.Point, tunnel.Across);
-                var reach = TunnelSmoke.WallReach(size);
+                var reach = tunnel.Hall ? float.PositiveInfinity : TunnelSmoke.WallReach(size);
                 if (Mathf.Abs(side) > reach)
                 {
                     var wall = Mathf.Sign(side);
@@ -569,10 +571,13 @@ namespace RealisticStackEffects
                     if (wall * Vector3.Dot(parcel.Direction, tunnel.Across) > 0f)
                         parcel.Direction = Turned(parcel.Direction, tunnel.Across, tunnel.Along, parcel.Seed);
                 }
-                drawn = Mathf.Min(drawn, TunnelSmoke.WidestParticle);
+                if (!tunnel.Hall)
+                {
+                    drawn = Mathf.Min(drawn, TunnelSmoke.WidestParticle);
+                    nearestWall = Mathf.Min(nearestWall, TunnelSmoke.HalfWidth - Mathf.Abs(Vector3.Dot(parcel.Position - tunnel.Point, tunnel.Across)));
+                }
                 roofed++;
                 nearestRoof = Mathf.Min(nearestRoof, tunnel.Point.y - parcel.Position.y);
-                nearestWall = Mathf.Min(nearestWall, TunnelSmoke.HalfWidth - Mathf.Abs(Vector3.Dot(parcel.Position - tunnel.Point, tunnel.Across)));
             }
 
             var color = White;
@@ -596,7 +601,7 @@ namespace RealisticStackEffects
                 return false;
             if (roof.TryFind(position, out over))
                 return true;
-            if (!(roof.OverStack is TunnelRoof.Sample stack))
+            if (!(roof.OverStack is TunnelRoof.Sample stack) || stack.Hall)
                 return false;
             var offset = position - stack.Point;
             if (Mathf.Abs(Vector3.Dot(offset, stack.Along)) > RoofAlongEngine || Mathf.Abs(Vector3.Dot(offset, stack.Across)) > TunnelSmoke.HalfWidth + 3f)

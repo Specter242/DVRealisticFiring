@@ -200,7 +200,7 @@ namespace RealisticStackEffects
                     RollRate = Look.RollRate,
                     RollSlows = Look.RollSlows,
                     Roof = SameSpace(system, smoke) ? roof : null,
-                    InTunnel = roof.OverStack.HasValue,
+                    InTunnel = roof.OverStack is TunnelRoof.Sample bore && !bore.Hall,
                     Faint = SmokeDetail.Faint(StackHost.Quality),
                     Floor = Vector3.Dot(zoneTop, up),
                     Parcels = Look.Parcels,

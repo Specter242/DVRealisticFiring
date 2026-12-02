@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
+using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using RealisticStackEffects;
 using UnityEngine;
@@ -17,9 +18,89 @@ namespace RealisticFiring
         public static Settings Settings { get; internal set; }
 
         private static Session session;
+        private static Session hostSession;
+        private static HostGameplaySettings? hostSettings;
+        private static float? hostScoopMass;
 
-        /// <summary>The settings that need a restart, as they stood at load; outside a game load (the checks), the current ones.</summary>
-        internal static Session Session => session ?? Session.From(Settings);
+        /// <summary>The active session settings: the host's override while a multiplayer guest, else this game's own.</summary>
+        internal static Session Session => hostSession ?? session ?? Session.From(Settings);
+
+        /// <summary>This player's own session settings (ignoring any active multiplayer host override).</summary>
+        internal static Session OwnSession => session ?? Session.From(Settings);
+
+        /// <summary>Whether a multiplayer host's gameplay settings are currently overriding this client's session.</summary>
+        internal static bool HostOverridesActive => hostSettings.HasValue;
+
+        /// <summary>The active host gameplay override, if any.</summary>
+        internal static HostGameplaySettings? HostSettings => hostSettings;
+
+        /// <summary>In-memory wheel pick while a multiplayer host override is active, so guest saved ScoopMass is untouched.</summary>
+        internal static float? HostScoopMass => hostScoopMass;
+
+        internal static void SetHostScoop(float scoopMass)
+        {
+            if (hostSettings.HasValue)
+                hostScoopMass = scoopMass;
+        }
+
+        internal static bool EffectiveRealisticCylinders =>
+            hostSettings.HasValue ? hostSettings.Value.RealisticCylinders : Settings != null && Settings.RealisticCylinders;
+
+        internal static bool EffectiveCabooseStove =>
+            hostSettings.HasValue ? hostSettings.Value.CabooseStove : Settings == null || Settings.CabooseStove;
+
+        internal static bool EffectiveStartupShovelBoost =>
+            hostSettings.HasValue ? hostSettings.Value.StartupShovelBoost : Settings != null && Settings.StartupShovelBoost;
+
+        internal static bool EffectivePrototypeAutoFireDoor =>
+            hostSettings.HasValue
+                ? hostSettings.Value.PrototypeAutoFireDoor
+                : Settings == null || Settings.AutomaticFireDoor != Upgrades.UpgradeRule.NeverFitted;
+
+        internal static float EffectiveShovelful =>
+            hostSettings.HasValue ? hostSettings.Value.Shovelful : (Settings != null ? Settings.Shovelful : Settings.DefaultShovelful);
+
+        /// <summary>
+        /// Inherits the host's sim-shaping and live gameplay settings for this multiplayer session
+        /// without modifying the player's own saved <see cref="Settings"/>.
+        /// </summary>
+        internal static void ApplyHostSession(HostGameplaySettings host)
+        {
+            // Keep the initial host session flags frozen once set in a session (the host's own Session is frozen at load),
+            // while always updating the live gameplay settings.
+            var next = hostSession != null
+                ? new HostGameplaySettings(hostSession.ToFlags(), host.Live, host.Shovelful)
+                : host;
+            if (hostSettings.HasValue && Math.Abs(hostSettings.Value.Shovelful - next.Shovelful) >= 0.05f)
+                hostScoopMass = null;
+            hostSettings = next;
+            if (hostSession == null)
+            {
+                hostSession = Session.FromHost(next, OwnSession);
+                SyncSessionFlags();
+            }
+        }
+
+        /// <summary>Restores the player's own session and gameplay settings when leaving a multiplayer session.</summary>
+        internal static void ClearHostSession()
+        {
+            if (hostSession == null && !hostSettings.HasValue && !hostScoopMass.HasValue)
+                return;
+            hostSession = null;
+            hostSettings = null;
+            hostScoopMass = null;
+            SyncSessionFlags();
+        }
+
+        private static void SyncSessionFlags()
+        {
+            var active = hostSession ?? session ?? (Settings != null ? Session.From(Settings) : null);
+            if (active == null)
+                return;
+            ReplacementEnabled = active.RealisticFireboxes;
+            RealisticSmokeEnabled = active.RealisticSmoke;
+            RealisticInjectorsEnabled = active.RealisticInjectors;
+        }
 
         /// <summary>
         /// Whether supported locos get the realistic firebox this session.

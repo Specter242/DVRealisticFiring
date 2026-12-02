@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using DV.ModularAudioCar;
 using DV.Wheels;
 using LocoSim.Implementations;
@@ -42,6 +43,7 @@ namespace RealisticFiring.Visuals
         private float onSince = -1f;
         // The loudest block over the working stretch Tell watches: one block between slow beats is silent.
         private double loudest;
+        private CrankClock crankClock;
         private volatile Exception failure;
 
         /// <summary>Whether the synthesizer is heard on <paramref name="livery"/>.</summary>
@@ -63,9 +65,10 @@ namespace RealisticFiring.Visuals
                 var source = host.AddComponent<AudioSource>();
                 synth = host.AddComponent<ChuffSynth>();
                 synth.source = source;
+                var stacks = StackCount(car);
                 var spec = engine != null
-                    ? Spec(car.carLivery.id, engine.numCylinders, engine.cylinderBore, engine.pistonStroke)
-                    : Spec(car.carLivery.id, 2, 0f, 0f);
+                    ? Spec(car.carLivery.id, engine.numCylinders, engine.cylinderBore, engine.pistonStroke, stacks)
+                    : Spec(car.carLivery.id, 2, 0f, 0f, stacks);
                 synth.voice = new ExhaustVoice(spec, new ExhaustTuning(), AudioSettings.outputSampleRate, Seed(car));
                 Main.Mod?.Logger.Log($"{car.ID}: chuff synth from its own figures: {Describe(spec)}");
                 All.Add(synth);
@@ -82,6 +85,7 @@ namespace RealisticFiring.Visuals
             // The reader is set up before the engine's first tick, so its cylinders may not exist yet.
             synth.cylinders = EngineCylinders.Of(engine);
             synth.reach = config.maxDistance;
+            synth.crankClock.Reset();
             synth.awake = true;
             synth.source.Play();
             return synth;
@@ -91,12 +95,13 @@ namespace RealisticFiring.Visuals
         internal void Sleep()
         {
             awake = false;
+            crankClock.Reset();
             voice.Open = 0f;
         }
 
         // The engine's own exhaust: its prototype's cylinders where its profile has them, else the game's definition's;
         // its steam from the mod's profile.
-        internal static ExhaustSpec Spec(string livery, int cylinders, float bore, float stroke)
+        internal static ExhaustSpec Spec(string livery, int cylinders, float bore, float stroke, int stacks = 1)
         {
             var saturated = EngineSuperheater.IsExempt(livery);
             var prototype = LocomotiveProfiles.For(livery)?.PrototypeCylinders;
@@ -108,12 +113,30 @@ namespace RealisticFiring.Visuals
                 Saturated = saturated,
                 FullSuperheat = saturated ? 0f : EngineSuperheater.SpecFor(livery).FullSuperheat,
                 WorkingPressure = SafetyValveFit.TryGetFit(livery, out var valve) ? valve.Lift : 0f,
+                Stacks = stacks,
             });
+        }
+
+        // The engine's stacks: a maker fit's count, else its smoke systems grouped by where they emit (StackLayout).
+        internal static int StackCount(TrainCar car)
+        {
+            if (car == null || car.carLivery == null)
+                return 1;
+            if (Sim.MakerFitRegistry.TryGetStackCount(car.carLivery.id, out var given))
+                return given;
+            var points = car.GetComponentsInChildren<DV.Simulation.Controllers.SteamSmokeParticlePortReader>(true)
+                .Where(r => r != null && r.smokeParticlesParent != null)
+                .SelectMany(r => r.smokeParticlesParent.GetComponentsInChildren<ParticleSystem>(true))
+                .Where(s => s != null && s.gameObject.name.IndexOf("RSE", StringComparison.Ordinal) < 0)
+                .Select(s => car.transform.InverseTransformPoint(s.transform.TransformPoint(s.shape.position)))
+                .Select(v => (v.x, v.y, v.z))
+                .ToList();
+            return Math.Max(1, RealisticStackEffects.Core.StackLayout.Count(points));
         }
 
         internal static string Describe(ExhaustSpec spec) =>
             $"{spec.Cylinders} cylinders {spec.Bore:0.000} by {spec.Stroke:0.000} m, nozzle {spec.NozzleDiameter * 100f:0.0} cm, " +
-            $"chimney {spec.ChimneyDiameter * 100f:0} cm by {spec.ChimneyLength:0.00} m, " +
+            (spec.Stacks > 1 ? $"{spec.Stacks} chimneys each " : "chimney ") + $"{spec.ChimneyDiameter * 100f:0} cm by {spec.ChimneyLength:0.00} m, " +
             (spec.Superheated ? $"superheated to {spec.SteamTemperature:0} °C" : "saturated");
 
         private static int Seed(TrainCar car)
@@ -154,14 +177,19 @@ namespace RealisticFiring.Visuals
                 voice.Open = 0f;
                 return;
             }
-            var turns = engine.crankRpm.Value / 60f;
+            var turns = TurnsFor(engine, Net.IsClient);
+            if (float.IsNaN(turns) || float.IsInfinity(turns))
+                turns = 0f;
+            var crank = engine.crankRotationReadOut != null ? engine.crankRotationReadOut.Value : 0f;
+            if (float.IsNaN(crank) || float.IsInfinity(crank))
+                crank = 0f;
             voice.Post(new ExhaustDrive
             {
-                Crank = engine.crankRotationReadOut.Value,
+                Crank = crank,
                 TurnsPerSecond = turns,
                 Cutoff = EngineDrift.Cutoff(engine),
                 Chest = Chest(),
-                Time = AudioSettings.dspTime,
+                Time = crankClock.Stamp(crank, turns, AudioSettings.dspTime),
             });
             var listener = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera.transform : null;
             var near = listener == null || (listener.position - transform.position).sqrMagnitude < reach * reach;
@@ -169,7 +197,7 @@ namespace RealisticFiring.Visuals
             voice.InCab = (ForceInCab ?? PlayerManager.Car == car) ? 1f : 0f;
             // The player's "Chuff volume, %", at once.
             var volume = Main.Settings != null ? Mathf.Clamp(Main.Settings.ChuffVolume, 0f, 200f) / 100f : 1f;
-            Merge(turns);
+            Merge();
             voice.LinesideGain = LinesideGain * volume * mergeLineside;
             voice.CabGain = CabGain * volume * mergeCab;
             if (voice.Open > 0f && source.enabled && source.gameObject.activeInHierarchy && !source.isPlaying)
@@ -177,25 +205,85 @@ namespace RealisticFiring.Visuals
             Tell(turns);
         }
 
-        private float Chest() =>
-            engine == null || engine.GetType() == typeof(ReciprocatingSteamEngine)
-                ? cylinders.Chest
-                : Mathf.Max(1f, engine.steamChestPressureReadOut.Value);
+        /// <summary>
+        /// The crank's speed here, turns a second: on a guest, its own wheels', which a slip on the host alone doesn't spin.
+        /// </summary>
+        internal static float LocalTurns(ReciprocatingSteamEngine engine)
+        {
+            var turns = engine != null && engine.crankRpm != null ? engine.crankRpm.Value / 60f : 0f;
+            return float.IsNaN(turns) || float.IsInfinity(turns) ? 0f : turns;
+        }
+
+        // Crank speed in turns per second. On a multiplayer guest, TractionPortsFeeder.Tick overwrites
+        // WHEEL_RPM_EXT_IN (crankRpm) locally every frame, so during a host-only wheelslip it diverges from
+        // the host's crankRotationReadOut. chuffFrequencyReadOut carries the host's exact beat rate at 24 Hz
+        // with no local writer on a stock guest engine.
+        internal static float TurnsFor(ReciprocatingSteamEngine engine, bool isClient)
+        {
+            if (engine == null)
+                return 0f;
+            var local = LocalTurns(engine);
+            if (!isClient || engine.chuffFrequencyReadOut == null)
+                return local;
+            var beatsPerCycle = Math.Max(1, engine.numCylinders * 2);
+            var magnitude = Mathf.Abs(engine.chuffFrequencyReadOut.Value) / beatsPerCycle;
+            if (float.IsNaN(magnitude) || float.IsInfinity(magnitude))
+                return local;
+            var sign = local != 0f
+                ? (local < 0f ? -1f : 1f)
+                : (engine.reverserControl != null && engine.reverserControl.Value < 0f ? -1f : 1f);
+            return sign * magnitude;
+        }
+
+        // The pressure on the pistons, bar absolute. The mod's cylinders work it out on the stock engine each tick: on the
+        // host in CylinderExhaustPatch, on a multiplayer guest, whose engine doesn't tick, from the host's ports
+        // (EngineCylinders.FollowHost). Modded engine subclasses with their own Tick (such as RearrangedS060's
+        // S060EngineSlot) never run the stock Tick: there, and on a guest before its first step, the engine's
+        // steamChestPressureReadOut port, with the cylinder-cock and crack leak deductions on guests.
+        private float Chest() => ChestFor(engine, cylinders, Net.IsClient);
+
+        internal static float ChestFor(ReciprocatingSteamEngine engine, EngineCylinders cylinders, bool isClient)
+        {
+            if (engine == null)
+                return 1f;
+            if (cylinders != null && engine.GetType() == typeof(ReciprocatingSteamEngine)
+                && (!isClient || cylinders.FollowsHost && EngineCylinders.Works(engine)))
+                return cylinders.Chest;
+            var pressure = engine.steamChestPressureReadOut != null ? engine.steamChestPressureReadOut.Value : 1f;
+            if (!isClient)
+                return Mathf.Max(1f, pressure);
+            var cocks = engine.cylinderCockControl != null ? engine.cylinderCockControl.Value : 0f;
+            var cracked = engine.isCylinderCrackedReadOut != null && engine.isCylinderCrackedReadOut.Value > 0f;
+            return ExhaustVoice.EffectiveChest(pressure, cocks, cracked);
+        }
 
         // The merged sound at speed, eased down by the engine's ground speed (ExhaustVoice.MergedGain), over half a second.
-        private void Merge(float turns)
+        // The crank's turns and the wheels' grip are both this player's own: the host's crank, spinning in a slip that a
+        // guest's wheels don't have, would teach it too few metres a turn and quiet the slip.
+        private void Merge()
         {
             var speed = Mathf.Abs(car.GetForwardSpeed());
-            var spin = Mathf.Abs(turns);
+            var turns = LocalTurns(engine);
             var gripping = wheelslip == null || wheelslip.wheelslip < 0.05f;
-            if (gripping && spin > 0.5f && speed > 0.5f)
-                metresPerTurn = metresPerTurn > 0f ? Mathf.Lerp(metresPerTurn, speed / spin, 0.05f) : speed / spin;
-            var groundTurns = metresPerTurn > 0f ? speed / metresPerTurn : spin;
-            var beats = groundTurns / 0.25f;
+            metresPerTurn = LearnMetresPerTurn(metresPerTurn, speed, turns, gripping);
+            var beats = GroundBeats(metresPerTurn, speed, turns);
             var ease = 1f - Mathf.Exp(-Time.deltaTime / 0.5f);
             mergeCab += ((float)ExhaustVoice.MergedGain(beats, true) - mergeCab) * ease;
             mergeLineside += ((float)ExhaustVoice.MergedGain(beats, false) - mergeLineside) * ease;
         }
+
+        /// <summary>Metres the engine goes a crank turn, learned a step further at this speed and crank.</summary>
+        internal static float LearnMetresPerTurn(float known, float speed, float turns, bool gripping)
+        {
+            var spin = Mathf.Abs(turns);
+            if (!gripping || spin <= 0.5f || speed <= 0.5f)
+                return known;
+            return known > 0f ? Mathf.Lerp(known, speed / spin, 0.05f) : speed / spin;
+        }
+
+        /// <summary>The beats a second the engine's ground speed makes; its crank's until the metres a turn are learned.</summary>
+        internal static float GroundBeats(float metresPerTurn, float speed, float turns) =>
+            (metresPerTurn > 0f ? speed / metresPerTurn : Mathf.Abs(turns)) / 0.25f;
 
         // Once a session for each engine the player works under steam: whether its voice is heard, for a report's log.
         private void Tell(float turns)

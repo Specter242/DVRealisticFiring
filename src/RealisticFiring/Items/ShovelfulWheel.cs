@@ -69,18 +69,34 @@ namespace RealisticFiring.Items
             if (action == ScrollAction.Release)
                 return;
             var up = action.IsPositive();
-            var settings = Main.Settings;
-            var largest = settings.Shovelful;
-            var before = settings.Scoop;
-            var after = ShovelSize.Wheeled(before, up ? 1 : -1, Settings.MinShovelful, largest);
-            var full = after >= largest;
-            var atLimit = after == before;
-            settings.ScoopMass = full ? 0f : after;
-            if (!atLimit)
+            if (ApplyWheelStep(Main.Settings, up, out var after, out var largest, out var full, out var atLimit))
                 saveAt = Time.unscaledTime + SaveAfter;
             FireController.Show(Notice(after, largest, full, atLimit), ShowFor);
             if (vrScrolling != null)
                 ShowVrFeedback(after, largest, full, atLimit, vrScrolling.LastScrollController);
+        }
+
+        /// <summary>
+        /// Applies one wheel step without mutating saved <see cref="Settings.ScoopMass"/> when already at the
+        /// limit or while a multiplayer host's settings override this session. Returns true when settings should be saved.
+        /// </summary>
+        internal static bool ApplyWheelStep(Settings settings, bool up, out float after, out float largest, out bool full, out bool atLimit)
+        {
+            largest = Main.EffectiveShovelful;
+            var before = settings.Scoop;
+            after = ShovelSize.Wheeled(before, up ? 1 : -1, Settings.MinShovelful, largest);
+            full = after >= largest;
+            atLimit = after == before;
+            if (atLimit)
+                return false;
+            var next = full ? 0f : after;
+            if (Main.HostOverridesActive)
+            {
+                Main.SetHostScoop(next);
+                return false;
+            }
+            settings.ScoopMass = next;
+            return true;
         }
 
         private void ShowVrFeedback(float scoop, float largest, bool full, bool atLimit, VRTK_ControllerReference ctrlRef)
@@ -134,7 +150,9 @@ namespace RealisticFiring.Items
             if (!full)
                 return atLimit ? $"Shovelful: {Kg(scoop)}, the smallest" : $"Shovelful: {scoop:0.#} of {Kg(largest)}";
             return atLimit
-                ? $"Shovelful: {Kg(scoop)}, full (the largest is set in the settings, {Main.Settings.OpenSettingsKey.keyCode})"
+                ? (Main.HostOverridesActive
+                    ? $"Shovelful: {Kg(scoop)}, full (the host sets the largest)"
+                    : $"Shovelful: {Kg(scoop)}, full (the largest is set in the settings, {Main.Settings.OpenSettingsKey.keyCode})")
                 : $"Shovelful: {Kg(scoop)}, full";
         }
 
@@ -153,7 +171,7 @@ namespace RealisticFiring.Items
             var settings = Main.Settings;
             settings.Save(Main.Mod);
 #if !PUBLIC_RELEASE
-            Main.Mod.Logger.Log($"Shovelful set to {Kg(settings.Scoop)} of {Kg(settings.Shovelful)}");
+            Main.Mod.Logger.Log($"Shovelful set to {Kg(settings.Scoop)} of {Kg(Main.EffectiveShovelful)}");
 #endif
         }
 

@@ -23,6 +23,13 @@ namespace RealisticFiring.Core
 
         /// <summary>The boiler's working pressure, bar absolute (the safety valve's lift).</summary>
         public float WorkingPressure;
+
+        /// <summary>
+        /// Its stacks (tracker #117): a double stack's blast pipe has a nozzle
+        /// under each chimney, the pair as one nozzle's area, and each chimney
+        /// carries its share. 0 or 1: one.
+        /// </summary>
+        public int Stacks;
     }
 
  public static class ExhaustSpecs
@@ -58,7 +65,12 @@ namespace RealisticFiring.Core
             var cylinders = Math.Max(2, figures.Cylinders);
             var bore = figures.Bore > 0f ? figures.Bore : ReferenceBore;
             var nozzle = ReferenceNozzle * bore / ReferenceBore * (float)Math.Sqrt(cylinders / 2.0);
-            var chimney = nozzle * ChimneyToNozzle;
+            // A double stack: the nozzles together pass the blast as one did, so its beats keep their pace; each
+            // chimney takes its share of the one's area at the one's length, narrower, so its sound is higher. One
+            // source plays them, the stacks a metre apart (their paths to the ear differ by under 3 ms).
+            var stacks = Math.Max(1, Math.Min(4, figures.Stacks));
+            var single = nozzle * ChimneyToNozzle;
+            var chimney = single / (float)Math.Sqrt(stacks);
             var superheated = !figures.Saturated && figures.FullSuperheat > 0f;
             return new ExhaustSpec
             {
@@ -68,7 +80,8 @@ namespace RealisticFiring.Core
                 Clearance = Clearance,
                 NozzleDiameter = nozzle,
                 ChimneyDiameter = chimney,
-                ChimneyLength = chimney * ChimneyLengthToBore,
+                ChimneyLength = single * ChimneyLengthToBore,
+                Stacks = stacks,
                 Superheated = superheated,
                 // The steam at the regulator: saturated at working pressure plus the superheater's full superheat.
                 SteamTemperature = superheated

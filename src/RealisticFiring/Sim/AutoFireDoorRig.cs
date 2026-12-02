@@ -34,10 +34,10 @@ namespace RealisticFiring.Sim
             {
                 if (profile.AutoFireDoor == AutoFireDoorMode.Upgradable)
                     return Fittings.HasAutoFireDoor(car);
-                // Never fitted hands the jump key back on these too.
-                return profile.AutoFireDoor == AutoFireDoorMode.Prototype && Main.Settings?.AutomaticFireDoor != UpgradeRule.NeverFitted;
+                // Never fitted hands the jump key back on these too; in multiplayer the host's rule applies.
+                return profile.AutoFireDoor == AutoFireDoorMode.Prototype && Main.EffectivePrototypeAutoFireDoor;
             }
-            return MakerFitRegistry.HasAutoFireDoor(livery) && Main.Settings?.AutomaticFireDoor != UpgradeRule.NeverFitted;
+            return MakerFitRegistry.HasAutoFireDoor(livery) && Main.EffectivePrototypeAutoFireDoor;
         }
     }
 

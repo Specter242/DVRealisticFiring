@@ -292,6 +292,36 @@ namespace RealisticFiring.Core
         /// <summary>Whether he is raking a pile level.</summary>
         public bool Raking => rakeClock >= 0f;
 
+        protected override void SnapshotFire(ref FiremanState s)
+        {
+            s.CoalTarget = CoalTarget;
+            s.SmokeTrim = SmokeTrim;
+            s.RoundLeft = RoundLeft;
+            s.Raking = Raking;
+            s.Stoking = Stoking;
+            s.WaitingOnSmoke = WaitingOnSmoke;
+            s.EasingOnSmoke = EasingOnSmoke;
+            s.SmokeLimited = SmokeLimited;
+            s.DriftDraft = DriftDraft;
+        }
+
+        protected override void MirrorFire(FiremanState s)
+        {
+            if (s.Oil)
+                return;
+            CoalTarget = s.CoalTarget;
+            smokeTrim = s.SmokeTrim;
+            roundLeft = s.RoundLeft;
+            rakeClock = s.Raking ? 0f : -1f;
+            Stoking = s.Stoking;
+            WaitingOnSmoke = s.WaitingOnSmoke;
+            EasingOnSmoke = s.EasingOnSmoke;
+            smokyStack = s.SmokeLimited;
+            // DriftDraft is the two together.
+            driftSmoking = s.DriftDraft;
+            pressureHigh = false;
+        }
+
         public FiremanActions Step(float dt, FireModel fire, FiremanReadings r)
         {
             if (fire == null)
@@ -331,7 +361,7 @@ namespace RealisticFiring.Core
             }
             // The jets after the door is settled: shut while it is open.
             Jets(dt, fire, r, j, ref actions);
-            Water(dt, r, j, ref actions);
+            Water(dt, fire.FireOn, r, j, ref actions);
             Grate(dt, fire, ref actions);
             return actions;
         }

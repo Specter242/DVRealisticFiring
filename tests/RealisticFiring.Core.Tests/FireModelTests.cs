@@ -510,6 +510,23 @@ public class FireModelTests
     }
 
     [Fact]
+    public void AMirroredFireTakesTheHostsShakenCinders()
+    {
+        var host = FireTestKit.BurningFire(Stock, 60f);
+        FireTestKit.Run(host, FireTestKit.Inputs(10f), 30f);
+        host.ShakeGrate();
+        Assert.True(host.ShakeCinders > 0f);
+        var mirror = new FireModel(Stock);
+
+        mirror.MirrorShakeCinders(host.ShakeCinders);
+        Assert.Equal(host.ShakeCinders, mirror.ShakeCinders);
+
+        foreach (var bad in new[] { float.NaN, float.PositiveInfinity, -1f })
+            mirror.MirrorShakeCinders(bad);
+        Assert.Equal(host.ShakeCinders, mirror.ShakeCinders);
+    }
+
+    [Fact]
     public void AMirroredBedKeepsItsOwnBurnRates()
     {
         var host = FireTestKit.BurningFire(Stock, 40f);

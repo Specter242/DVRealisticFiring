@@ -25,10 +25,7 @@ namespace RealisticFiring.Patches
             var model = cylinders.Model;
             var intake = __instance.intakePressure.Value;
             var stored = EngineSteamPath.TryGet(__instance, out var path) && path.Active;
-            var temperature = stored && ___steamChestSteamMass > 0 ? (float)path.Model.ChestTemperature
-                : EngineSuperheater.TryGet(__instance, out var superheater)
-                ? superheater.SteamTemperature(intake)
-                : __instance.intakeTemperature.Value;
+            var temperature = cylinders.SteamTemperature(stored && ___steamChestSteamMass > 0 ? path : null);
             model.Set(___cutoff, __instance.exhaustFlowReadOut.Value, intake, temperature);
             var turns = Mathf.Abs(__instance.crankRpm.Value) / 60f;
             var chest = __instance.steamChestPressureReadOut.Value;
@@ -105,14 +102,18 @@ namespace RealisticFiring.Patches
     internal static class SuperheaterTickPatch
     {
         // On a guest too (Net.IsClient): the steam path shows the host's
-        // mirrored state from BeginTick, and the superheater is stepped as
-        // the guest's own estimate for its overlay; neither writes a port
-        // the host sends.
+        // mirrored state from BeginTick, the superheater is stepped as the
+        // guest's own estimate for its overlay, and the cylinders are worked
+        // out from the host's ports; none writes a port the host sends.
         private static void Prefix(ReciprocatingSteamEngine __instance, float delta)
         {
             EngineSteamPath.BeginTick(__instance, delta);
-            if (EngineCylinders.Works(__instance) && EngineSuperheater.TryGet(__instance, out var superheater))
+            if (!EngineCylinders.Works(__instance))
+                return;
+            if (EngineSuperheater.TryGet(__instance, out var superheater))
                 superheater.Step(__instance, delta);
+            if (Net.IsClient)
+                EngineCylinders.Of(__instance).FollowHost();
         }
     }
 

@@ -72,8 +72,15 @@ namespace RealisticFiring.Core
         private const float GlassSwell = 0.04f;
         private const float GlassSurge = 0.03f;
 
+        // A fall of the water in one step past what was blown, of more than
+        // this share of it, is the game taking water out (a boiler emptied or
+        // renewed), not steam drawn.
+        private const float MostDrawn = 0.02f;
+
         private float gathered = 1f;
         private float clock;
+        private float lastMass = float.NaN;
+        private float pace = 1f;
 
         public BoilerWater(FeedWaterQuality quality, float waterMass)
         {
@@ -86,6 +93,25 @@ namespace RealisticFiring.Core
 
         /// <summary>The feed's solids, in ppm.</summary>
         public float FeedConcentration => FeedPpm[(int)Quality];
+
+        /// <summary>The slowest and fastest <see cref="Pace"/>.</summary>
+        public const float SlowestPace = 1f;
+        public const float FastestPace = 8f;
+
+ public float Pace
+        {
+            get => pace;
+            set => pace = Math.Max(SlowestPace, Math.Min(FastestPace, Smoothing.Finite(value, 1f)));
+        }
+
+        /// <summary>The default <see cref="Pace"/>, and the <see cref="ScalePace"/> at it.</summary>
+        public const float DefaultPace = 4f;
+        public const float DefaultScalePace = 50f;
+
+ public float ScalePace => 1f + (Pace - SlowestPace) * (DefaultScalePace - 1f) / (DefaultPace - SlowestPace);
+
+        /// <summary>The feed's solids as the scale bakes on from them, in ppm, at <see cref="ScalePace"/>.</summary>
+        public float ScalingConcentration => FeedConcentration * ScalePace;
 
         /// <summary>Dissolved solids in the boiler, in kg.</summary>
         public float Solids { get; private set; }
@@ -122,6 +148,7 @@ namespace RealisticFiring.Core
             SuspendedSludge = brought * SludgeShare;
             SettledSludge = 0f;
             BlownOut = 0f;
+            lastMass = float.NaN;
             Measure(Math.Max(1f, Smoothing.Finite(waterMass, 1f)));
             Foam = 0f;
             gathered = 1f;
@@ -133,6 +160,7 @@ namespace RealisticFiring.Core
             Solids = Clean(solids);
             SettledSludge = Clean(settled);
             SuspendedSludge = Clean(suspended);
+            lastMass = float.NaN;
             Measure(Math.Max(1f, Smoothing.Finite(waterMass, 1f)));
             Foam = 0f;
         }
@@ -145,8 +173,16 @@ namespace RealisticFiring.Core
             var water = Math.Max(1f, Smoothing.Finite(inputs.WaterMass, 1f));
             var work = Smoothing.Clamp01(Smoothing.Finite(inputs.Work));
 
-            // The feed's solids: dissolved, and part as sludge in the water.
-            var brought = Math.Max(0f, Smoothing.Finite(inputs.Fed)) * FeedConcentration * 1e-6f;
+            // The feed's solids: dissolved, and part as sludge in the water;
+            // and, past life's pace, its make-up's for what left, again.
+            var fed = Math.Max(0f, Smoothing.Finite(inputs.Fed));
+            var blown = Math.Max(0f, Smoothing.Finite(inputs.BlownDown));
+            var mass = Math.Max(0f, Smoothing.Finite(inputs.WaterMass));
+            var drawn = float.IsNaN(lastMass) ? 0f : lastMass + fed - blown - mass;
+            if (!(drawn > 0f) || drawn > MostDrawn * lastMass)
+                drawn = 0f;
+            lastMass = mass;
+            var brought = (fed + (Pace - 1f) * (drawn + blown)) * FeedConcentration * 1e-6f;
             Solids += brought * (1f - SludgeShare);
             SuspendedSludge += brought * SludgeShare;
 
@@ -158,12 +194,12 @@ namespace RealisticFiring.Core
 
             // The blowdown takes the water as it is, and the settled sludge
             // gathered at its cock, which it draws away as it blows on.
-            var blown = Math.Max(0f, Smoothing.Finite(inputs.BlownDown));
             if (blown > 0f)
             {
                 var share = Math.Min(1f, blown / (water + blown));
-                var solids = Solids * share;
-                var suspended = SuspendedSludge * share;
+                var passed = Math.Min(1f, Pace * share);
+                var solids = Solids * passed;
+                var suspended = SuspendedSludge * passed;
                 var settled = SettledSludge * Math.Min(1f, share * MudRingBias * gathered);
                 Solids -= solids;
                 SuspendedSludge -= suspended;

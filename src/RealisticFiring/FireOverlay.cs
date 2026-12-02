@@ -422,9 +422,14 @@ namespace RealisticFiring
             if (BoilerWaterRig.TryGet(rig.Car, out var waterRig))
             {
                 var impuritiesOn = waterRig.ImpuritiesActive;
+                var look = waterRig.LookNow;
                 c.Rows.Add(impuritiesOn
-                    ? new Row { Label = "Impurities", Value = $"{waterRig.FoamingConcentrationNow:F0} ppm · foam {P0(waterRig.FoamNow)}", Level = waterRig.FoamNow > 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null }
-                    : new Row { Label = "Impurities", Value = "off" });
+                    ? new Row
+                    {
+                        Label = "Boiler water", Value = WaterCondition.Words(look),
+                        Level = look == WaterLook.Foaming ? AdviceLevel.Act : look == WaterLook.NearFoaming ? AdviceLevel.Watch : (AdviceLevel?)null,
+                    }
+                    : new Row { Label = "Boiler water", Value = "impurities off" });
                 if (waterRig.HasGlassCocks && impuritiesOn)
                 {
                     var choke = waterRig.GlassChoke;

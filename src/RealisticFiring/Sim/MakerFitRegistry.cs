@@ -654,8 +654,16 @@ namespace RealisticFiring.Sim
                 LipHeight = profile.Stack.LipHeightM,
                 BoreRadius = profile.Stack.BoreRadiusM,
                 OutsideRadius = profile.Stack.OutsideRadiusM,
+                Emitters = profile.Stack.Emitters?.SelectMany(v => new[] { v.X, v.Y, v.Z }).ToArray(),
             }.Sanitize();
-            return hint.HasAny;
+            return hint.HasAny || hint.HasEmitters;
+        }
+
+        /// <summary>The stacks a loaded maker fit gives <paramref name="livery"/>, by count or places; false when it gives none.</summary>
+        internal static bool TryGetStackCount(string livery, out int stacks)
+        {
+            stacks = catalog.TryGet(livery, out var profile) && profile.Stack?.Stacks is int given ? given : 0;
+            return stacks > 0;
         }
 
         private static CabValve.Seat ToCabValveSeat(MakerFitCabValveSeat s) =>

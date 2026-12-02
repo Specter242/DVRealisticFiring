@@ -91,20 +91,27 @@ namespace RealisticFiring.Core
         private const float WarmUpValve = 0.28f;
         private const float SlowWarmUpValve = 0.12f;
 
-        /// <summary>
-        /// He sands the flues when they have sooted this far (steaming falls
-        /// off after smoking), working hard, a throw this big, no oftener than
-        /// this, in s: a quart, thrown through the peep hole.
-        /// </summary>
-        public const float SootToSand = 0.3f;
+ public const float SootToSand = 0.15f;
+        public const float SootClear = 0.05f;
         public const float SandThrow = 0.7f;
-        public const float SandEvery = 600f;
-        private const float SandWork = 0.5f;
+        public const float SandEvery = 60f;
+
+        /// <summary>
+        /// He sands only working at least this hard, and at the hardest of
+        /// the work he has lately heard (this share of it, its memory fading
+        /// over this long, in s): sand scours with the square of the pull,
+        /// so he throws while the engine draws its best (ICS pp. 54-55).
+        /// </summary>
+        public const float SandWork = 0.3f;
+        public const float SandAtPeak = 0.9f;
+        private const float SandPeakMemory = 300f;
 
         private float atomizerTrim;
         private float damper = 1f;
         private float blower = StandingBlower;
         private float sinceSand = SandEvery;
+        private bool sanding;
+        private float sandPeak;
         private float oilCap = 1f;
         private float sinceBlack = CapHold;
         // The work he heard when the cap was last set or let up.
@@ -123,6 +130,25 @@ namespace RealisticFiring.Core
         public bool StackBlack { get; private set; }
         public bool StackClear { get; private set; }
 
+        protected override void SnapshotFire(ref FiremanState s)
+        {
+            s.Oil = true;
+            s.Valve = Valve;
+            s.LeastFire = LeastFire;
+            s.StackBlack = StackBlack;
+            s.StackClear = StackClear;
+        }
+
+        protected override void MirrorFire(FiremanState s)
+        {
+            if (!s.Oil)
+                return;
+            Valve = s.Valve;
+            LeastFire = s.LeastFire;
+            StackBlack = s.StackBlack;
+            StackClear = s.StackClear;
+        }
+
         public FiremanActions Step(float dt, OilFire fire, FiremanReadings r)
         {
             if (fire == null)
@@ -134,7 +160,7 @@ namespace RealisticFiring.Core
             var j = Perceive(dt, r, fire.Parameters.Efficiency);
             Fire(dt, fire, r, j, ref actions);
             Air(dt, fire, r, j, ref actions);
-            Water(dt, r, j, ref actions);
+            Water(dt, fire.FireOn, r, j, ref actions);
             Sand(dt, fire, r, ref actions);
             return actions;
         }
@@ -270,7 +296,12 @@ namespace RealisticFiring.Core
         private void Sand(float dt, OilFire fire, FiremanReadings r, ref FiremanActions actions)
         {
             sinceSand += dt;
-            if (!fire.FireOn || fire.FlueSoot < SootToSand || HeardWork < SandWork || sinceSand < SandEvery)
+            sandPeak = Math.Max(HeardWork, sandPeak - sandPeak * Math.Min(1f, dt / SandPeakMemory));
+            if (fire.FlueSoot >= SootToSand)
+                sanding = true;
+            else if (fire.FlueSoot < SootClear)
+                sanding = false;
+            if (!sanding || !fire.FireOn || HeardWork < SandWork || HeardWork < SandAtPeak * sandPeak || sinceSand < SandEvery)
                 return;
             if (r.Sand < SandThrow)
                 return;

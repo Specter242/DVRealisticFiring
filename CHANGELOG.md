@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.29.0 (2026-12-02)
+
+**Multiplayer: the host and every guest need 1.29.0.**
+
+- **Guests take the host's settings.** A guest whose settings differ is no
+  longer disconnected: the host's gameplay settings hold for the session,
+  and the guest's own come back on leaving.
+- A guest's S282s are built as the host's are, coal or oil, with the same
+  upgrades.
+- A guest's chuffs, the cinders from a shaken grate, and the Fireman card
+  follow the host's game.
+- Fixed a stream of errors after a guest walked away from an engine's cab.
+- **Boiler water gets dirty while you play.** Neglected average water now
+  foams after about two hours of moderate work, and scale builds up to
+  match. Boiler → Impurity buildup sets the pace; 1 is true to life.
+- The overlay and tablet say how the water is in words, such as "dirty ·
+  blow down soon". The booklet has a new page on impurities, scale and
+  washing out.
+- **Double stacks:** the FEF-3 and the S484-840 smoke from both chimneys,
+  and their chuffs sound it.
+- Smoke gathers under a roundhouse's roof and spreads out beneath it.
+- The feed pump has its own sound, from recordings of steam pumps, instead
+  of the air pump's and dynamo's.
+- The automatic fireman stops feeding once the fire has been out for a
+  minute, except to keep the crown sheet covered.
+- On oil burners he sands sooted flues once a minute until they're clean.
+- Fixed a gap round the S282's oil firing plate that showed the fire.
+
 ## 1.28.1 (2026-12-01)
 
 - Fixed two bugs in 1.28.0's nearby cabs. With keyboard driving allowed

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace RealisticFiring.Core
@@ -386,6 +387,149 @@ namespace RealisticFiring.Core
             if (string.IsNullOrWhiteSpace(carGuid))
                 return null;
             return carGuid.Trim();
+        }
+    }
+
+    /// <summary>
+    /// One of a Multiplayer host's locomotives as the host reports it to its
+    /// guests, by the persistent GUID the Multiplayer mod gives a guest's copy
+    /// too, so it can be looked up before that copy has a network ID.
+    /// </summary>
+    public readonly struct HostLocomotive : IEquatable<HostLocomotive>
+    {
+        public HostLocomotive(Guid guid, UpgradeMask mask, bool? builtOil = null)
+        {
+            Guid = guid;
+            Mask = mask;
+            BuiltOil = builtOil;
+        }
+
+        public Guid Guid { get; }
+
+        /// <summary>The upgrades fitted to it now.</summary>
+        public UpgradeMask Mask { get; }
+
+        /// <summary>
+        /// Whether its sim was built as an oil burner, which a conversion bought
+        /// or taken back since doesn't change until it is rebuilt; null for one
+        /// that isn't an S282, or isn't built now.
+        /// </summary>
+        public bool? BuiltOil { get; }
+
+        public bool Equals(HostLocomotive other) => Guid == other.Guid && Mask == other.Mask && BuiltOil == other.BuiltOil;
+
+        public override bool Equals(object obj) => obj is HostLocomotive other && Equals(other);
+
+        public override int GetHashCode() => Guid.GetHashCode() ^ ((int)Mask << 2) ^ (BuiltOil.HasValue ? (BuiltOil.Value ? 2 : 1) : 0);
+
+        /// <summary>The GUID in <paramref name="text"/>; false for none, the empty one included.</summary>
+        public static bool TryParseGuid(string text, out Guid guid) => Guid.TryParse(text, out guid) && guid != Guid.Empty;
+    }
+
+    /// <summary>
+    /// A host's locomotives as its guest knows them (<see cref="HostLocomotive"/>),
+    /// and how they are carried: a count, then each one's GUID, mask, and built
+    /// state. Appended to a packet, so an older reader stops before them and an
+    /// older sender's packet reads as none.
+    /// </summary>
+    public sealed class HostLocomotives
+    {
+        /// <summary>The most carried in one packet; a fleet of more comes in parts (<see cref="WordParts{T}"/>).</summary>
+        public const int Max = 512;
+
+        /// <summary>The most parts a fleet comes in: as many locomotives as there are network IDs.</summary>
+        public const int MaxParts = 128;
+
+        private const int EntryLength = 16 + sizeof(ushort) + sizeof(byte);
+        private const byte BuiltKnown = 1;
+        private const byte BuiltAsOil = 2;
+
+        private readonly Dictionary<Guid, HostLocomotive> byGuid = new Dictionary<Guid, HostLocomotive>();
+
+        public int Count => byGuid.Count;
+
+        /// <summary>Takes the host's latest word whole; true if it changed anything.</summary>
+        public bool Replace(IEnumerable<HostLocomotive> locomotives)
+        {
+            var next = new Dictionary<Guid, HostLocomotive>();
+            foreach (var locomotive in locomotives ?? Enumerable.Empty<HostLocomotive>())
+                if (locomotive.Guid != Guid.Empty)
+                    next[locomotive.Guid] = locomotive;
+            var same = next.Count == byGuid.Count && next.All(p => byGuid.TryGetValue(p.Key, out var known) && known.Equals(p.Value));
+            if (same)
+                return false;
+            byGuid.Clear();
+            foreach (var pair in next)
+                byGuid.Add(pair.Key, pair.Value);
+            return true;
+        }
+
+        public void Clear() => byGuid.Clear();
+
+        /// <summary>The host's locomotive with this GUID, however the text of it is cased.</summary>
+        public bool TryGet(string carGuid, out HostLocomotive locomotive)
+        {
+            locomotive = default;
+            return HostLocomotive.TryParseGuid(carGuid, out var guid) && byGuid.TryGetValue(guid, out locomotive);
+        }
+
+        /// <summary>
+        /// The locomotive with this GUID is deleted: how it was built says nothing of one spawned again with the
+        /// GUID, which is built by its mask until the host says how. True if the host had said.
+        /// </summary>
+        public bool ForgetBuilt(string carGuid)
+        {
+            if (!TryGet(carGuid, out var known) || known.BuiltOil == null)
+                return false;
+            byGuid[known.Guid] = new HostLocomotive(known.Guid, known.Mask);
+            return true;
+        }
+
+        /// <summary>
+        /// The mask of a car found by the network ID the host gave <paramref name="byNetId"/> for; null if that
+        /// was another car's. A network ID is used again once its car is gone, so the car's GUID decides: the
+        /// host names every locomotive with one. The network ID's mask stands for a car without a GUID to go
+        /// by, and from an older host, which names none.
+        /// </summary>
+        public UpgradeMask? MaskFor(string carGuid, UpgradeMask byNetId)
+        {
+            if (TryGet(carGuid, out var known))
+                return known.Mask;
+            var named = byGuid.Count > 0 && byGuid.Count < Max * MaxParts;
+            return named && HostLocomotive.TryParseGuid(carGuid, out _) ? (UpgradeMask?)null : byNetId;
+        }
+
+        public static void Write(BinaryWriter writer, IReadOnlyList<HostLocomotive> locomotives)
+        {
+            var count = locomotives != null ? Math.Min(locomotives.Count, Max) : 0;
+            writer.Write((ushort)count);
+            for (var i = 0; i < count; i++)
+            {
+                writer.Write(locomotives[i].Guid.ToByteArray());
+                writer.Write((ushort)locomotives[i].Mask);
+                writer.Write((byte)(locomotives[i].BuiltOil is bool oil ? BuiltKnown | (oil ? BuiltAsOil : 0) : 0));
+            }
+        }
+
+        /// <summary>What <see cref="Write"/> wrote; false, with none, from a packet that ends before it, is cut short, or claims too many.</summary>
+        public static bool TryRead(BinaryReader reader, out HostLocomotive[] locomotives)
+        {
+            locomotives = new HostLocomotive[0];
+            if (reader.BaseStream.Length - reader.BaseStream.Position < sizeof(ushort))
+                return false;
+            var count = reader.ReadUInt16();
+            if (count > Max || reader.BaseStream.Length - reader.BaseStream.Position < (long)count * EntryLength)
+                return false;
+            var read = new HostLocomotive[count];
+            for (var i = 0; i < count; i++)
+            {
+                var guid = new Guid(reader.ReadBytes(16));
+                var mask = (UpgradeMask)reader.ReadUInt16();
+                var built = reader.ReadByte();
+                read[i] = new HostLocomotive(guid, mask, (built & BuiltKnown) != 0 ? (built & BuiltAsOil) != 0 : (bool?)null);
+            }
+            locomotives = read;
+            return true;
         }
     }
 

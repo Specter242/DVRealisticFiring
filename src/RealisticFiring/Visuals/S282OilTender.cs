@@ -38,8 +38,17 @@ namespace RealisticFiring.Visuals
         private static Mesh[][] meshes;
         private static float nextCheck;
 
-        // Each S282 tender as last dressed: oil (true) or coal.
-        private static readonly Dictionary<TrainCar, bool> Dressed = new Dictionary<TrainCar, bool>();
+        // Each S282 tender as last dressed: oil (true) or coal, plus its last logged notes.
+        private static readonly Dictionary<TrainCar, Dressing> Dressed = new Dictionary<TrainCar, Dressing>();
+
+        private sealed class Dressing
+        {
+            public bool Oil;
+            public string BodyNote;
+            public string OutsideNote;
+            public string DummyOutsideNote;
+            public string FillersNote;
+        }
 
         /// <summary>
         /// Whether <paramref name="car"/> is an S282 tender carrying oil: coupled
@@ -52,7 +61,7 @@ namespace RealisticFiring.Visuals
             var engine = S282OilConversion.EngineAhead(car);
             if (engine != null)
                 return S282OilConversion.IsOil(engine);
-            return Dressed.TryGetValue(car, out var oil) && oil;
+            return Dressed.TryGetValue(car, out var dressing) && dressing.Oil;
         }
 
         /// <summary>Dresses every loaded S282 tender as its engine burns: the tank fitted or taken off, the coal hidden or shown.</summary>
@@ -70,24 +79,29 @@ namespace RealisticFiring.Visuals
             {
                 if (car == null || car.carLivery == null || car.carLivery.id != S282OilTenderData.Livery)
                     continue;
+                if (!Dressed.TryGetValue(car, out var dressing))
+                {
+                    dressing = new Dressing();
+                    Dressed.Add(car, dressing);
+                }
                 var oil = IsConverted(car);
-                var was = Dressed.TryGetValue(car, out var dressed) && dressed;
+                var was = dressing.Oil;
                 // Never dressed and burning coal: nothing to do.
                 if (!oil && !was && car.transform.Find(BodyPath)?.Find(RootName) == null)
-                {
-                    Dressed[car] = false;
                     continue;
-                }
-                Dressed[car] = oil;
+                dressing.Oil = oil;
                 if (oil != was)
+                {
+                    dressing.BodyNote = dressing.OutsideNote = dressing.DummyOutsideNote = dressing.FillersNote = null;
                     Patches.OilTenderPitStopPatch.Refit(car);
-                var note = oil ? Fit(car) : Undress(car);
+                }
+                var note = oil ? Fit(car, dressing) : Undress(car);
                 if (note != null)
                     Main.Mod.Logger.Log($"{car.ID}: {note}");
             }
         }
 
-        private static string Fit(TrainCar car)
+        private static string Fit(TrainCar car, Dressing dressing)
         {
             if (!Load())
                 return null;
@@ -97,7 +111,7 @@ namespace RealisticFiring.Visuals
             {
                 var root = body.Find(RootName);
                 if (root == null)
-                    notes.Add(FitBody(car, body));
+                    AddChanged(FitBody(car, body), ref dressing.BodyNote);
                 else
                 {
                     if (!root.gameObject.activeSelf)
@@ -108,14 +122,27 @@ namespace RealisticFiring.Visuals
                     SyncMaterials(body, root);
                 }
             }
-            foreach (var outside in new[] { car.loadedExternalInteractables, car.loadedDummyExternalInteractables })
-            {
-                if (outside != null && outside.transform.Find(CollidersName) == null)
-                    notes.Add(DressOutside(outside.transform));
-            }
-            notes.Add(FitFillers(car));
+            FitOutside(car.loadedExternalInteractables, ref dressing.OutsideNote);
+            FitOutside(car.loadedDummyExternalInteractables, ref dressing.DummyOutsideNote);
+            AddChanged(FitFillers(car), ref dressing.FillersNote);
             notes.RemoveAll(n => n == null);
             return notes.Count > 0 ? string.Join("; ", notes) : null;
+
+            void AddChanged(string note, ref string lastNote)
+            {
+                if (note == null)
+                    return;
+                if (note != lastNote && !notes.Contains(note))
+                    notes.Add(note);
+                lastNote = note;
+            }
+
+            void FitOutside(GameObject outside, ref string lastNote)
+            {
+                if (outside == null || outside.transform.Find(CollidersName) != null)
+                    return;
+                AddChanged(DressOutside(outside.transform), ref lastNote);
+            }
         }
 
         // The fuel station's hose sockets: the stock diesels' fuel tank caps on the fillers, one each side.

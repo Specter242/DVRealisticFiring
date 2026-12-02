@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using LocoSim.Implementations;
 
@@ -93,6 +94,15 @@ namespace RealisticStackEffects.Api
 
         /// <summary>Outside radius of the chimney at the lip, m (0.1 to 0.5).</summary>
         public float? OutsideRadius;
+
+        /// <summary>
+        /// Where each of two or more stacks' smoke leaves, in the car's own
+        /// frame, for an engine whose model gives one smoke emitter for a
+        /// double stack; null to find the stacks from its smoke systems (each
+        /// stack's own set, as the FEF-3 has). Two to four. From contract
+        /// version 4.
+        /// </summary>
+        public UnityEngine.Vector3[] Emitters;
     }
 
     /// <summary>Another mod's fire under a locomotive's chimney.</summary>
@@ -130,12 +140,12 @@ namespace RealisticStackEffects.Api
         private static readonly HashSet<string> FailedGeometry = new HashSet<string>();
 
         /// <summary>
-        /// The contract's version: 3 (1 had the fires alone; 2 adds
+        /// The contract's version: 4 (1 had the fires alone; 2 adds
         /// <see cref="EngineSteam"/>; 3 adds <see cref="StackGeometry"/> and
-        /// <see cref="RegisterGeometry"/>). It only grows; check it before
-        /// using anything added later.
+        /// <see cref="RegisterGeometry"/>; 4 adds <see cref="StackGeometry.Emitters"/>).
+        /// It only grows; check it before using anything added later.
         /// </summary>
-        public static int ApiVersion => 3;
+        public static int ApiVersion => 4;
 
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SteamVents, Steam> Steams =
             new System.Runtime.CompilerServices.ConditionalWeakTable<SteamVents, Steam>();
@@ -229,13 +239,15 @@ namespace RealisticStackEffects.Api
                     var geometry = pair.Value(car);
                     if (!geometry.HasValue)
                         continue;
+                    var emitters = geometry.Value.Emitters;
                     var hint = new Core.StackGeometryHint
                     {
                         LipHeight = geometry.Value.LipHeight,
                         BoreRadius = geometry.Value.BoreRadius,
                         OutsideRadius = geometry.Value.OutsideRadius,
+                        Emitters = emitters != null ? emitters.SelectMany(v => new[] { v.x, v.y, v.z }).ToArray() : null,
                     }.Sanitize();
-                    if (!hint.HasAny)
+                    if (!hint.HasAny && !hint.HasEmitters)
                         continue;
                     by = pair.Key;
                     return hint;

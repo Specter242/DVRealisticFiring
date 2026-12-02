@@ -17,7 +17,7 @@ namespace RealisticFiring.Items
     {
         /// <summary>Whether firewood and rag supply places should run and stock.</summary>
         internal static bool SuppliesEnabled =>
-            Main.ReplacementEnabled || (Main.Settings != null && Main.Settings.CabooseStove);
+            Main.ReplacementEnabled || Main.EffectiveCabooseStove;
 
         private float nextScan;
         private void Update()
@@ -48,6 +48,7 @@ namespace RealisticFiring.Items
         private static int tries;
         private static readonly List<StartingSupplySite> Sites = new List<StartingSupplySite>();
         private static readonly Dictionary<string, bool> SteamLiveries = new Dictionary<string, bool>();
+        private static bool? steamLiveriesUnlisted;
 
         // A place's track and point, before its exact spot is found.
         private sealed class Anchor
@@ -248,9 +249,15 @@ namespace RealisticFiring.Items
         private static bool IsFiredSteam(DV.ThingTypes.TrainCarLivery livery)
         {
             if (livery == null || livery.id == null) return false;
+            var unlisted = Main.Session.UnlistedEngines;
+            if (steamLiveriesUnlisted != unlisted)
+            {
+                SteamLiveries.Clear();
+                steamLiveriesUnlisted = unlisted;
+            }
             if (SteamLiveries.TryGetValue(livery.id, out var steam)) return steam;
             steam = livery.prefab != null && livery.prefab.GetComponentInChildren<FireboxDefinition>(true) != null
-                    && !LeftStock.Is(livery.id, livery.parentType != null ? livery.parentType.id : null, Main.Session.UnlistedEngines);
+                    && !LeftStock.Is(livery.id, livery.parentType != null ? livery.parentType.id : null, unlisted);
             return SteamLiveries[livery.id] = steam;
         }
 

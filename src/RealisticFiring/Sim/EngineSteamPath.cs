@@ -360,6 +360,8 @@ namespace RealisticFiring.Sim
         private void Show()
         {
             NativeMass(engine) = (float)Model.State.ChestMass;
+            if (Net.IsClient)
+                return;
             engine.steamChestPressureReadOut.Value = AdmissionPressure;
             engine.intakeFlowReadOut.Value = InletRate;
             engine.intakeFlowNormalizedReadOut.Value = InletRate / engine.throttleMaxFlow;

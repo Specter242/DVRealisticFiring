@@ -11,4 +11,7 @@
     <Compile Include="../RealisticStackEffects.Shared/Core/*.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Audio/FeedPump.bin" LogicalName="RealisticFiring.Core.FeedPump.bin" />
+  </ItemGroup>
 </Project>

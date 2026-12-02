@@ -1,15 +1,20 @@
+using RealisticFiring.Core;
+
 namespace RealisticFiring
 {
     /// <summary>
     /// The settings that shape a loco's sim, controls, and fittings, frozen
     /// when the game loads. They need a restart: read live, a change made
     /// mid-session would build new locos differently from those already
-    /// built (audit 2026-10-10). The multiplayer handshake compares these.
+    /// built (audit 2026-10-10). In multiplayer, a guest inherits the host's
+    /// session before trainsets spawn and restores its own on disconnect.
     /// </summary>
     internal sealed class Session
     {
         public bool RealisticFireboxes { get; private set; }
         public bool RealisticSmoke { get; private set; }
+        /// <summary>The player's raw RealisticSmoke choice captured at load, before combining with RealisticFireboxes.</summary>
+        public bool PreferRealisticSmoke { get; private set; }
         public bool CustomSmokeEffects { get; private set; }
         public bool RealisticInjectors { get; private set; }
         public bool InjectorSteamValves { get; private set; }
@@ -33,9 +38,60 @@ namespace RealisticFiring
         /// </summary>
         public bool S282OilBurner { get; private set; }
 
+        public SessionFlags ToFlags()
+        {
+            var flags = SessionFlags.None;
+            if (RealisticFireboxes) flags |= SessionFlags.RealisticFireboxes;
+            if (RealisticInjectors) flags |= SessionFlags.RealisticInjectors;
+            if (InjectorSteamValves) flags |= SessionFlags.InjectorSteamValves;
+            if (FusiblePlugs) flags |= SessionFlags.FusiblePlugs;
+            if (RetrofitS282Stoker) flags |= SessionFlags.RetrofitS282Stoker;
+            if (StokerJams) flags |= SessionFlags.StokerJams;
+            if (S282FeedPump) flags |= SessionFlags.S282FeedPump;
+            if (S282Booster) flags |= SessionFlags.S282Booster;
+            if (S282OilBurner) flags |= SessionFlags.S282OilBurner;
+            if (FitBoosters) flags |= SessionFlags.FitBoosters;
+            if (FitFeedPumps) flags |= SessionFlags.FitFeedPumps;
+            if (RealisticOilBurners) flags |= SessionFlags.RealisticOilBurners;
+            if (UnlistedEngines) flags |= SessionFlags.UnlistedEngines;
+            return HostGameplaySettings.NormalizeSession(flags);
+        }
+
+        public HostGameplaySettings CaptureHostGameplay(Settings settings)
+        {
+            var live = LiveSettingsFlags.None;
+            if (settings == null || settings.RealisticCylinders) live |= LiveSettingsFlags.RealisticCylinders;
+            if (settings == null || settings.CabooseStove) live |= LiveSettingsFlags.CabooseStove;
+            if (settings == null || settings.StartupShovelBoost) live |= LiveSettingsFlags.StartupShovelBoost;
+            if (settings == null || settings.AutomaticFireDoor != Upgrades.UpgradeRule.NeverFitted) live |= LiveSettingsFlags.PrototypeAutoFireDoor;
+            var shovelful = settings != null ? settings.Shovelful : Settings.DefaultShovelful;
+            return new HostGameplaySettings(ToFlags(), live, shovelful);
+        }
+
+        public static Session FromHost(HostGameplaySettings host, Session ownSession) => new Session
+        {
+            RealisticFireboxes = host.RealisticFireboxes,
+            PreferRealisticSmoke = ownSession == null || ownSession.PreferRealisticSmoke,
+            RealisticSmoke = host.RealisticFireboxes && (ownSession == null || ownSession.PreferRealisticSmoke),
+            CustomSmokeEffects = ownSession == null || ownSession.CustomSmokeEffects,
+            RealisticInjectors = host.RealisticInjectors,
+            InjectorSteamValves = host.InjectorSteamValves,
+            FusiblePlugs = host.FusiblePlugs,
+            RealisticOilBurners = host.RealisticOilBurners,
+            FitBoosters = host.FitBoosters,
+            FitFeedPumps = host.FitFeedPumps,
+            RetrofitS282Stoker = host.RetrofitS282Stoker,
+            StokerJams = host.StokerJams,
+            S282FeedPump = host.S282FeedPump,
+            S282Booster = host.S282Booster,
+            UnlistedEngines = host.UnlistedEngines,
+            S282OilBurner = host.S282OilBurner,
+        };
+
         public static Session From(Settings settings) => new Session
         {
             RealisticFireboxes = settings.ReplaceStockFireboxes,
+            PreferRealisticSmoke = settings.RealisticSmoke,
             RealisticSmoke = settings.ReplaceStockFireboxes && settings.RealisticSmoke,
             CustomSmokeEffects = settings.CustomSmokeEffects,
             RealisticInjectors = settings.RealisticInjectors,

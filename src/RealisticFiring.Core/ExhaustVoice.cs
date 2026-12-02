@@ -149,6 +149,20 @@ namespace RealisticFiring.Core
             return turns >= LiftTurns ? 1.0 : Math.Min(MostLift, Math.Pow(LiftTurns / Math.Max(turns, 1e-6), LiftPower));
         }
 
+        /// <summary>
+        /// Applies the same cylinder-cock and crack leak deductions as <c>CylinderExhaustPatch</c>
+        /// to a guest's replicated steam chest pressure, bar absolute.
+        /// </summary>
+        public static float EffectiveChest(float pressure, float cylinderCocks, bool cylinderCracked)
+        {
+            if (float.IsNaN(pressure) || float.IsInfinity(pressure))
+                return 1f;
+            var gauge = Math.Max(0f, pressure - 1f);
+            var cocks = float.IsNaN(cylinderCocks) ? 0f : Math.Max(0f, Math.Min(1f, cylinderCocks));
+            var leaks = (0.1f * cocks + (cylinderCracked ? 0.5f : 0f)) * gauge;
+            return Math.Max(1f, pressure - leaks);
+        }
+
         /// <summary>How far the beats last were from the game's, turns.</summary>
         public double PhaseError => Volatile.Read(ref phaseError);
 
@@ -241,6 +255,44 @@ namespace RealisticFiring.Core
             else
                 trim = Math.Max(-MostTrim * turns, Math.Min(MostTrim * turns, offBy / CatchTime));
             return new ExhaustState { TurnsPerSecond = (float)(turns + trim), Cutoff = drive.Cutoff, Chest = drive.Chest };
+        }
+    }
+
+    /// <summary>
+    /// Stamps a crank readout with the audio-clock time it last changed, so a guest whose port updates at
+    /// the network's 24 Hz lets <see cref="ExhaustVoice"/> extrapolate smoothly between packets instead of
+    /// pulling its phase backward on intermediate render frames.
+    /// </summary>
+    public struct CrankClock
+    {
+        /// <summary>Longest time, s, a stale crank readout is extrapolated before re-anchoring to now.</summary>
+        public const double MaxHoldSeconds = 0.25;
+
+        private const float MovingTurns = 0.02f;
+
+        private bool hasSample;
+        private float lastCrank;
+        private double sampleTime;
+
+        public void Reset()
+        {
+            hasSample = false;
+            lastCrank = 0f;
+            sampleTime = 0.0;
+        }
+
+        public double Stamp(float crank, float turnsPerSecond, double now)
+        {
+            if (float.IsNaN(crank) || double.IsNaN(now))
+                return now;
+            if (!hasSample || Math.Abs(turnsPerSecond) < MovingTurns || crank != lastCrank
+                || now < sampleTime || now - sampleTime > MaxHoldSeconds)
+            {
+                hasSample = true;
+                lastCrank = crank;
+                sampleTime = now;
+            }
+            return sampleTime;
         }
     }
 }

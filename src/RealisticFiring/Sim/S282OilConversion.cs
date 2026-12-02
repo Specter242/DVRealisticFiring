@@ -48,6 +48,16 @@ namespace RealisticFiring.Sim
         // builds its sim before the game gives it its GUID.
         private static string spawningGuid;
 
+        /// <summary>A car being built, and the GUID known for the spawn it is nested in.</summary>
+        internal sealed class SpawnScope
+        {
+            private readonly string outer;
+
+            internal SpawnScope(string outer) => this.outer = outer;
+
+            internal void End() => spawningGuid = outer;
+        }
+
         /// <summary>
         /// Whether <paramref name="car"/> is an S282 built as an oil burner.
         /// Decided the first time it is asked, as the engine's sim is built,
@@ -62,7 +72,7 @@ namespace RealisticFiring.Sim
             var oil = false;
             try
             {
-                oil = Converted(Upgrades.Fittings.CarGuidOf(car) ?? spawningGuid);
+                oil = BuiltOil(Upgrades.Fittings.CarGuidOf(car) ?? spawningGuid);
             }
             catch (Exception e)
             {
@@ -73,6 +83,24 @@ namespace RealisticFiring.Sim
                 Main.Mod?.Logger.Log($"S282 {(spawningGuid != null ? spawningGuid : car.name)}: converted to oil, built as an oil burner");
             return oil;
         }
+
+        /// <summary>How <paramref name="car"/> was built, without deciding it; false if it isn't decided yet.</summary>
+        internal static bool TryBuilt(TrainCar car, out bool oil)
+        {
+            oil = false;
+            if (car == null || !Built.TryGetValue(car, out var known))
+                return false;
+            oil = known.Oil;
+            return true;
+        }
+
+        // How the S282 with this GUID is to be built. A Multiplayer guest builds the host's engine as the host's is
+        // built: the host's ports are sent to it, and a conversion due on the host waits out the session.
+        private static bool BuiltOil(string guid) =>
+            // Only on a guest: a word left over from another session decides nothing.
+            Net.IsClient && Upgrades.Fittings.HostBuiltOil(guid) is bool host
+                ? host && Main.Session != null && Main.Session.S282OilBurner
+                : Converted(guid);
 
         // Whether the S282 with this GUID (null: one not from a save) is converted now.
         private static bool Converted(string guid) =>
@@ -115,14 +143,28 @@ namespace RealisticFiring.Sim
             return tender != null && tender.SimController != null ? tender.SimController.coalPile : null;
         }
 
+        /// <summary>
+        /// The GUID (null: not known) of the car about to be built, until <see cref="Spawned"/> takes the
+        /// scope back. A car spawned by a handler of this one's spawn has a scope of its own.
+        /// </summary>
+        internal static SpawnScope Spawning(string guid)
+        {
+            var scope = new SpawnScope(spawningGuid);
+            spawningGuid = guid;
+            return scope;
+        }
+
+        /// <summary>The end of a spawn, failed or not: the GUID of the spawn around it stands again. Null (the spawn's start was never reached) changes nothing.</summary>
+        internal static void Spawned(SpawnScope scope) => scope?.End();
+
         // The car's GUID while a save's car is built.
         [HarmonyPatch(typeof(CarSpawner), nameof(CarSpawner.SpawnLoadedCar))]
         private static class SpawningLoaded
         {
-            private static void Prefix(string carGuid) => spawningGuid = carGuid;
-            private static Exception Finalizer(Exception __exception)
+            private static void Prefix(string carGuid, out SpawnScope __state) => __state = Spawning(carGuid);
+            private static Exception Finalizer(Exception __exception, SpawnScope __state)
             {
-                spawningGuid = null;
+                Spawned(__state);
                 return __exception;
             }
         }
@@ -131,10 +173,10 @@ namespace RealisticFiring.Sim
         [HarmonyPatch(typeof(CarSpawner), nameof(CarSpawner.SpawnLoadedCarAtNearestAvailableSpace))]
         private static class SpawningNearest
         {
-            private static void Prefix(string carGuid) => spawningGuid = carGuid;
-            private static Exception Finalizer(Exception __exception)
+            private static void Prefix(string carGuid, out SpawnScope __state) => __state = Spawning(carGuid);
+            private static Exception Finalizer(Exception __exception, SpawnScope __state)
             {
-                spawningGuid = null;
+                Spawned(__state);
                 return __exception;
             }
         }
@@ -147,9 +189,9 @@ namespace RealisticFiring.Sim
             private static readonly AccessTools.FieldRef<CarSpawner, Dictionary<TrainCarLivery, JObject>> Deleted =
                 AccessTools.FieldRefAccess<CarSpawner, Dictionary<TrainCarLivery, JObject>>("deletedUniqueCarLiveryToLastCarState");
 
-            private static void Prefix(CarSpawner __instance, GameObject carToSpawn, bool uniqueCar)
+            private static void Prefix(CarSpawner __instance, GameObject carToSpawn, bool uniqueCar, out SpawnScope __state)
             {
-                spawningGuid = null;
+                __state = Spawning(null);
                 if (!uniqueCar || carToSpawn == null)
                     return;
                 var livery = carToSpawn.GetComponentInChildren<TrainCar>(true)?.carLivery;
@@ -157,9 +199,9 @@ namespace RealisticFiring.Sim
                     spawningGuid = state.GetString("carGuid");
             }
 
-            private static Exception Finalizer(Exception __exception)
+            private static Exception Finalizer(Exception __exception, SpawnScope __state)
             {
-                spawningGuid = null;
+                Spawned(__state);
                 return __exception;
             }
         }

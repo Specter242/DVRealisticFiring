@@ -1,4 +1,11 @@
 using System;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using LocoSim.Definitions;
+using LocoSim.Implementations;
+using RealisticFiring.Core;
+using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
 
 namespace RealisticFiring.AdapterCheck
@@ -33,6 +40,254 @@ namespace RealisticFiring.AdapterCheck
                   && Math.Abs(s060.NozzleDiameter - 0.15f * 0.419f / 0.66f) < 1e-4f
                   && s060.ChimneyDiameter < 0.32f && s060.ChimneyLength < 1.05f,
                 $"the S060's is its own, saturated, its nozzle the S282's share of its piston: {ChuffSynth.Describe(s060)}");
+
+            // Multiplayer guests skip ReciprocatingSteamEngine.Tick, so EngineCylinders.Chest stays at 0;
+            // ChuffSynth must read the host-replicated steamChestPressureReadOut port (with cock/crack leaks) instead.
+            var engine = (ReciprocatingSteamEngine)new ReciprocatingSteamEngineDefinition
+            {
+                ID = "steamEngine", numCylinders = 2, cylinderBore = 0.61f, pistonStroke = 0.711f,
+                minCutoff = 0.05f, maxCutoff = 0.9f, steamChestVolume = 1000f, throttleMaxFlow = 6f,
+            }.InstantiateImplementation();
+            var cocks = new Port("cocks", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"), 0f);
+            var rpm = new Port("traction", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.RPM, "WHEEL_RPM_EXT_IN"), 120f);
+            var reverser = new Port("reverser", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"), 0.5f);
+            engine.GetAllPortReferences().Single(r => r.id == "steamEngine.CYLINDER_COCK_CONTROL").SetPortReference(cocks);
+            engine.GetAllPortReferences().Single(r => r.id == "steamEngine.CRANK_RPM").SetPortReference(rpm);
+            engine.GetAllPortReferences().Single(r => r.id == "steamEngine.REVERSER_CONTROL").SetPortReference(reverser);
+            var cylinders = EngineCylinders.Of(engine);
+            engine.steamChestPressureReadOut.Value = 12f;
+
+            var hostUninit = ChuffSynth.ChestFor(engine, cylinders, isClient: false);
+            var guestClosed = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
+            cocks.ExternalValueUpdate(1f);
+            var guestCocksOpen = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
+            engine.isCylinderCrackedReadOut.Value = 1f;
+            var guestCracked = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
+            cylinders.Chest = 9.5f;
+            var hostTicked = ChuffSynth.ChestFor(engine, cylinders, isClient: false);
+
+            check(hostUninit == 0f && Math.Abs(hostTicked - 9.5f) < 1e-4f,
+                $"host chuff synth keeps reading EngineCylinders.Chest ({hostTicked:F1} bar)");
+            check(Math.Abs(guestClosed - 12f) < 1e-4f && Math.Abs(guestCocksOpen - 10.9f) < 1e-3f && Math.Abs(guestCracked - 5.4f) < 1e-3f,
+                $"guest chuff synth reads replicated steam chest pressure with cock/crack leaks ({guestClosed:F1} -> {guestCocksOpen:F1} -> {guestCracked:F1} bar)");
+            check(ChuffSynth.ChestFor(null, null, isClient: true) == 1f && ChuffSynth.ChestFor(engine, null, isClient: false) == 12f,
+                "chuff synth chest lookup tolerates null engine or cylinders");
+
+            // Host-only wheelslip: guest local crankRpm stays at 120 rpm (2 turns/s) while host chuffFrequencyReadOut is 16 beats/s (4 turns/s).
+            engine.chuffFrequencyReadOut.Value = 16f;
+            var hostTurns = ChuffSynth.TurnsFor(engine, isClient: false);
+            var guestSlipTurns = ChuffSynth.TurnsFor(engine, isClient: true);
+            rpm.ExternalValueUpdate(0f);
+            reverser.ExternalValueUpdate(-0.5f);
+            var guestReverseSlip = ChuffSynth.TurnsFor(engine, isClient: true);
+            check(Math.Abs(hostTurns - 2f) < 1e-4f && Math.Abs(guestSlipTurns - 4f) < 1e-4f && Math.Abs(guestReverseSlip - (-4f)) < 1e-4f,
+                $"guest chuff synth reads host chuffFrequencyReadOut during wheelslip ({guestSlipTurns:F1} fwd, {guestReverseSlip:F1} rev vs local {hostTurns:F1})");
+
+            CheckHostOnlySlip(check, engine, rpm);
+            CheckGuestCylinders(check);
+
+            // Attached mirrored EngineSteamPath must NOT overwrite a guest's replicated steamChestPressureReadOut.
+            var savedClient = Net.ClientCheck;
+            var savedSettings = Main.Settings;
+            try
+            {
+                Main.Settings = new Settings();
+                Net.ClientCheck = () => true;
+                EngineSteamPath.TryFit("LocoS282A", 300f, 6f, out var pathSpec);
+                var path = EngineSteamPath.Attach(engine, pathSpec);
+                var snap = new SteamPathSnapshot
+                {
+                    Active = true, PipeVolume = pathSpec.PipeVolume, ChestVolume = pathSpec.ChestVolume,
+                    Layout = (int)pathSpec.Regulator + 1, AdmissionPressure = 4f,
+                };
+                engine.steamChestPressureReadOut.Value = 12f;
+                path.Apply(snap);
+                var afterApply = engine.steamChestPressureReadOut.Value;
+                EngineSteamPath.BeginTick(engine, 0.02f);
+                var afterTick = engine.steamChestPressureReadOut.Value;
+                check(Math.Abs(afterApply - 12f) < 1e-4f && Math.Abs(afterTick - 12f) < 1e-4f,
+                    $"mirrored EngineSteamPath leaves guest steamChestPressureReadOut intact ({afterApply:F1}, {afterTick:F1} bar)");
+            }
+            finally
+            {
+                Net.ClientCheck = savedClient;
+                Main.Settings = savedSettings;
+            }
+        }
+
+        // A slip on the host alone: its crank spins 5 turns a second, the guest's wheels roll at 2.
+        private static void CheckHostOnlySlip(Action<bool, string> check, ReciprocatingSteamEngine engine, Port rpm)
+        {
+            const float perTurn = 4.5f;
+            rpm.ExternalValueUpdate(120f);
+            engine.chuffFrequencyReadOut.Value = 20f;
+            var host = ChuffSynth.TurnsFor(engine, isClient: true);
+            var local = ChuffSynth.LocalTurns(engine);
+            var speed = local * perTurn;
+            float known = ChuffSynth.LearnMetresPerTurn(0f, speed, local, gripping: true), learned = known;
+            for (var i = 0; i < 600; i++)
+                known = ChuffSynth.LearnMetresPerTurn(known, speed, ChuffSynth.LocalTurns(engine), gripping: true);
+            var beats = ChuffSynth.GroundBeats(known, speed, local);
+            double Gain(double at) => ExhaustVoice.MergedGain(at, false);
+            // What the host's crank would have taught it.
+            var spoiled = ChuffSynth.GroundBeats(speed / host, speed, host);
+            var merge = PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(ChuffSynth), "Merge")).Select(i => (i.operand as MethodInfo)?.Name).ToList();
+            check(Math.Abs(host - 5f) < 1e-4f && Math.Abs(local - 2f) < 1e-4f && Math.Abs(learned - perTurn) < 1e-4f && Math.Abs(known - perTurn) < 1e-3f
+                  && Math.Abs(beats - 8f) < 1e-2f && Gain(beats) > Gain(spoiled) + 0.1 && merge.Contains("LocalTurns") && !merge.Contains("TurnsFor"),
+                $"a slip on the host alone leaves a guest's metres a turn as its own wheels have them ({known:F2}) and the slip as loud as its ground speed makes it ({Gain(beats):F2}, not {Gain(spoiled):F2})");
+            rpm.ExternalValueUpdate(float.NaN);
+            check(ChuffSynth.LocalTurns(engine) == 0f && ChuffSynth.LocalTurns(null) == 0f, "a crank speed that is no number is none");
+            rpm.ExternalValueUpdate(0f);
+        }
+
+        private sealed class Bench
+        {
+            public ReciprocatingSteamEngine Engine;
+            public Port Rpm, Cocks, Throttle, Reverser, Pressure, Temperature;
+
+            public Bench(bool path, bool superheated)
+            {
+                var def = new ReciprocatingSteamEngineDefinition
+                {
+                    ID = "steamEngine", numCylinders = 2, cylinderBore = 0.61f, pistonStroke = 0.711f,
+                    minCutoff = 0.05f, maxCutoff = 0.9f, steamChestVolume = 1000f, throttleMaxFlow = 6f,
+                };
+                Engine = (ReciprocatingSteamEngine)def.InstantiateImplementation();
+                Engine.SetGameParams(new SimGameParams(false, false, false, 1f, 1f));
+                Port Wire(PortReferenceDefinition reference, PortValueType type, float value)
+                {
+                    var port = new Port(reference.ID.ToLowerInvariant(), new PortDefinition(PortType.READONLY_OUT, type, "OUT"), value);
+                    Engine.GetAllPortReferences().Single(r => r.id == $"{def.ID}.{reference.ID}").SetPortReference(port);
+                    return port;
+                }
+                Throttle = Wire(def.throttleControl, PortValueType.CONTROL, 1f);
+                Reverser = Wire(def.reverserControl, PortValueType.CONTROL, 0.5f);
+                Cocks = Wire(def.cylinderCockControl, PortValueType.CONTROL, 0f);
+                Pressure = Wire(def.intakePressure, PortValueType.PRESSURE, 14f);
+                Temperature = Wire(def.intakeTemperature, PortValueType.TEMPERATURE, superheated ? 350f : 195f);
+                Wire(def.intakeQuality, PortValueType.GENERIC, 1f);
+                Rpm = Wire(def.crankRpm, PortValueType.RPM, 120f);
+                Wire(def.lubricationNormalized, PortValueType.OIL, 1f);
+                if (path)
+                {
+                    EngineSteamPath.TryFit("LocoS282A", 1000f, 6f, out var spec);
+                    EngineSteamPath.Attach(Engine, spec);
+                }
+            }
+
+            public void Follow(Bench host)
+            {
+                // Only what the host sends, 24 times a second; this engine's own wheels don't slip with it.
+                foreach (var (mine, theirs) in Engine.GetAllPorts().Zip(host.Engine.GetAllPorts(), (a, b) => (a, b)))
+                    mine.Value = theirs.Value;
+                foreach (var (mine, theirs) in new[] { (Cocks, host.Cocks), (Throttle, host.Throttle), (Reverser, host.Reverser), (Pressure, host.Pressure), (Temperature, host.Temperature) })
+                    mine.Value = theirs.Value;
+            }
+
+            public float[] Ports => Engine.GetAllPorts().Select(p => p.Value).ToArray();
+        }
+
+        // A guest's cylinders against the host's, over the same ports: the pressure on the pistons, the diagram, and the steam.
+        private static void CheckGuestCylinders(Action<bool, string> check)
+        {
+            var savedClient = Net.ClientCheck;
+            var savedSettings = Main.Settings;
+            var harmony = new Harmony("RealisticFiring.AdapterCheck.GuestCylinders");
+            try
+            {
+                Main.Settings = new Settings();
+                foreach (var patch in new[] { typeof(Patches.CylinderAdmissionPatch), typeof(Patches.CylinderMeanTorquePatch), typeof(Patches.CylinderPistonForcePatch),
+                    typeof(Patches.CylinderExhaustPatch), typeof(Patches.SuperheaterTickPatch), typeof(Patches.SteamPathChestPatch), typeof(GuestTickSkip) })
+                    harmony.CreateClassProcessor(patch).Patch();
+                var fields = new[] { "steamMassPerChuff", "admissionPressure", "cutoff", "crankRotation" }.Select(n => AccessTools.Field(typeof(ReciprocatingSteamEngine), n)).ToList();
+                foreach (var path in new[] { false, true })
+                foreach (var superheated in new[] { false, true })
+                {
+                    var host = new Bench(path, superheated);
+                    var guest = new Bench(path, superheated);
+                    double chest = 0, mean = 0, admitted = 0, wet = 0, usual = 0, usualMean = 0, upstream = 0;
+                    var same = true;
+                    var kept = true;
+                    var samples = 0;
+                    for (var i = 0; i < 1500; i++)
+                    {
+                        // Opened up, notched, worked hard, the cocks opened, and slipping at the end.
+                        host.Throttle.Value = i < 300 ? 0.4f : 1f;
+                        host.Reverser.Value = i < 600 ? 1f : 0.4f;
+                        host.Cocks.Value = i >= 900 && i < 1200 ? 1f : 0f;
+                        host.Rpm.Value = i < 1200 ? 60f + i * 0.15f : 300f;
+                        guest.Rpm.Value = 60f + Math.Min(i, 1200) * 0.15f;
+                        Net.ClientCheck = () => false;
+                        host.Engine.Tick(0.02f);
+                        Net.ClientCheck = () => true;
+                        guest.Follow(host);
+                        if (path && i % 12 == 0 && EngineSteamPath.TryGet(host.Engine, out var theirs) && EngineSteamPath.TryGet(guest.Engine, out var mine))
+                            mine.Apply(theirs.Snapshot());
+                        var ports = guest.Ports;
+                        var own = fields.Select(f => (float)f.GetValue(guest.Engine)).ToArray();
+                        guest.Engine.Tick(0.02f);
+                        kept &= ports.SequenceEqual(guest.Ports) && own.SequenceEqual(fields.Select(f => (float)f.GetValue(guest.Engine)));
+                        if (i < 100)
+                            continue;
+                        var h = EngineCylinders.Of(host.Engine);
+                        var g = EngineCylinders.Of(guest.Engine);
+                        samples++;
+                        chest = Math.Max(chest, Math.Abs(g.Chest - h.Chest) / h.Chest);
+                        usual += Math.Abs(g.Chest - h.Chest) / h.Chest;
+                        usualMean += Math.Abs(g.Cycle.MeanEffectivePressure - h.Cycle.MeanEffectivePressure);
+                        // The steam chest's port alone, before the valves, as the chuffs had it.
+                        upstream += Math.Abs(ExhaustVoice.EffectiveChest(guest.Engine.steamChestPressureReadOut.Value, guest.Cocks.Value, false) - h.Chest) / h.Chest;
+                        same &= ChuffSynth.ChestFor(guest.Engine, g, isClient: true) == g.Chest && ChuffSynth.ChestFor(host.Engine, h, isClient: false) == h.Chest;
+                        mean = Math.Max(mean, Math.Abs(g.Cycle.MeanEffectivePressure - h.Cycle.MeanEffectivePressure));
+                        admitted = Math.Max(admitted, Math.Abs(g.Admitted - h.Admitted) / Math.Max(0.01f, h.Admitted));
+                        wet = Math.Max(wet, Math.Abs(g.Condensed / g.Admitted - h.Condensed / h.Admitted));
+                        kept &= Math.Abs(g.Cycle.Events.Cutoff - h.Cycle.Events.Cutoff) < 1e-4f && g.Admitted > 0f;
+                    }
+                    usual /= samples;
+                    usualMean /= samples;
+                    upstream /= samples;
+                    // A tick's change of notch or slip shows a tick later: the worst is looser than the usual.
+                    check(kept && same && usual < 0.012 && usualMean < 0.1 && upstream > 10 * usual && chest < 0.08 && mean < 0.8 && admitted < 0.08 && wet < 0.02,
+                        "a guest's cylinders follow the host's from its ports alone, writing none of them, a slip on the host alone included " +
+                        $"({(path ? "with" : "without")} the steam path, {(superheated ? 350 : 195)} °C: chest off by {usual:P2} ({chest:P1} at worst; the port alone {upstream:P1}), " +
+                        $"mean {usualMean:F2} bar ({mean:F2}), admitted {admitted:P1}, wetness {wet:P1})");
+                }
+
+                // A port that is no number leaves the last tick's; a chest at the atmosphere has no steam to call wet.
+                var odd = new Bench(false, false);
+                Net.ClientCheck = () => true;
+                odd.Engine.steamChestPressureReadOut.Value = 10f;
+                odd.Engine.chuffFrequencyReadOut.Value = 8f;
+                var before = EngineCylinders.Of(odd.Engine);
+                var unstepped = ChuffSynth.ChestFor(odd.Engine, before, isClient: true);
+                odd.Engine.Tick(0.02f);
+                var stepped = before.Chest;
+                odd.Engine.exhaustFlowReadOut.Value = float.NaN;
+                odd.Engine.Tick(0.02f);
+                var held = before.Chest == stepped;
+                odd.Engine.exhaustFlowReadOut.Value = 0f;
+                odd.Engine.steamChestPressureReadOut.Value = 1f;
+                odd.Engine.Tick(0.02f);
+                check(unstepped == 10f && stepped > 1f && stepped < 10f && held && before.Chest == 1f && before.Admitted == 0f,
+                    $"a guest's chuffs use its replicated chest until its cylinders are worked out ({unstepped:F1}, then {stepped:F2} bar), a port that is no number keeps the last, and an empty chest admits nothing");
+                Main.Settings.RealisticCylinders = false;
+                odd.Engine.steamChestPressureReadOut.Value = 9f;
+                check(ChuffSynth.ChestFor(odd.Engine, before, isClient: true) == 9f, "with the realistic cylinders off a guest's chuffs use its replicated chest");
+            }
+            finally
+            {
+                harmony.UnpatchAll(harmony.Id);
+                Net.ClientCheck = savedClient;
+                Main.Settings = savedSettings;
+            }
+        }
+
+        // As the Multiplayer mod keeps a guest's stock components from ticking.
+        [HarmonyPatch(typeof(ReciprocatingSteamEngine), nameof(ReciprocatingSteamEngine.Tick))]
+        private static class GuestTickSkip
+        {
+            [HarmonyPriority(Priority.First)]
+            private static bool Prefix() => !Net.IsClient;
         }
     }
 }

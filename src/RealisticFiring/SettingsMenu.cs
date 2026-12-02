@@ -19,6 +19,7 @@ namespace RealisticFiring
         private static readonly string[] Aim = { "Keypad", "Grate" };
 
         private int page, nextPage, columns = Pages.Length;
+        private bool hostLocked, hostFittingsKnown;
         private float width = 700f;
         private GUISkin skin;
         private float uiScale;
@@ -33,6 +34,8 @@ namespace RealisticFiring
             {
                 page = nextPage;
                 columns = width < Pixels(680f) ? 4 : Pages.Length;
+                hostLocked = Main.HostOverridesActive;
+                hostFittingsKnown = RealisticFiring.Upgrades.Fittings.HostPerLocomotive.HasValue;
             }
             var measure = GUILayoutUtility.GetRect(0f, 0f, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint && measure.width > 0f)
@@ -54,6 +57,11 @@ namespace RealisticFiring
                 GUILayout.EndHorizontal();
             }
             GUILayout.Space(Pixels(12f));
+            if (hostLocked)
+            {
+                GUILayout.Label("In multiplayer: the host's gameplay settings apply for this session (your saved settings are unchanged).", help);
+                GUILayout.Space(Pixels(8f));
+            }
 
             switch (page)
             {
@@ -74,13 +82,18 @@ namespace RealisticFiring
 
         private void Display(Settings s, bool stackHandedOff)
         {
-            Begin("DIFFICULTY", s.IsRelaxed ? "Now: Relaxed. One click sets several options; each can still be changed on its own page."
+            var prevDifficulty = GUI.enabled;
+            Begin("DIFFICULTY", hostLocked
+                ? "In multiplayer the host's difficulty settings apply; your saved preset is unchanged."
+                : s.IsRelaxed ? "Now: Relaxed. One click sets several options; each can still be changed on its own page."
                 : s.IsStandard ? "Now: Standard. One click sets several options; each can still be changed on its own page."
                 : "Now: your own mix. One click sets several options; each can still be changed on its own page.");
+            GUI.enabled = prevDifficulty && !hostLocked;
             if (Action("Relaxed", "For learning. Injectors take without priming and never overheat, the boiler water stays clean, thermal shock and superheater overheat care are off, rain leaves the coal dry, clinker is slow, the stoker does not jam (after a restart), and the fire overlay is shown."))
                 s.ApplyRelaxed();
             if (Action("Standard", "The mod as it comes: all of those back on but thermal shock, which is off unless you switch it on."))
                 s.ApplyStandard();
+            GUI.enabled = prevDifficulty;
             End();
 
             Begin("FIREBOX", "Balance the detail inside the firebox against performance.");
@@ -123,23 +136,40 @@ namespace RealisticFiring
 
         private void Firing(Settings s)
         {
+            var prev = GUI.enabled;
+
             Begin("COAL FIRE", "How you build and maintain the fire.");
-            s.ReplaceStockFireboxes = Toggle("Realistic coal fireboxes", s.ReplaceStockFireboxes,
+            GUI.enabled = prev && !hostLocked;
+            var replace = Toggle("Realistic coal fireboxes", hostLocked ? Main.Session.RealisticFireboxes : s.ReplaceStockFireboxes,
                 "Replace the fire model on supported coal locomotives, including the S282, S060, and JK3.", restart: true);
-            s.LighterLightsCoal = Toggle("Light the coal from the lighter", s.LighterLightsCoal,
+            if (!hostLocked) s.ReplaceStockFireboxes = replace;
+            var lighter = Toggle("Light the coal from the lighter", hostLocked ? LighterRule.LightsCoal : s.LighterLightsCoal,
                 "Light the coal straight from the lighter, as in the stock game, skipping the wood and rag. They still work. In multiplayer the host's setting applies.");
-            var largest = Slider("Largest shovelful", s.Shovelful, Settings.MinShovelful, Settings.MaxShovelful, 1, "kg",
+            if (!hostLocked) s.LighterLightsCoal = lighter;
+            var largest = Slider("Largest shovelful", hostLocked ? Main.EffectiveShovelful : s.Shovelful, Settings.MinShovelful, Settings.MaxShovelful, 1, "kg",
                 "A full shovel on supported coal locomotives, and the fireman's (never under 3 kg for him). With the shovel in hand, the mouse wheel (or trigger + stick in VR) takes less, half a kilogram a click down to 1 kg. 6 kg by default.");
-            // A new largest: the wheel starts again from a full shovel.
-            if (largest != s.Shovelful)
-                s.ScoopMass = 0f;
-            s.ShovelfulMass = largest;
-            s.StartupShovelBoost = Toggle("Bigger shovelfuls during the accelerated startup", s.StartupShovelBoost,
+            if (!hostLocked)
+            {
+                // A new largest: the wheel starts again from a full shovel.
+                if (largest != s.Shovelful)
+                    s.ScoopMass = 0f;
+                s.ShovelfulMass = largest;
+            }
+            var startupBoost = Toggle("Bigger shovelfuls during the accelerated startup", hostLocked ? Main.EffectiveStartupShovelBoost : s.StartupShovelBoost,
                 "While the game's Steam Startup speeds up a cold engine's fire, each shovelful you scoop is bigger by as much, up to 12 kg (less in a small firebox): fewer throws. None at Steam Startup 2,500 %; a stoker's own feed is unchanged. In multiplayer the host's setting applies.");
-            s.RainWetsCoal = Toggle("Rain wets the coal", s.RainWetsCoal,
-                "Coal in open tenders and bunkers gets wet, catches slower, and can stick on a stoker table.");
-            s.ClinkerTendency = Slider("Clinker tendency", s.ClinkerTendency, 0f, 20f, 1, "×",
-                "1 is typical coal: about two hours of hard work between cleanings. 0 prevents clinker.");
+            if (!hostLocked) s.StartupShovelBoost = startupBoost;
+            GUI.enabled = prev;
+            if (!hostLocked)
+            {
+                s.RainWetsCoal = Toggle("Rain wets the coal", s.RainWetsCoal,
+                    "Coal in open tenders and bunkers gets wet, catches slower, and can stick on a stoker table.");
+                s.ClinkerTendency = Slider("Clinker tendency", s.ClinkerTendency, 0f, 20f, 1, "×",
+                    "1 is typical coal: about two hours of hard work between cleanings. 0 prevents clinker.");
+            }
+            else
+            {
+                GUILayout.Label("Rain-wet coal and clinker tendency follow the host's settings in multiplayer.", help);
+            }
             End();
 
             Begin("SHOVEL & GRATE", "Choose your aim and how finely the grate lever responds.");
@@ -157,54 +187,95 @@ namespace RealisticFiring
             End();
 
             Begin("CABOOSE STOVE", "Warm the caboose with the mod's firewood, oiled rags, and lighter.");
-            s.CabooseStove = Toggle("Caboose stove", s.CabooseStove,
+            GUI.enabled = prev && !hostLocked;
+            var stove = Toggle("Caboose stove", hostLocked ? Main.EffectiveCabooseStove : s.CabooseStove,
                 "Make the caboose's stove work with firewood, oiled rags, and the lighter, with firelight, interior warmth, and chimney smoke. Applies immediately.");
+            if (!hostLocked) s.CabooseStove = stove;
+            GUI.enabled = prev;
             End();
         }
 
         private void Boiler(Settings s)
         {
+            var prev = GUI.enabled;
+
             Begin("INJECTORS", "Live-steam feed and its cab controls.");
-            s.RealisticInjectors = Toggle("Realistic injectors", s.RealisticInjectors,
+            GUI.enabled = prev && !hostLocked;
+            var injectors = Toggle("Realistic injectors", hostLocked ? Main.Session.RealisticInjectors : s.RealisticInjectors,
                 "Use live-steam injectors on the mod's steam locomotives.", restart: true);
-            s.InjectorTechniqueAndHeat = Toggle("Priming & heat", s.InjectorTechniqueAndHeat,
-                "Prime before opening. A hot injector must cool before it will take.");
-            s.SeparateInjectorSteamValve = Toggle("Separate steam valve", s.SeparateInjectorSteamValve,
+            if (!hostLocked) s.RealisticInjectors = injectors;
+            GUI.enabled = prev;
+            if (!hostLocked)
+                s.InjectorTechniqueAndHeat = Toggle("Priming & heat", s.InjectorTechniqueAndHeat,
+                    "Prime before opening. A hot injector must cool before it will take.");
+            GUI.enabled = prev && !hostLocked;
+            var steamValve = Toggle("Separate steam valve", hostLocked ? Main.Session.InjectorSteamValves : s.SeparateInjectorSteamValve,
                 "The injector lever controls water, with a separate Off / Prime / Feed steam valve.", restart: true);
+            if (!hostLocked) s.SeparateInjectorSteamValve = steamValve;
+            GUI.enabled = prev;
+            if (hostLocked)
+                GUILayout.Label("Injector priming and heat follow the host's settings in multiplayer.", help);
             End();
 
             Begin("WATER & PROTECTION", "Keep the boiler clean and the crown sheet covered.");
-            s.BoilerWaterImpurities = Toggle("Water impurities", s.BoilerWaterImpurities,
-                "Dissolved solids build up and cause foaming, carryover, and a choking gauge glass. Blow down regularly, blow through the glass, check the try cocks, or wash out to clear them.");
-            s.BoilerWaterQuality = Choice("Feed water quality", s.BoilerWaterQuality, Water,
-                "Better water brings fewer dissolved solids into the boiler.");
-            s.FusiblePlugs = Toggle("Fusible plugs & low-water alarm", s.FusiblePlugs,
+            if (!hostLocked)
+            {
+                s.BoilerWaterImpurities = Toggle("Water impurities", s.BoilerWaterImpurities,
+                    "Dissolved solids build up and cause foaming, carryover, and a choking gauge glass. Blow down regularly, blow through the glass, check the try cocks, or wash out to clear them.");
+                s.BoilerWaterQuality = Choice("Feed water quality", s.BoilerWaterQuality, Water,
+                    "Better water brings fewer dissolved solids into the boiler.");
+                s.BoilerWaterPace = Slider("Impurity buildup", s.BoilerWaterPace, Core.BoilerWater.SlowestPace, Core.BoilerWater.FastestPace, 1, "×",
+                    "How fast dissolved solids build up and blow down. 1 is true to life: five to twelve hours' work on average water before it foams. Scale on the tubes speeds up with it.");
+            }
+            GUI.enabled = prev && !hostLocked;
+            var plugs = Toggle("Fusible plugs & low-water alarm", hostLocked ? Main.Session.FusiblePlugs : s.FusiblePlugs,
                 "Fit the prototype's protection. A melted plug drowns the fire; the Hudson uses an alarm.", restart: true);
-            s.BoilerThermalShock = Toggle("Boiler thermal shock", s.BoilerThermalShock,
-                "Forcing a cold boiler hard stresses tubes and stays, causing slow leaks and efficiency loss until repaired at a service station. Off by default.");
-            s.SuperheaterCare = Toggle("Superheater element care", s.SuperheaterCare,
-                "Shutting off on a hot fire without steam flow overheats and scales the superheater elements. Crack the throttle, open the drifting valve, or ease the fire.");
+            if (!hostLocked) s.FusiblePlugs = plugs;
+            GUI.enabled = prev;
+            if (!hostLocked)
+            {
+                s.BoilerThermalShock = Toggle("Boiler thermal shock", s.BoilerThermalShock,
+                    "Forcing a cold boiler hard stresses tubes and stays, causing slow leaks and efficiency loss until repaired at a service station. Off by default.");
+                s.SuperheaterCare = Toggle("Superheater element care", s.SuperheaterCare,
+                    "Shutting off on a hot fire without steam flow overheats and scales the superheater elements. Crack the throttle, open the drifting valve, or ease the fire.");
+            }
+            else
+            {
+                GUILayout.Label("Water impurities, feed water quality, impurity buildup, thermal shock, and superheater care follow the host's settings in multiplayer.", help);
+            }
             End();
         }
 
         private void Engine(Settings s)
         {
+            var prev = GUI.enabled;
+
             Begin("STEAM & FITTINGS", "Equipment fitted to the locomotives that support it.");
-            s.RealisticCylinders = Toggle("Realistic cylinders", s.RealisticCylinders,
+            GUI.enabled = prev && !hostLocked;
+            var cylinders = Toggle("Realistic cylinders", hostLocked ? Main.EffectiveRealisticCylinders : s.RealisticCylinders,
                 "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.");
-            s.UnlistedLocomotives = Toggle("Unlisted steam locomotives", s.UnlistedLocomotives,
+            if (!hostLocked) s.RealisticCylinders = cylinders;
+            var unlisted = Toggle("Unlisted steam locomotives", hostLocked ? Main.Session.UnlistedEngines : s.UnlistedLocomotives,
                 "Also put the injectors, boiler water, superheater, and cylinders on steam locomotives this mod does not list. Unchecked on them: they may steam or feed badly.", restart: true);
-            s.RealisticOilBurners = Toggle("Santa Fe 2901 oil burner", s.RealisticOilBurners,
+            if (!hostLocked) s.UnlistedLocomotives = unlisted;
+            var oilBurners = Toggle("Santa Fe 2901 oil burner", hostLocked ? Main.Session.RealisticOilBurners : s.RealisticOilBurners,
                 "Firing valve, atomizer, oil heater, flarebacks, and flue sanding.", restart: true);
-            s.FitBoosters = Toggle("Hudson booster", s.FitBoosters,
+            if (!hostLocked) s.RealisticOilBurners = oilBurners;
+            var boosters = Toggle("Hudson booster", hostLocked ? Main.Session.FitBoosters : s.FitBoosters,
                 "Fit the NYC Hudson's Franklin trailing-truck booster.", restart: true);
-            s.FitFeedPumps = Toggle("Feedwater heaters & pumps", s.FitFeedPumps,
+            if (!hostLocked) s.FitBoosters = boosters;
+            var feedPumps = Toggle("Feedwater heaters & pumps", hostLocked ? Main.Session.FitFeedPumps : s.FitFeedPumps,
                 "Fit the Hudson, 844, S484-840, QJ, and Santa Fe 2901 with their prototype equipment.", restart: true);
+            if (!hostLocked) s.FitFeedPumps = feedPumps;
+            GUI.enabled = prev;
             End();
 
             Begin("MECHANICAL STOKER", "Feed, distribution, and cab controls.");
-            s.StokerJams = Toggle("Stoker jams", s.StokerJams,
+            GUI.enabled = prev && !hostLocked;
+            var jams = Toggle("Stoker jams", hostLocked ? Main.Session.StokerJams : s.StokerJams,
                 "Lumps, foreign objects, or wet-coal packing can jam the screw. Reverse its engine to clear it.", restart: true);
+            if (!hostLocked) s.StokerJams = jams;
+            GUI.enabled = prev;
             s.ShowStokerJetValves = Toggle("Cab jet valves", s.ShowStokerJetValves,
                 "Show the stoker's distribution valves. Applies when the cab next loads.");
             End();
@@ -212,6 +283,38 @@ namespace RealisticFiring
 
         private void Upgrades(Settings s)
         {
+            if (hostLocked)
+            {
+                if (!hostFittingsKnown)
+                {
+                    Begin("HOST UPGRADES",
+                        "In multiplayer, fitted upgrades follow the host's career purchases and rules (your saved upgrade rules are unchanged and apply again when you leave).");
+                    GUILayout.Label("Waiting for host fittings...", help);
+                    End();
+                    return;
+                }
+                var hostPerLoco = RealisticFiring.Upgrades.Fittings.HostPerLocomotive == true;
+                var prevLocked = GUI.enabled;
+                GUI.enabled = false;
+                Begin("SCOPE", "In multiplayer the host's career upgrades and scope apply for this session.");
+                Choice("Career upgrade scope", hostPerLoco ? Core.UpgradeScope.PerLocomotive : Core.UpgradeScope.FleetWide, UpgradeScopeChoices,
+                    "Fleet-wide: buying an upgrade fits every eligible locomotive. " +
+                    "Per locomotive: Upgrades lists the S282s and S060s you own (Owned Vehicles, a restored engine); pick one by its ID and buy its upgrades for it alone. " +
+                    "Prior fleet-wide purchases stay fitted; new purchases apply only to the picked locomotive and are kept across saves. " +
+                    "Switching back to Fleet-wide hides per-locomotive purchases until you return to Per locomotive; nothing is lost.");
+                End();
+                GUI.enabled = prevLocked;
+                Begin("HOST UPGRADES",
+                    "In multiplayer, fitted upgrades follow the host's career purchases and rules (your saved upgrade rules are unchanged and apply again when you leave).");
+                GUILayout.Label(
+                    hostPerLoco
+                        ? "The host manages upgrades per locomotive; each spawned engine uses the host's fittings for that locomotive."
+                        : "The host manages upgrades fleet-wide; every eligible engine uses the host's current fleet fittings.",
+                    help);
+                End();
+                return;
+            }
+
             // A changed rule refits the engines through Settings.OnChange, run in Draw on any change.
             Begin("SCOPE", "Choose whether career upgrades fit every eligible locomotive or one locomotive at a time.");
             s.UpgradeScope = Choice("Career upgrade scope", s.UpgradeScope, UpgradeScopeChoices,

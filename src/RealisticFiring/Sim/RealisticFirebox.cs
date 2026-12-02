@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using DV.JObjectExtstensions;
 using HarmonyLib;
@@ -270,7 +271,7 @@ namespace RealisticFiring.Sim
         /// times the accelerated startup's speedup, up to <see cref="ShovelSize.MostStartupLoad"/>; the scoop with the setting off.
         /// </summary>
         internal float StartupScoop(float scoop) =>
-            Main.Settings.StartupShovelBoost ? ShovelSize.StartupLoad(scoop, StartupMultiplier, Model.Parameters.MaxCoalCapacity) : scoop;
+            Main.EffectiveStartupShovelBoost ? ShovelSize.StartupLoad(scoop, StartupMultiplier, Model.Parameters.MaxCoalCapacity) : scoop;
 
         /// <summary>Coal the last delivery put on the grate, in kg; 0 when none since the fire was laid.</summary>
         public float LastDeliveryMass { get; private set; }
@@ -348,6 +349,21 @@ namespace RealisticFiring.Sim
         /// <summary>Applies the host's recent-slice checklist state on a multiplayer guest.</summary>
         internal void MirrorSlicedRecently(bool sliced) =>
             slicedRecentlyFor = sliced ? ChecklistReader.RecentActionWindow : 0f;
+
+        private static readonly Stopwatch CindersTime = Stopwatch.StartNew();
+
+        /// <summary>The clock <see cref="HeardCinders.Gap"/> is measured by, in s; the check's own there.</summary>
+        internal static Func<double> CindersClock = () => CindersTime.Elapsed.TotalSeconds;
+
+        /// <summary>On a multiplayer guest, the host's count of shaken cinders as heard, and what the stack has yet to throw; none heard on the host.</summary>
+        internal HeardCinders HeardCinders { get; } = new HeardCinders();
+
+        /// <summary>Applies the host's count of cinders shaken up the stack on a multiplayer guest.</summary>
+        internal void MirrorShakeCinders(float total)
+        {
+            if (HeardCinders.Hear(total, CindersClock()))
+                Model.MirrorShakeCinders(HeardCinders.Count);
+        }
 
         private void DecayRecentSlice(float delta)
         {

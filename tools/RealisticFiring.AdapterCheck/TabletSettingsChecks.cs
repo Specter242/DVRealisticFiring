@@ -28,17 +28,27 @@ namespace RealisticFiring.AdapterCheck
 
         private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner" };
 
+        private static readonly string[] HostControlled = new[]
+        {
+            "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency", "CabooseStove",
+            "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
+            "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "BoilerThermalShock", "SuperheaterCare",
+            "RealisticCylinders", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams",
+            "UpgradeScope",
+        }.Concat(UpgradeRules).ToArray();
+
         private static readonly string[] OneTime = { "GiveFireIron", "GiveFiringTablet", "GiveFiringManual", "GiveFiringChecklists", "GiveWoodCrate", "GiveRagTin", "ShowAddedControls", "RenewBoilerNow" };
 
-        // The window's tabs (its Controls split into On screen and Keys) and their rows, in order.
+        // The window's tabs (its Controls split into On screen and Keys, and local sub-sections kept headed when host overrides hide host-controlled rows) and their rows, in order.
         private static readonly (string Heading, string[] Fields)[] Layout =
         {
             ("Display", new[] { "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
-            ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency",
-                "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
+            ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency" }),
+            ("Shovel & grate", new[] { "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
             ("Boiler", new[] { "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
-                "BoilerWaterImpurities", "BoilerWaterQuality", "FusiblePlugs", "BoilerThermalShock", "SuperheaterCare" }),
-            ("Engine", new[] { "RealisticCylinders", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams", "ShowStokerJetValves" }),
+                "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "BoilerThermalShock", "SuperheaterCare" }),
+            ("Engine", new[] { "RealisticCylinders", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams" }),
+            ("Stoker cab", new[] { "ShowStokerJetValves" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),
             ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume" }),
             ("On screen", new[] { "ShowOverlay", "ShowFiremanStatus", "HostHidesHud" }),
@@ -48,6 +58,7 @@ namespace RealisticFiring.AdapterCheck
         };
 
         private const string HandedOffRule = "#ChimneyHandedOff|True";
+        private const string HostOverrideRule = "#HostOverridesActive|True";
 
         // A player's Settings.xml as 1.23.0 wrote it (its field order), set away from the defaults.
         private const string OldOrder = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Settings>"
@@ -81,8 +92,10 @@ namespace RealisticFiring.AdapterCheck
             check(tooLong.Count == 0, $"every row has a label of at most 60 characters (longest {drawn.Max(d => d.Draw.Label?.Length ?? 0)}) and a tooltip in lines of at most 80"
                 + (tooLong.Count > 0 ? ": not " + string.Join(", ", tooLong.Select(d => d.Field.Name)) : ""));
             check(Chimney.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.InvisibleOn == HandedOffRule))
-                  && drawn.Where(d => !Chimney.Contains(d.Field.Name)).All(d => d.Draw.VisibleOn == null && d.Draw.InvisibleOn == null),
-                "the chimney's eight, and only they, hide while Realistic Stack Effects draws the chimneys");
+                  && HostControlled.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.InvisibleOn == HostOverrideRule))
+                  && drawn.Where(d => !Chimney.Contains(d.Field.Name) && !HostControlled.Contains(d.Field.Name))
+                      .All(d => d.Draw.VisibleOn == null && d.Draw.InvisibleOn == null),
+                $"the chimney's eight hide under Stack Effects, all {HostControlled.Length} host-controlled gameplay/sim/upgrade rows hide while multiplayer host overrides are active, and all local rows stay visible");
             var heatDraw = drawn.Single(d => d.Field.Name == "HeatShimmer").Draw;
             check(heatDraw.Label == "Heat shimmer", $"Heat shimmer applies live without a restart label ('{heatDraw.Label}')");
             check(UpgradeRules.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.Type == DrawType.ToggleGroup))
@@ -175,8 +188,8 @@ namespace RealisticFiring.AdapterCheck
             Settings again;
             using (var reader = new StringReader(saved))
                 again = (Settings)serializer.Deserialize(reader);
-            check(Kept(again) && OneTime.All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("appliedRules"),
-                "saved again and loaded, it keeps every value, and writes no one-time switch or hand-off");
+            check(Kept(again) && OneTime.All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules"),
+                "saved again and loaded, it keeps every value, and writes no one-time switch, hand-off, or host-override property");
             old.SteamVisibility = 1.7f;
             old.WindStrength = 0.3f;
             string customPlume;
@@ -204,13 +217,23 @@ namespace RealisticFiring.AdapterCheck
                 Console.WriteLine("skip the Comms Tablet named has no settings reader of the form checked (ModSettingsLink.Walk); name a build from its ninth slice on");
                 return;
             }
-            List<(string Kind, string Label, string Field)> Rows(bool chimneyHandedOff)
+            List<(string Kind, string Label, string Field)> Rows(bool chimneyHandedOff, bool hostOverrides = false)
             {
                 var handedOff = AccessTools.Property(typeof(StackEffectsLink), nameof(StackEffectsLink.HandedOff));
                 var was = StackEffectsLink.HandedOff;
+                var wasSettings = Main.Settings;
                 try
                 {
                     handedOff.SetValue(null, chimneyHandedOff);
+                    if (hostOverrides)
+                    {
+                        Main.Settings = new Settings();
+                        Main.ApplyHostSession(new Core.HostGameplaySettings(Core.SessionFlags.AllMask, Core.LiveSettingsFlags.AllMask, 6f));
+                    }
+                    else
+                    {
+                        Main.ClearHostSession();
+                    }
                     var rows = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(rowType));
                     walk.Invoke(null, new object[] { new Settings(), typeof(Settings), DrawFieldMask.OnlyDrawAttr, null, rows, null, 0 });
                     return rows.Cast<object>().Select(r => (rowType.GetField("Kind", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(r).ToString(),
@@ -219,11 +242,14 @@ namespace RealisticFiring.AdapterCheck
                 }
                 finally
                 {
+                    Main.ClearHostSession();
+                    Main.Settings = wasSettings;
                     handedOff.SetValue(null, was);
                 }
             }
             var alone = Rows(false);
             var beside = Rows(true);
+            var asGuest = Rows(false, hostOverrides: true);
             string Count(List<(string Kind, string Label, string Field)> rows) =>
                 string.Join(", ", rows.GroupBy(r => r.Kind).Select(g => $"{g.Count()} {g.Key}"));
             var expected = Layout.SelectMany(t => new[] { t.Heading }.Concat(t.Fields)).ToList();
@@ -231,6 +257,13 @@ namespace RealisticFiring.AdapterCheck
                 $"the Comms Tablet reads the window's tabs and rows, in order ({Count(alone)})");
             check(beside.Select(r => r.Kind == "Heading" ? r.Label : r.Field).SequenceEqual(expected.Where(e => !Chimney.Contains(e))),
                 $"with Realistic Stack Effects drawing the chimneys, it leaves out the chimney's eight ({Count(beside)})");
+            var expectedGuest = Layout
+                .Select(t => (t.Heading, Fields: t.Fields.Where(f => !HostControlled.Contains(f)).ToArray()))
+                .Where(t => t.Fields.Length > 0)
+                .SelectMany(t => new[] { t.Heading }.Concat(t.Fields))
+                .ToList();
+            check(asGuest.Select(r => r.Kind == "Heading" ? r.Label : r.Field).SequenceEqual(expectedGuest),
+                $"while multiplayer host overrides are active, the Comms Tablet hides every host-controlled row and keeps headings on all remaining local sections ({Count(asGuest)})");
             check(alone.Where(r => UpgradeRules.Contains(r.Field)).All(r => r.Kind == "Choice") && alone.Count(r => UpgradeRules.Contains(r.Field)) == UpgradeRules.Length,
                 "and offers the nine upgrade rules as choices");
         }

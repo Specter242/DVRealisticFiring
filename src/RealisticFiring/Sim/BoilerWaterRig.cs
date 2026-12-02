@@ -247,6 +247,11 @@ namespace RealisticFiring.Sim
         /// <summary>Current foaming concentration (ppm), on host or mirrored on a multiplayer guest; 0 when impurities are off.</summary>
         public float FoamingConcentrationNow => !ImpuritiesActive ? 0f : hasMirroredImpurities ? mirroredFoamingPpm : Water.FoamingConcentration;
 
+        private readonly WaterCondition condition = new WaterCondition();
+
+        /// <summary>How the water looks, for the overlay's words, on the host or a multiplayer guest.</summary>
+        public WaterLook LookNow => condition.Read(FoamingConcentrationNow, FoamNow);
+
         /// <summary>Applies the host's mirrored boiler impurities state, surface, foam, and gauge glass choke state on a multiplayer guest.</summary>
         internal void MirrorGlass(bool impuritiesActive, bool hasSurface, float trueSurface, float foam, float foamingPpm, float choke, float column, float blowAge, bool blowing)
         {
@@ -821,6 +826,7 @@ namespace RealisticFiring.Sim
             else
             {
                 Water.Quality = Main.Settings.BoilerWaterQuality;
+                Water.Pace = Main.Settings.BoilerWaterPace;
                 var maxFlow = engine != null ? engine.maxFlowReadOut.Value : 0f;
                 var raw = vessel.waterVolume / Mathf.Max(1f, TotalVolume(boiler)) - coldDrop;
                 Water.Step(delta, new BoilerWaterInputs
@@ -888,7 +894,7 @@ namespace RealisticFiring.Sim
             Fouling.Step(delta, new BoilerFoulingInputs
             {
                 Boiled = BelowBoilingNow || !(latent > 0f) ? 0f : Mathf.Max(0f, boiler.heat.Value) * delta / latent,
-                FeedSolids = Main.Settings.BoilerWaterImpurities ? Water.FeedConcentration : 0f,
+                FeedSolids = Main.Settings.BoilerWaterImpurities ? Water.ScalingConcentration : 0f,
                 HeatingSurface = HeatingSurface,
                 Soot = soot,
                 GasFlow = flow,

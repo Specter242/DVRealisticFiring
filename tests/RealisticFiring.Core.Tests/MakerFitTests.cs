@@ -704,4 +704,48 @@ public class MakerFitTests
         """);
         Assert.False(negative.Ok);
     }
+
+    [Fact]
+    public void StackCountAndEmittersParseValidateAndRoundTrip()
+    {
+        // A double stack the model shows with one emitter (tracker #117).
+        const string json = """
+        {
+          "schemaVersion": 1,
+          "liveries": ["DoubleStackLoco"],
+          "stack": {
+            "count": 2,
+            "emitters": [[0, 4.5, 7.04], [0, 4.5, 6.03]]
+          }
+        }
+        """;
+        var parsed = MakerFitParser.Parse(json);
+        Assert.True(parsed.Ok, string.Join("; ", parsed.Errors));
+        var stack = parsed.Profile!.Stack!;
+        Assert.Equal(2, stack.Count);
+        Assert.Equal(2, stack.Stacks);
+        Assert.Equal(new MakerFitVec3(0f, 4.5f, 6.03f), stack.Emitters![1]);
+        Assert.False(stack.HasGeometry);
+
+        var reparsed = MakerFitParser.Parse(MakerFitFormatter.Format(parsed.Profile));
+        Assert.True(reparsed.Ok, string.Join("; ", reparsed.Errors));
+        Assert.Equal(2, reparsed.Profile!.Stack!.Emitters!.Count);
+        Assert.Equal(new MakerFitVec3(0f, 4.5f, 7.04f), reparsed.Profile.Stack.Emitters[0]);
+
+        // A count alone voices the chimneys.
+        var countOnly = MakerFitParser.Parse("""
+        { "schemaVersion": 1, "liveries": ["X"], "stack": { "count": 2 } }
+        """);
+        Assert.True(countOnly.Ok, string.Join("; ", countOnly.Errors));
+        Assert.Equal(2, countOnly.Profile!.Stack!.Stacks);
+
+        foreach (var bad in new[]
+        {
+            """{ "schemaVersion": 1, "liveries": ["X"], "stack": { "count": 3, "emitters": [[0, 4, 7], [0, 4, 6]] } }""",
+            """{ "schemaVersion": 1, "liveries": ["X"], "stack": { "emitters": [[0, 4, 7]] } }""",
+            """{ "schemaVersion": 1, "liveries": ["X"], "stack": { "count": 5 } }""",
+            """{ "schemaVersion": 1, "liveries": ["X"], "stack": { "emitters": [[0, 4, 70], [0, 4, 6]] } }""",
+        })
+            Assert.False(MakerFitParser.Parse(bad).Ok, bad);
+    }
 }

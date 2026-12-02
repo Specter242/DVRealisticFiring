@@ -145,6 +145,18 @@ namespace RealisticStackEffects
         // The fire and draft the smoke comes from, and what it sent up this frame.
         private IStackFire fire;
         private StackReading fireNow;
+
+        // A double stack's (tracker #117): this stack's share of the exhaust,
+        // and the first stack's plume, whose fire reading the others take, so
+        // the fire is read once a frame and its events (cinders, a shaking)
+        // are not taken twice. Null on the first stack or a single one.
+        private float stackShare = 1f;
+        private ChimneyPlume leader;
+        private int fireFrame = -1;
+        private int fireCopied = -1;
+
+        // The share of the plume's particles this stack throws: the quality's, of its share of the exhaust.
+        private float EmitShare => ParticleShare * stackShare;
         private TrainCar car;
         private CarPlumes<ChimneyPlume> carRoster;
         private float stackHeat;
@@ -537,8 +549,22 @@ namespace RealisticStackEffects
 #else
             airVelocity = PlumeWeather.Wind - (testing != null ? car.transform.forward * (testing.Speed / 3.6f) : Vector3.zero);
 #endif
-            fireNow = default;
-            fire.Read(dt, exhaustSim, ref fireNow);
+            if (leader != null && leader.Active)
+            {
+                fireNow = leader.fireNow;
+                if (fireCopied == leader.fireFrame)
+                {
+                    fireNow.ShakenCoal = 0f;
+                    fireNow.Fines = 0f;
+                }
+                fireCopied = leader.fireFrame;
+            }
+            else
+            {
+                fireNow = default;
+                fire.Read(dt, exhaustSim, ref fireNow);
+                fireFrame = Time.frameCount;
+            }
             shakeCinders = Mathf.Min(shakeCinders + fireNow.ShakenCoal, MaxShakeCinderBacklog);
 #if PUBLIC_RELEASE
             var inputs = FireInputs();
@@ -658,7 +684,7 @@ namespace RealisticStackEffects
             // water; with the engine working, the beats' own steam.
             var hazeCloud = beatsShare > 0f ? steamCloud
                 : PlumeModel.SteamThroughStack(inputs.TotalFlowNormalized) > 0.3f ? streamCloud : waterCloud;
-            hazeDue += haze.Rate * ParticleShare * dt;
+            hazeDue += haze.Rate * EmitShare * dt;
             for (; hazeDue >= 1f; hazeDue -= 1f)
                 Emit(smoke, haze.Speed, 1.2f * tuning.PuffSize, ToColor(haze.Color), carVelocity, HazeSpread, 0.85f, 1.15f,
                     plume: Aloft(smoke), smokeShare: haze.SmokeShare, smokeColor: ToColor(haze.SmokeColor), cloud: hazeCloud);
@@ -667,7 +693,7 @@ namespace RealisticStackEffects
             shimmerNow = PlumeModel.Shimmer(tuning, inputs);
             if (heat != null && HeatShimmerOn)
             {
-                heatDue = shimmerNow > MinShimmer ? Mathf.Min(heatDue + Look.ShimmerRate * dt, MaxBeatsPerFrame) : 0f;
+                heatDue = shimmerNow > MinShimmer ? Mathf.Min(heatDue + Look.ShimmerRate * stackShare * dt, MaxBeatsPerFrame) : 0f;
                 var shimmerColor = new Color(1f, 1f, 1f, shimmerNow);
                 var shimmerSize = Look.ShimmerSize * 2f * boreRadius / VisibleShare;
                 for (; heatDue >= 1f; heatDue -= 1f)
@@ -675,7 +701,7 @@ namespace RealisticStackEffects
             }
 
             var vent = fireNow.PlugSteam;
-            plugSteamDue = vent > 0f ? Mathf.Min(plugSteamDue + PlugSteamPerKg * vent * ParticleShare * dt, MaxBeatsPerFrame * 4f) : 0f;
+            plugSteamDue = vent > 0f ? Mathf.Min(plugSteamDue + PlugSteamPerKg * vent * EmitShare * dt, MaxBeatsPerFrame * 4f) : 0f;
             for (; plugSteamDue >= 1f; plugSteamDue -= 1f)
                 Emit(smoke, PlugSteamSpeed, 1.2f * tuning.PuffSize, PlugSteamColor, carVelocity, HazeSpread, 0.7f, 1.3f,
                     plume: Aloft(smoke), smokeShare: 0f, smokeColor: PlugSteamColor, cloud: plugCloud);

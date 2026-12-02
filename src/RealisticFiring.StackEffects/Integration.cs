@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using UnityEngine;
 using LocoSim.Implementations;
 using RealisticStackEffects;
 using RealisticStackEffects.Api;
@@ -25,7 +26,7 @@ namespace RealisticFiring.StackEffects
             // version: guarded and NoInlining so Realistic Firing stays
             // backwards-compatible with Realistic Stack Effects v1 and v2.
             if (StackSources.ApiVersion >= 3)
-                LinkStackGeometry(mod.Info.Id);
+                LinkStackGeometry(mod.Info.Id, StackSources.ApiVersion >= 4);
             return true;
         }
 
@@ -52,10 +53,14 @@ namespace RealisticFiring.StackEffects
         // can't load, so every scan of this assembly's types failed (the game's
         // console at start, with a crash report; job 3117).
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void LinkStackGeometry(string modId)
+        private static void LinkStackGeometry(string modId, bool emitters)
         {
+            withEmitters = emitters;
             StackSources.RegisterGeometry(modId, new System.Func<TrainCar, StackGeometry?>(GeometryFor));
         }
+
+        // Whether Realistic Stack Effects takes the stacks' places (its contract's fourth version).
+        private static bool withEmitters;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static StackGeometry? GeometryFor(TrainCar car)
@@ -63,12 +68,26 @@ namespace RealisticFiring.StackEffects
             var hint = StackEffectsLink.StackGeometryFor(car);
             if (!hint.HasValue)
                 return null;
-            return new StackGeometry
+            var geometry = new StackGeometry
             {
                 LipHeight = hint.Value.LipHeight,
                 BoreRadius = hint.Value.BoreRadius,
                 OutsideRadius = hint.Value.OutsideRadius,
             };
+            if (withEmitters && hint.Value.HasEmitters)
+                AddEmitters(ref geometry, hint.Value.Emitters);
+            return geometry;
+        }
+
+        // The stacks' places: a field from the contract's fourth version, so
+        // set apart, NoInlining, and only when that version is there.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void AddEmitters(ref StackGeometry geometry, float[] emitters)
+        {
+            var at = new Vector3[emitters.Length / 3];
+            for (var i = 0; i < at.Length; i++)
+                at[i] = new Vector3(emitters[3 * i], emitters[3 * i + 1], emitters[3 * i + 2]);
+            geometry.Emitters = at;
         }
     }
 

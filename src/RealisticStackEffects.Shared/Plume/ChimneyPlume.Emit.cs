@@ -98,7 +98,7 @@ namespace RealisticStackEffects
         {
             LastPuff = puff;
             beatCount++;
-            var share = ParticleShare;
+            var share = EmitShare;
             var particles = SmokeDetail.Scaled(puff.Particles, share, ref puffParticlesDue, least: 1);
             var beat = new PendingBeat
             {
@@ -124,7 +124,7 @@ namespace RealisticStackEffects
             var shook = Mathf.Min(shakeCinders, ShakeCindersPerBeat);
             shakeCinders -= shook;
             // An oil burner throws no cinders.
-            var expected = !fireNow.Cinders ? 0f : puff.Sparks + (stokerCinders + shook) * StokerCindersPerKg * tuning.Sparks / DefaultSparkSetting;
+            var expected = !fireNow.Cinders ? 0f : stackShare * (puff.Sparks + (stokerCinders + shook) * StokerCindersPerKg * tuning.Sparks / DefaultSparkSetting);
             stokerCinders = 0f;
             var sparks = Mathf.FloorToInt(expected) + (Random.value < expected % 1f ? 1 : 0);
             for (var i = 0; i < sparks && embers.Length > 0; i++)

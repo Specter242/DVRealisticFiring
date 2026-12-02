@@ -453,7 +453,7 @@ they're fitted. The booster is the engineer's.
   feed goes in. Carry it high enough before shutting off that the drop
   still leaves water over the crown sheet.
 - **Keep the tubes clean:** a smoky fire soots them and steaming falls off;
-  working hard on a clean fire scours them. Hard water scales the boiler
+  working hard on a clean fire scours them. Scale grows
   slowly. Both show on the overlay's Water page, count as engine wear, and
   are cleaned by repairing the engine at a service station.
 - **Drifting:** throttle shut, put the reverser down to full gear (or keep
@@ -490,8 +490,19 @@ they're fitted. The booster is the engineer's.
   down toward the drain; shut the cock and it comes straight back to the
   level. A full glass falls from the top and comes back; an empty one
   shows nothing, so the water is below it: put the fire out.
-- **Wash out** with a shed stand's water hose (boiler cold) when blowdowns
-  no longer keep it quiet.
+- **Why it foams:** the feed brings minerals, and they stay behind as the
+  water boils off, so the boiler gets dirtier the more it boils. The Water
+  page says how it stands: fresh, a little dirty, dirty (blow down soon),
+  near foaming (blow down), foaming. Sludge settles to the bottom while you
+  stand, and work stirs it up again. Blowing down keeps the water from
+  foaming but never makes it fresh. **Impurity buildup**, beside the feed
+  water's quality in the settings, sets how fast it all goes.
+- **Wash out** when blowdowns no longer keep it quiet: fire out, blow down
+  until the gauge is near zero, plug a shed stand's water hose in, and open
+  its valve. The water is fresh again and the sludge gone.
+- **Scale** is mineral baked onto the hot plates. It keeps heat from the
+  water; a washout takes off about half, and an engine repair at a service
+  station the rest, as far as the engine is repaired.
 - **Never run low.** A bared crown sheet melts the fusible plug and kills the
   engine (S282, S060, S484-840, 844, 8F, 4F, QJ, BR95, BorING's narrow-gauge engines) or bursts the boiler
   (Hudson, which whistles a warning with an inch left). A repair at a

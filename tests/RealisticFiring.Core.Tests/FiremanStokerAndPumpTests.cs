@@ -444,4 +444,92 @@ namespace RealisticFiring.Core.Tests;
         engine.Run(60f);
         Assert.True(engine.Fireman.OnPump);
     }
+
+    private static FiremanReadings OnTheRoad(float pressure, float glass) => new FiremanReadings
+    {
+        Pressure = pressure, SafetyValve = 15f, Glass = glass, Work = .1f, FullWorkSteam = 6f, Throttle = .3f,
+        Cutoff = .25f, TenderWater = 20000f, TenderCoal = 10000f, ShovelMass = 3f, HasPump = true, PumpFullFeed = 5f,
+        InjectorStartPressure = 3.5f, InjectorFullFeed = 4f, InjectorCrack = .2f, InjectorLeast = .4f,
+    };
+
+    private static FireModel DeadFire() => new(Footplate.S282, null);
+
+    private static FiremanActions Watch(AutoFireman man, FireModel fire, FiremanReadings r, float seconds)
+    {
+        FiremanActions a = default;
+        for (var i = 0; i < seconds * 10f; i++)
+            a = man.Step(.1f, fire, r);
+        return a;
+    }
+
+    private static FireModel Burning() => FireTestKit.BurningFire(Footplate.S282, 30f, FireTestKit.CleanCoal);
+
+    private static AutoFireman Pumping(out FiremanReadings r)
+    {
+        var man = new AutoFireman { Mode = FiremanMode.Road };
+        r = OnTheRoad(13f, .4f);
+        Assert.True(Watch(man, Burning(), r, 60f).Pump > 0f);
+        return man;
+    }
+
+    [Fact]
+    public void TheFireOutAMinuteHeShutsThePumpAndBurningAgainHeFeedsAsBefore()
+    {
+        var man = Pumping(out var r);
+        r.Pressure = 2f;
+        Assert.True(Watch(man, DeadFire(), r, AutoFiremanBase.FireOutFeeds - 5f).Pump > 0f);
+        Assert.Equal(0f, Watch(man, DeadFire(), r, 10f).Pump);
+        Assert.Equal(0f, Watch(man, DeadFire(), r, 600f).Pump);
+        Assert.True(Watch(man, Burning(), r, 30f).Pump > 0f);
+    }
+
+    [Fact]
+    public void AFireOutAMomentChangesNothing()
+    {
+        var man = Pumping(out var r);
+        for (var i = 0; i < 5; i++)
+        {
+            Assert.True(Watch(man, DeadFire(), r, 40f).Pump > 0f);
+            Assert.True(Watch(man, Burning(), r, 1f).Pump > 0f);
+        }
+    }
+
+    [Fact]
+    public void TheFireOutHeStillCoversTheCrownSheetWithThePumpOrTheInjector()
+    {
+        var man = Pumping(out var r);
+        r.Pressure = 2f;
+        Watch(man, DeadFire(), r, 120f);
+        r.Glass = .2f;
+        Assert.True(Watch(man, DeadFire(), r, 60f).Pump > 0f);
+        // Covered, he shuts it again; on a descent he keeps more, as ever.
+        r.Glass = .4f;
+        Assert.Equal(0f, Watch(man, DeadFire(), r, 60f).Pump);
+        r.GlassTiltLow = -.2f;
+        Assert.True(Watch(man, DeadFire(), r, 60f).Pump > 0f);
+
+        // Standing, the injector, while it has the steam.
+        var standing = new AutoFireman { Mode = FiremanMode.Road };
+        r = OnTheRoad(6f, .4f);
+        r.Standing = true;
+        r.Throttle = 0f;
+        Assert.Equal(0f, Watch(standing, DeadFire(), r, 120f).Injector);
+        r.Glass = .2f;
+        Assert.True(Watch(standing, DeadFire(), r, 60f).Injector > 0f);
+    }
+
+    [Fact]
+    public void UnderTheInjectorsStartPressureHeTakesThePumpUpOnlyForTheCrownSheet()
+    {
+        var man = new AutoFireman { Mode = FiremanMode.Road };
+        var r = OnTheRoad(3f, .4f);
+        Assert.Equal(0f, Watch(man, Burning(), r, 120f).Pump);
+        Assert.False(man.OnPump);
+        r.Pressure = 4f;
+        Watch(man, Burning(), r, 1f);
+        Assert.True(man.OnPump);
+
+        var low = new AutoFireman { Mode = FiremanMode.Road };
+        Assert.True(Watch(low, Burning(), OnTheRoad(3f, .2f), 60f).Pump > 0f);
+    }
 }

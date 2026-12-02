@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using RealisticFiring.Core;
 
 namespace RealisticFiring.Core.Tests;
@@ -85,7 +88,7 @@ public class UpgradeLedgerTests
         Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, false, LocoA));
         Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.FleetWide, true, LocoA));
         Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoB));
-        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, null));
+        Assert.False(Can(FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, null!));
         // An improvement is never taken back.
         Assert.False(ledger.CanRevert(UpgradeMask.S282Booster, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, true, LocoA));
         Assert.False(ledger.Revert(UpgradeMask.S282Booster, UpgradeScope.PerLocomotive, LocoA));
@@ -439,5 +442,144 @@ public class UpgradeLedgerTests
         Assert.True(UpgradeLedger.VersionAtLeast(0, 65535));
         Assert.True(UpgradeLedger.VersionAtLeast(2, 65534));
         Assert.False(UpgradeLedger.VersionAtLeast(65535, 0));
+    }
+
+    private static readonly Guid Coal = new Guid("0a3c1f50-1111-4222-8333-944455556666");
+    private static readonly Guid Oil = new Guid("7be2d9aa-aaaa-4bbb-8ccc-dddddddddddd");
+
+    private static byte[] Written(params HostLocomotive[] locomotives)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        HostLocomotives.Write(writer, locomotives);
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    private static HostLocomotive[] Read(byte[] data)
+    {
+        Assert.True(TryRead(data, out var locomotives));
+        return locomotives;
+    }
+
+    private static bool TryRead(byte[] data, out HostLocomotive[] locomotives)
+    {
+        using var reader = new BinaryReader(new MemoryStream(data));
+        return HostLocomotives.TryRead(reader, out locomotives);
+    }
+
+    private static void AssertUnread(byte[] data)
+    {
+        Assert.False(TryRead(data, out var locomotives));
+        Assert.Empty(locomotives);
+    }
+
+    [Fact]
+    public void HostLocomotivesRoundTripTheirGuidMaskAndBuiltState()
+    {
+        var sent = new[]
+        {
+            new HostLocomotive(Coal, UpgradeMask.S282Stoker | UpgradeMask.S282OilBurner, builtOil: false),
+            new HostLocomotive(Oil, UpgradeMask.S282OilBurner, builtOil: true),
+            new HostLocomotive(Guid.NewGuid(), UpgradeMask.SniftingValves),
+        };
+
+        Assert.Equal(sent, Read(Written(sent)));
+        Assert.Empty(Read(Written()));
+    }
+
+    [Fact]
+    public void HostLocomotivesFromACutShortOrOverlongPacketDoNotReadAndAreNone()
+    {
+        AssertUnread(new byte[0]);
+        AssertUnread(new byte[1]);
+        var whole = Written(new HostLocomotive(Coal, UpgradeMask.None, false), new HostLocomotive(Oil, UpgradeMask.None, true));
+        for (var length = 0; length < whole.Length; length++)
+            AssertUnread(whole.Take(length).ToArray());
+        var overlong = (byte[])whole.Clone();
+        BitConverter.GetBytes((ushort)(HostLocomotives.Max + 1)).CopyTo(overlong, 0);
+        AssertUnread(overlong);
+    }
+
+    [Fact]
+    public void HostLocomotivesWriteNoMoreThanTheMostAPacketCarries()
+    {
+        var many = Enumerable.Range(1, HostLocomotives.Max + 40)
+            .Select(i => new HostLocomotive(new Guid(i, 0, 0, new byte[8]), UpgradeMask.None)).ToArray();
+
+        Assert.Equal(many.Take(HostLocomotives.Max), Read(Written(many)));
+    }
+
+    [Fact]
+    public void HostLocomotivesAreFoundByGuidInAnyCaseAndReplacedWhole()
+    {
+        var known = new HostLocomotives();
+        Assert.True(known.Replace(new[] { new HostLocomotive(Coal, UpgradeMask.S282Stoker, false), new HostLocomotive(Oil, UpgradeMask.S282OilBurner, true) }));
+        Assert.True(known.TryGet(Coal.ToString().ToUpperInvariant(), out var coal));
+        Assert.Equal(UpgradeMask.S282Stoker, coal.Mask);
+        Assert.False(coal.BuiltOil);
+        Assert.True(known.TryGet(Oil.ToString("B"), out var oil));
+        Assert.True(oil.BuiltOil);
+        Assert.False(known.TryGet(null, out _));
+        Assert.False(known.TryGet("not a guid", out _));
+
+        // The same word, whatever its order, changes nothing; a changed or missing entry does.
+        Assert.False(known.Replace(new[] { new HostLocomotive(Oil, UpgradeMask.S282OilBurner, true), new HostLocomotive(Coal, UpgradeMask.S282Stoker, false) }));
+        Assert.True(known.Replace(new[] { new HostLocomotive(Oil, UpgradeMask.S282OilBurner, false) }));
+        Assert.False(known.TryGet(Coal.ToString(), out _));
+        known.Clear();
+        Assert.Equal(0, known.Count);
+        Assert.False(known.Replace(null));
+    }
+
+    [Fact]
+    public void ADeletedLocomotiveKeepsItsMaskAndNotHowItWasBuilt()
+    {
+        var known = new HostLocomotives();
+        known.Replace(new[] { new HostLocomotive(Coal, UpgradeMask.S282OilBurner, false), new HostLocomotive(Oil, UpgradeMask.None, true) });
+
+        Assert.True(known.ForgetBuilt(Coal.ToString().ToUpperInvariant()));
+        Assert.True(known.TryGet(Coal.ToString(), out var deleted));
+        Assert.Null(deleted.BuiltOil);
+        Assert.Equal(UpgradeMask.S282OilBurner, deleted.Mask);
+        Assert.True(known.TryGet(Oil.ToString(), out var other));
+        Assert.True(other.BuiltOil);
+
+        Assert.False(known.ForgetBuilt(Coal.ToString()));
+        Assert.False(known.ForgetBuilt(Guid.NewGuid().ToString()));
+        Assert.False(known.ForgetBuilt(null));
+
+        // The host's word on the one spawned again is news.
+        Assert.True(known.Replace(new[] { new HostLocomotive(Coal, UpgradeMask.S282OilBurner, true), new HostLocomotive(Oil, UpgradeMask.None, true) }));
+    }
+
+    [Fact]
+    public void ANetworkIdsMaskIsNeverACarsThatTheHostNamesOrWouldNameByGuid()
+    {
+        var known = new HostLocomotives();
+        // An older host names none: its network IDs are all there is to go by.
+        Assert.Equal(UpgradeMask.BrickArch, known.MaskFor(Coal.ToString(), UpgradeMask.BrickArch));
+        Assert.Equal(UpgradeMask.BrickArch, known.MaskFor(null, UpgradeMask.BrickArch));
+
+        known.Replace(new[] { new HostLocomotive(Coal, UpgradeMask.S282Stoker, false) });
+        Assert.Equal(UpgradeMask.S282Stoker, known.MaskFor(Coal.ToString(), UpgradeMask.BrickArch));
+        Assert.Null(known.MaskFor(Oil.ToString(), UpgradeMask.BrickArch));
+        Assert.Equal(UpgradeMask.BrickArch, known.MaskFor("not a guid", UpgradeMask.BrickArch));
+
+        // More than a packet carries come in parts, so the host has still named them all; past the most parts it has left some out.
+        known.Replace(Enumerable.Range(1, HostLocomotives.Max + 1).Select(i => new HostLocomotive(new Guid(i, 0, 0, new byte[8]), UpgradeMask.None)));
+        Assert.Null(known.MaskFor(Oil.ToString(), UpgradeMask.BrickArch));
+        known.Replace(Enumerable.Range(1, HostLocomotives.Max * HostLocomotives.MaxParts).Select(i => new HostLocomotive(new Guid(i, 0, 0, new byte[8]), UpgradeMask.None)));
+        Assert.Equal(UpgradeMask.BrickArch, known.MaskFor(Oil.ToString(), UpgradeMask.BrickArch));
+    }
+
+    [Fact]
+    public void AnEmptyGuidNamesNoLocomotive()
+    {
+        // What the Multiplayer mod gives a car whose GUID it can't read: more than one car may carry it.
+        var known = new HostLocomotives();
+        Assert.False(known.Replace(new[] { new HostLocomotive(Guid.Empty, UpgradeMask.S282OilBurner, true) }));
+        Assert.False(known.TryGet(Guid.Empty.ToString(), out _));
+        Assert.False(HostLocomotive.TryParseGuid(Guid.Empty.ToString(), out _));
     }
 }

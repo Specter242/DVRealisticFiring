@@ -162,6 +162,9 @@ internal sealed class Footplate
     public float JetValve;
     public float Blower;
     public float Blowdown;
+
+    /// <summary>The mod's own boiler water in place of the bench's plain solids, when set.</summary>
+    public BoilerWater? Impurities;
     public float Damper = 1f;
     public float InjectorLever;
 
@@ -373,6 +376,15 @@ internal sealed class Footplate
         var total = CrownMass + WaterMass;
         Solids = (Solids * total + FeedPpm * (flow.WaterIn + pumped) * Dt - Solids * blown * Dt) / total;
         WaterMass += (flow.WaterIn + pumped - steamOut - blown) * Dt;
+        if (Impurities != null)
+        {
+            Impurities.Step(Dt, new BoilerWaterInputs
+            {
+                WaterMass = CrownMass + WaterMass, Fed = (flow.WaterIn + pumped) * Dt, BlownDown = blown * Dt,
+                Work = Math.Min(1f, EngineSteam / FullWork), Fullness = Glass,
+            });
+            Solids = Impurities.Concentration;
+        }
         Log.Add(actions);
     }
 

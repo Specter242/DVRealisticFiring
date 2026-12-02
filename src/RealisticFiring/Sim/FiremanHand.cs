@@ -60,6 +60,12 @@ namespace RealisticFiring.Sim
 
         public bool Yielded(float now) => now < YieldUntil;
 
+        /// <summary>How long the player has the control yet, in s; 0 if they haven't.</summary>
+        public float YieldLeft(float now) => BoundLeft(YieldUntil - now);
+
+        /// <summary>A handover's time left within what one can be: (now + <see cref="YieldTime"/>) - now rounds past it.</summary>
+        public static float BoundLeft(float left) => left > 0f ? Mathf.Min(left, YieldTime) : 0f;
+
         /// <summary>Takes the control back, as when he is given a new mode.</summary>
         public void Release()
         {

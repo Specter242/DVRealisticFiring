@@ -113,7 +113,9 @@ namespace RealisticFiring.Visuals
         protected override void ReadFire(float dt, ref StackReading reading)
         {
             var fire = firebox.Model;
-            var shaken = float.IsNaN(shakeCindersSeen) ? 0f : Mathf.Max(0f, fire.ShakeCinders - shakeCindersSeen);
+            // On a guest, what it has heard the host's grate throw and not shown yet (HeardCinders).
+            var shaken = firebox.HeardCinders.Any ? firebox.HeardCinders.Take()
+                : float.IsNaN(shakeCindersSeen) ? 0f : Mathf.Max(0f, fire.ShakeCinders - shakeCindersSeen);
             shakeCindersSeen = fire.ShakeCinders;
             shakeSmoke = Mathf.Clamp01(shakeSmoke * Mathf.Exp(-dt / ShakeSmokeClearing) + shaken * ShakeSmokePerKg);
             var transit = 1f - Mathf.Exp(-dt / TubeTransit);

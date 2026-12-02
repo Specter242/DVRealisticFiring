@@ -211,4 +211,96 @@ public class ExhaustVoiceTests
         output.WriteLine($"1.7 against 0.4 turns a second: {gap:F1} dB");
         Assert.InRange(gap, 0.0, 8.0);
     }
+
+    [Theory]
+    [InlineData(12f, 0f, false, 12f)]
+    [InlineData(12f, 1f, false, 10.9f)]
+    [InlineData(12f, 0.5f, false, 11.45f)]
+    [InlineData(12f, 0f, true, 6.5f)]
+    [InlineData(12f, 1f, true, 5.4f)]
+    [InlineData(1f, 1f, true, 1f)]
+    [InlineData(0.2f, 0f, false, 1f)]
+    [InlineData(float.NaN, 0f, false, 1f)]
+    [InlineData(float.PositiveInfinity, 0f, false, 1f)]
+    public void Effective_chest_applies_cock_and_crack_leaks_and_floors_at_one_bar(
+        float pressure, float cocks, bool cracked, float expected)
+    {
+        Assert.Equal(expected, ExhaustVoice.EffectiveChest(pressure, cocks, cracked), 4);
+    }
+
+    [Fact]
+    public void Crank_clock_holds_timestamp_between_network_ticks_and_resets_when_stopped_or_stale()
+    {
+        var clock = new CrankClock();
+        // First sample anchors to now.
+        Assert.Equal(10.0, clock.Stamp(0.25f, 2.0f, 10.0), 6);
+        // Intermediate render frames with unchanged 24 Hz port hold the sample timestamp.
+        Assert.Equal(10.0, clock.Stamp(0.25f, 2.0f, 10.011), 6);
+        Assert.Equal(10.0, clock.Stamp(0.25f, 2.0f, 10.033), 6);
+        // New network packet updates the timestamp.
+        Assert.Equal(10.042, clock.Stamp(0.334f, 2.0f, 10.042), 6);
+        // Stall past MaxHoldSeconds re-anchors to now.
+        Assert.Equal(10.4, clock.Stamp(0.334f, 2.0f, 10.4), 6);
+        // Standing still always stamps now.
+        Assert.Equal(10.45, clock.Stamp(0.334f, 0.0f, 10.45), 6);
+        Assert.Equal(10.50, clock.Stamp(0.334f, 0.01f, 10.50), 6);
+        // Backward DSP clock jump re-anchors cleanly.
+        Assert.Equal(2.0, clock.Stamp(0.334f, 2.0f, 2.0), 6);
+        // NaN does not corrupt stored state.
+        Assert.Equal(2.01, clock.Stamp(float.NaN, 2.0f, 2.01), 6);
+        Assert.Equal(2.0, clock.Stamp(0.334f, 2.0f, 2.02), 6);
+        // Reset clears previous sample.
+        clock.Reset();
+        Assert.Equal(2.05, clock.Stamp(0.334f, 2.0f, 2.05), 6);
+    }
+
+    [Theory]
+    [InlineData(2.0f)]
+    [InlineData(-2.0f)]
+    public void Guest_24hz_crank_with_crank_clock_stays_phase_locked_and_audible(float turns)
+    {
+        var spec = new ExhaustSpec
+        {
+            Cylinders = 2, Bore = 0.66f, Stroke = 0.762f, Clearance = 0.09f, NozzleDiameter = 0.15f,
+            ChimneyLength = 1.6f, ChimneyDiameter = 0.48f, Superheated = true, SteamTemperature = 330f,
+            Gear = new ValveGear { Lap = 1.5f, Lead = 0.25f, ExhaustLap = 0f, PortWidth = 2f }
+        };
+        var voice = new ExhaustVoice(spec, new ExhaustTuning(), Rate, 7) { Open = 1f };
+        var clock = new CrankClock();
+        var buffer = new float[512];
+        const double netInterval = 1.0 / 24.0;
+        double t = 0.0, nextNet = 0.0, maxPhaseError = 0.0, squares = 0.0;
+        float replicatedCrank = 0f;
+        long samples = 0;
+
+        for (var b = 0; b < Rate * 2 / buffer.Length; b++)
+        {
+            if (t >= nextNet)
+            {
+                var raw = (turns * t) % 1.0;
+                replicatedCrank = (float)(raw < 0.0 ? raw + 1.0 : raw);
+                nextNet += netInterval;
+            }
+            var stamped = clock.Stamp(replicatedCrank, turns, t);
+            voice.Post(new ExhaustDrive
+            {
+                Crank = replicatedCrank,
+                TurnsPerSecond = turns,
+                Cutoff = 0.6f,
+                Chest = ExhaustVoice.EffectiveChest(10f, 0f, false),
+                Time = stamped,
+            });
+            for (var i = 0; i < buffer.Length; i++) buffer[i] = 1f;
+            voice.Fill(buffer, 1, t);
+            if (b > Rate / buffer.Length / 2)
+            {
+                maxPhaseError = Math.Max(maxPhaseError, Math.Abs(voice.PhaseError));
+                foreach (var v in buffer) { squares += v * v; samples++; }
+            }
+            t += buffer.Length / (double)Rate;
+        }
+
+        Assert.True(Math.Sqrt(squares / samples) > 0.01, "guest chuff voice should be clearly audible");
+        Assert.True(maxPhaseError < 0.025, $"guest 24 Hz crank phase error stayed small (got {maxPhaseError:F4} turns)");
+    }
 }

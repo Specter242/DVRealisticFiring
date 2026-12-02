@@ -54,11 +54,14 @@ namespace RealisticFiring.AdapterCheck
             var later = ClientMirror.Capture(null, null, null, null, null, null, idle);
             var shown = guest.Mode == FiremanMode.Road && guest.Call == FiremanCall.HeavyAhead;
             ClientMirror.Apply(later, null, null, null, null, null, "guest", null, guest);
+            // The fireman's is the one section: its mode comes first.
             var damaged = (byte[])data.Clone();
-            damaged[data.Length - 2] = 200;
+            damaged[ClientMirror.HeaderSize + 3] = 200;
             ClientMirror.Apply(damaged, null, null, null, null, null, "guest", null, guest);
             check(shown && guest.Mode == FiremanMode.Off && guest.Call == FiremanCall.None,
                 "a guest's view gets the host's fireman's mode and call, and a mode that is none is dropped");
+
+            CheckFiremanState(check);
 
             var actions = new Multiplayer.GuestActions();
             const uint rate = 24;
@@ -131,6 +134,90 @@ namespace RealisticFiring.AdapterCheck
             check(carried && own && release && lateRelease && nextPress && otherPlayer && seqWrapped
                   && !Multiplayer.DoorAirSync.Known(0) && Multiplayer.DoorAirSync.Known((byte)AutoFireDoorAir.Admitted) && !Multiplayer.DoorAirSync.Known(9),
                 "a fire door's air reaches the other players whole: their own is dropped, one older than the last from that player is dropped, and no air that is neither in nor out is taken");
+        }
+
+        // What the host's fireman decided, read and did, through the mirror, coal and oil, and a damaged
+        // section dropped whole: the mode, every figure, and the controls in the player's hands.
+        private static void CheckFiremanState(Action<bool, string> check)
+        {
+            const float left = 33f;
+            var fields = typeof(FiremanState).GetFields(BindingFlags.Public | BindingFlags.Instance).OrderBy(f => f.MetadataToken).ToArray();
+            int Size(FieldInfo f) => f.FieldType == typeof(bool) ? 1 : 4;
+            foreach (var oil in new[] { false, true })
+            {
+                AutoFiremanBase Man() => oil ? new AutoOilFireman() : (AutoFiremanBase)new AutoFireman();
+                // Each field its own, told from the others.
+                object boxed = new FiremanState();
+                for (var i = 0; i < fields.Length; i++)
+                {
+                    var type = fields[i].FieldType;
+                    fields[i].SetValue(boxed, type == typeof(bool) ? true
+                        : type == typeof(float) ? 0.01f * (i + 1)
+                        : type == typeof(int) ? 5
+                        : Enum.GetValues(type).Cast<object>().Last());
+                }
+                var sent = (FiremanState)boxed;
+                sent.Oil = oil;
+                var host = Man();
+                host.Mode = FiremanMode.Shunting;
+                host.Call = FiremanCall.EasingOff;
+                host.Mirror(sent);
+                sent = host.Snapshot();
+                var hands = new[] { ("injector", left), ("blower", 0f) };
+                var data = ClientMirror.Capture(null, null, null, null, null, null, host, held: hands);
+                var guest = Man();
+                System.Collections.Generic.IReadOnlyList<(string Name, float Left)> heard = null;
+                void Apply(byte[] bytes) => ClientMirror.Apply(bytes, null, null, null, null, null, "fireman guest", null, guest, onHeld: h => heard = h);
+                Apply(data);
+                var got = guest.Snapshot();
+                var lost = fields.Where(f => !Equals(f.GetValue(got), f.GetValue(sent))).Select(f => f.Name).ToList();
+                check(lost.Count == 0 && guest.Mode == FiremanMode.Shunting && guest.Call == FiremanCall.EasingOff && guest.CallLeft == sent.CallLeft
+                      && heard != null && heard.SequenceEqual(hands),
+                    $"a guest's view gets all the {(oil ? "oil" : "coal")} fireman's card shows: his targets, what he is at, reads and sets, his notices, a call's time left, and the player's controls" +
+                    (lost.Count > 0 ? $" (not: {string.Join(", ", lost)})" : ""));
+
+                // Each figure damaged on the wire in turn.
+                var at = ClientMirror.HeaderSize + 3 + 2;
+                var taken = new System.Collections.Generic.List<string>();
+                guest.Mode = FiremanMode.Off;
+                var before = guest.Snapshot();
+                heard = null;
+                foreach (var field in fields)
+                {
+                    var bad = field.FieldType == typeof(float)
+                        ? new[] { float.NaN, float.PositiveInfinity, -1e9f, 1e9f }.Select(BitConverter.GetBytes)
+                        : field.FieldType == typeof(bool) ? new byte[0][] : new[] { int.MinValue, int.MaxValue }.Select(BitConverter.GetBytes);
+                    foreach (var bytes in bad)
+                    {
+                        var damaged = (byte[])data.Clone();
+                        bytes.CopyTo(damaged, at);
+                        Apply(damaged);
+                        if (guest.Mode != FiremanMode.Off || heard != null || !guest.Snapshot().Equals(before))
+                            taken.Add(field.Name);
+                    }
+                    at += Size(field);
+                }
+                // Then the controls: more than a cab has, and a time that is none, or longer than he yields one.
+                var tooMany = (byte[])data.Clone();
+                tooMany[at] = 200;
+                Apply(tooMany);
+                foreach (var time in new[] { float.NaN, -1f, FiremanHand.YieldTime + 1f })
+                {
+                    var damaged = (byte[])data.Clone();
+                    BitConverter.GetBytes(time).CopyTo(damaged, at + 1 + 1 + "injector".Length);
+                    Apply(damaged);
+                }
+                Apply(ClientMirror.Capture(null, null, null, null, null, null, host, held: new[] { ("", 1f) }));
+                Apply(ClientMirror.Capture(null, null, null, null, null, null, host, held: new[] { (new string('x', 41), 1f) }));
+                var cut = data.Take(data.Length - 1).ToArray();
+                cut[ClientMirror.HeaderSize + 1]--;
+                Apply(cut);
+                var dropped = taken.Count == 0 && guest.Mode == FiremanMode.Off && heard == null;
+                Apply(data);
+                check(dropped && guest.Mode == FiremanMode.Shunting && heard != null,
+                    $"the {(oil ? "oil" : "coal")} fireman's section is dropped whole for any figure that is none or out of bounds, a control that is none, or one cut short, and the next good one taken" +
+                    (taken.Count > 0 ? $" (taken: {string.Join(", ", taken.Distinct())})" : ""));
+            }
         }
 
         private static bool RoundTrip(Action<BinaryWriter> write, Action<BinaryReader> read)

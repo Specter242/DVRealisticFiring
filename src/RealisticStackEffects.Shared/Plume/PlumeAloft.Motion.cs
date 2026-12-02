@@ -121,6 +121,8 @@ namespace RealisticStackEffects
                 var wake = PlumeRise.Wake(height, air.WakeCarry, air.WakeDepth);
                 var airSpeed = speedAtHeight * (1f - wake);
                 var still = stillAtHeight + (air.Train - stillAtHeight) * wake;
+                if (under && roof.Hall)
+                    still = air.Still + (still - air.Still) * TunnelSmoke.HallWindShare;
                 if (under && air.InTunnel)
                 {
                     still += (air.Train - still) * TunnelSmoke.PistonShare;
@@ -262,7 +264,7 @@ namespace RealisticStackEffects
                 if (!parcels)
                     shown = Drawn(steamHere, smokeHere,
                         size, survival, Mathf.Max(airSpeed, rise), asSteam, parcel.Rate, air.WispShare * wisp);
-                if (under)
+                if (under && !roof.Hall)
                     size = Mathf.Min(size, TunnelSmoke.WidestParticle);
                 else
                 {
@@ -340,20 +342,41 @@ namespace RealisticStackEffects
 
         // Under a tunnel's roof: up to the roof, then along it its own way as
         // a ceiling jet that slows, its spread and stirring only along the
-        // bore, and held between the walls.
+        // bore, and held between the walls. Under a hall's, out every way.
         private void UnderRoof(ref ParticleSystem.Particle particle, TunnelRoof.Sample roof, Vector3 still, float rise,
             Vector3 drift, float age, float keep)
         {
             var size = particle.startSize;
             var cap = TunnelSmoke.Cap(Vector3.Dot(roof.Point, air.Up), size, air.Floor);
-            var level = Vector3.Dot(particle.position, air.Up);
-            var atRoof = level >= cap - RoofBand;
+            var levelNow = Vector3.Dot(particle.position, air.Up);
+            var atRoof = levelNow >= cap - RoofBand;
             var way = Hash(particle.randomSeed ^ 0x165667b1u) < 0.5f ? -1f : 1f;
             var jet = atRoof ? way * TunnelSmoke.JetSpeed(rise, age) : 0f;
+            if (roof.Hall)
+            {
+                // A hall's: up to the roof, then out from over the stack
+                // every way as the ceiling jet, its spread and stirring
+                // level; no walls.
+                var outFrom = particle.position - roof.Middle;
+                outFrom -= air.Up * Vector3.Dot(outFrom, air.Up);
+                var outward = outFrom.sqrMagnitude > 0.01f ? outFrom.normalized : roof.Along * way;
+                var level = drift - air.Up * Vector3.Dot(drift, air.Up);
+                var aim = still + air.Up * (atRoof ? 0f : rise) + level + outward * Mathf.Abs(jet);
+                particle.velocity = aim + (particle.velocity - aim) * keep;
+                if (levelNow > cap)
+                    particle.position += air.Up * (cap - levelNow);
+                if (atRoof)
+                {
+                    var upward = Vector3.Dot(particle.velocity, air.Up);
+                    if (upward > 0f)
+                        particle.velocity -= air.Up * upward;
+                }
+                return;
+            }
             var target = still + air.Up * (atRoof ? 0f : rise) + roof.Along * (Vector3.Dot(drift, roof.Along) + jet);
             particle.velocity = target + (particle.velocity - target) * keep;
-            if (level > cap)
-                particle.position += air.Up * (cap - level);
+            if (levelNow > cap)
+                particle.position += air.Up * (cap - levelNow);
             if (atRoof)
             {
                 var upward = Vector3.Dot(particle.velocity, air.Up);

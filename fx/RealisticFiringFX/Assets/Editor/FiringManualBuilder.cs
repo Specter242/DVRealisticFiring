@@ -13,7 +13,7 @@ namespace RealisticFiringFX
     {
         // The manual's pages (tools/firing-booklet/build-manual.py) and the
         // checklist booklet's (tools/firing-booklet/build-checklists.py).
-        private const int ManualPages = 19, ChecklistPages = 7;
+        private const int ManualPages = 20, ChecklistPages = 7;
 
         public static void BuildFromCommandLine()
         {

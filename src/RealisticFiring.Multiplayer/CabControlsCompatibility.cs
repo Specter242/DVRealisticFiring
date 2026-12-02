@@ -1,8 +1,10 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using DV.CabControls;
 using DV.HUD;
 using DV.Simulation.Brake;
@@ -30,6 +32,16 @@ namespace RealisticFiring.Multiplayer
         private static readonly FieldInfo PortId = AccessTools.Field(typeof(OverridableBaseControl), "portId");
         private static readonly MethodInfo ControlKind = AccessTools.PropertyGetter(typeof(OverridableBaseControl), "ControlType");
         private static readonly MethodInfo Enumerate = AccessTools.DeclaredMethod(typeof(Dictionary<ControlType, ControlReference>), "GetEnumerator");
+        private static readonly ConditionalWeakTable<UnityEngine.Object, InteriorState> Interiors =
+            new ConditionalWeakTable<UnityEngine.Object, InteriorState>();
+        private static Action<string> warningLog;
+
+        private sealed class InteriorState
+        {
+            public int Revision;
+            public GameObject Interior;
+            public int NullManagerWarnedRevision = -1;
+        }
 
         internal static void Install(string harmonyId, Action<string> log, Action<string> warning)
         {
@@ -40,6 +52,7 @@ namespace RealisticFiring.Multiplayer
                 return;
             }
             var harmony = new Harmony(harmonyId);
+            warningLog = warning;
             try
             {
                 // Check the whole group before changing any methods. An
@@ -52,12 +65,22 @@ namespace RealisticFiring.Multiplayer
                     || Enumerable.Range(0, instructions.Count).Count(i => PortRead(instructions, i)) != 2
                     || Enumerable.Range(0, instructions.Count).Count(i => KindRead(instructions, i)) != 2)
                     throw new InvalidOperationException("Cab discovery instructions differ from Multiplayer 0.1.16");
+                var interiorLoaded = AccessTools.DeclaredMethod(type, "OnTrainCarInteriorLoaded", new[] { typeof(GameObject) });
+                var waitForInterior = AccessTools.DeclaredMethod(type, "WaitForInterior", Type.EmptyTypes);
+                var hookControls = AccessTools.DeclaredMethod(type, "HookControls", new[] { typeof(InteriorControlsManager) });
+                if (interiorLoaded?.ReturnType != typeof(void) || waitForInterior?.ReturnType != typeof(IEnumerator)
+                    || hookControls?.ReturnType != typeof(IEnumerator))
+                    throw new InvalidOperationException("Cab coroutine methods differ from Multiplayer 0.1.16");
+
                 var transpiler = new HarmonyMethod(typeof(CabControlsCompatibility), nameof(Transpile));
                 foreach (var method in targets)
                     harmony.Patch(method, transpiler: transpiler);
-                harmony.Patch(AccessTools.DeclaredMethod(type, "OnTrainCarInteriorLoaded"),
-                    prefix: new HarmonyMethod(typeof(CabControlsCompatibility), nameof(InteriorLoaded)));
-                log("Multiplayer cab fixes on: port-feeder controls, paired handles, and interior unload notifications");
+                harmony.Patch(interiorLoaded,
+                    prefix: new HarmonyMethod(typeof(CabControlsCompatibility), nameof(InteriorLoaded)) { priority = Priority.First },
+                    postfix: new HarmonyMethod(typeof(CabControlsCompatibility), nameof(ObserveSkippedInteriorLoad)));
+                harmony.Patch(waitForInterior, postfix: new HarmonyMethod(typeof(CabControlsCompatibility), nameof(GuardInteriorWait)) { priority = Priority.Last });
+                harmony.Patch(hookControls, postfix: new HarmonyMethod(typeof(CabControlsCompatibility), nameof(GuardControlHooks)) { priority = Priority.Last });
+                log("Multiplayer cab fixes on: port-feeder controls, paired handles, and cancellation on interior unload");
             }
             catch (Exception e)
             {
@@ -68,7 +91,72 @@ namespace RealisticFiring.Multiplayer
 
         // TrainCar.InteriorLoaded(null) means unloaded, not a new load.
         // Non-null notifications still use Multiplayer's load/error path.
-        internal static bool InteriorLoaded(GameObject interior) => interior != null;
+        private static bool InteriorLoaded(UnityEngine.Object __instance, GameObject __0, out bool __state)
+        {
+            ObserveInteriorLoad(__instance, __0);
+            __state = true;
+            return __0 != null;
+        }
+
+        // Harmony may skip our prefix if another one vetoes the original first.
+        private static void ObserveSkippedInteriorLoad(UnityEngine.Object __instance, GameObject __0, bool __state)
+        {
+            if (!__state)
+                ObserveInteriorLoad(__instance, __0);
+        }
+
+        private static void ObserveInteriorLoad(UnityEngine.Object car, GameObject interior)
+        {
+            var state = Interiors.GetOrCreateValue(car);
+            state.Revision++;
+            state.Interior = interior;
+        }
+
+        private static void GuardInteriorWait(UnityEngine.Object __instance, ref IEnumerator __result) =>
+            __result = GuardCoroutine(__instance, __result);
+
+        private static void GuardControlHooks(UnityEngine.Object __instance, InteriorControlsManager __0, ref IEnumerator __result)
+        {
+            if (__0 == null && __instance != null)
+            {
+                var state = Interiors.GetOrCreateValue(__instance);
+                if ((state.Revision == 0 || state.Interior != null) && state.NullManagerWarnedRevision != state.Revision)
+                {
+                    state.NullManagerWarnedRevision = state.Revision;
+                    warningLog?.Invoke($"Skipped cab control hookup for {__instance}: no InteriorControlsManager found while interior is loaded.");
+                }
+            }
+            __result = GuardCoroutine(__instance, __result, () => __0 != null);
+        }
+
+        private static IEnumerator GuardCoroutine(UnityEngine.Object car, IEnumerator original, Func<bool> managerIsAlive = null)
+        {
+            if (original == null)
+                return null;
+            var state = Interiors.GetOrCreateValue(car);
+            var revision = state.Revision;
+            return RunWhileLoaded(original, () => car != null && revision == state.Revision
+                && (revision == 0 || state.Interior != null) && (managerIsAlive == null || managerIsAlive()));
+        }
+
+        // HookControls runs on the shared CoroutineManager. Wake its Unity
+        // waits on cancellation, then exit before the original can hook or
+        // log any more controls. Multiplayer still owns event cleanup.
+        private static IEnumerator RunWhileLoaded(IEnumerator original, Func<bool> isLoaded)
+        {
+            using (original as IDisposable)
+            {
+                while (isLoaded() && original.MoveNext())
+                {
+                    yield return original.Current switch
+                    {
+                        CustomYieldInstruction wait => new WaitWhile(() => isLoaded() && wait.keepWaiting),
+                        IEnumerator nested => RunWhileLoaded(nested, isLoaded),
+                        var current => current,
+                    };
+                }
+            }
+        }
 
         internal static string ResolvePort(ref ControlReference reference)
         {

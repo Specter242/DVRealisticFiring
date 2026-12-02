@@ -127,14 +127,30 @@ namespace RealisticFiring
         // atmosphere; the sim's are absolute.
         private static float Gauge(float bar) => Mathf.Max(0f, bar - 1f);
 
+        // The pressure he reads; a guest's fireman reads nothing, and its card takes the gauge.
+        private static float Pressure(FiremanRig rig) => Net.IsClient ? rig.BoilerPressure : rig.Readings.Pressure;
+
+        // A host's fireman tending a starter fire works out no target, and before his first word a guest has none.
+        private static bool TargetKnown(AutoFiremanBase man) => !Net.IsClient || man.HostHeard && man.PressureTarget > 0f;
+
         private static Card Read(FiremanRig rig, FiremanMode mode)
         {
             var c = new Card { Loco = rig.Car.ID };
             var man = rig.Fireman;
-            var r = rig.Readings;
-            var warnings = Leveled(rig.Actions.Notices, rig.CoalFireman != null).ToList();
+            // A guest's fireman never works: what the card shows of him is the host's, mirrored (ClientMirror).
+            // An order just given here shows before the host's first word on it, with nothing yet to show.
+            var heard = !Net.IsClient || man.HostHeard;
+            var warnings = Leveled(rig.Actions.Notices, rig.CoalFireman != null).Where(_ => heard).ToList();
             if (Net.IsClient)
+            {
                 c.Notes.Add(new Note { Level = AdviceLevel.Ok, Text = "In multiplayer the host's fireman does the work." });
+                if (mode != FiremanMode.Off)
+                {
+                    if (heard)
+                        ReadRows(rig, c.Rows);
+                    c.Notes.AddRange(warnings.Select(w => new Note { Level = w.Level, Text = w.Text }));
+                }
+            }
             else if (mode == FiremanMode.Off)
                 c.Notes.Add(new Note { Level = AdviceLevel.Ok, Text = "He leaves the fire and the controls to you." });
             else
@@ -146,11 +162,10 @@ namespace RealisticFiring
                 c.Notes.Add(new Note { Level = AdviceLevel.Watch, Text = $"{FiremanRig.Rivals} is running too: two firemen will fight; use one." });
 
             c.Plate = Modes.First(m => m.Mode == mode).Plate;
-            // A guest's fireman never reads the boiler (the host's does): its card takes the gauge and leaves the
-            // target out, which stayed 0 (Ace, DV Discord, 2026-11-19: "0.0 of 0.0 bar").
-            c.Line = (Net.IsClient
-                         ? $"{Gauge(rig.BoilerPressure):F1} bar · glass {P0(rig.GlassShown)}"
-                         : $"{Gauge(r.Pressure):F1} of {Gauge(man.PressureTarget):F1} bar · glass {P0(rig.GlassShown)}") +
+            // Until a guest has the host's target the line leaves it out (Ace, DV Discord, 2026-11-19: "0.0 of 0.0 bar").
+            c.Line = (TargetKnown(man)
+                         ? $"{Gauge(Pressure(rig)):F1} of {Gauge(man.PressureTarget):F1} bar · glass {P0(rig.GlassShown)}"
+                         : $"{Gauge(Pressure(rig)):F1} bar · glass {P0(rig.GlassShown)}") +
                      (man.Call == FiremanCall.HeavyAhead ? " · building for heavy work" : man.Call == FiremanCall.EasingOff ? " · easing off" : "");
             c.Warnings.AddRange(warnings.Select(w => new Note { Level = w.Level, Text = w.Text }));
             return c;
@@ -173,11 +188,15 @@ namespace RealisticFiring
             return c;
         }
 
+        /// <summary>The small card's line.</summary>
+        internal static string ReadLine(FiremanRig rig) => Read(rig, FiremanOrders.ModeOf(rig)).Line;
+
         private static void ReadRows(FiremanRig rig, List<Row> rows)
         {
             var man = rig.Fireman;
             var r = rig.Readings;
-            rows.Add(new Row { Label = "Pressure", Value = $"{Gauge(r.Pressure):F1} bar · holding {Gauge(man.PressureTarget):F1} · lifts {Gauge(r.SafetyValve):F1}" });
+            if (TargetKnown(man))
+                rows.Add(new Row { Label = "Pressure", Value = $"{Gauge(Pressure(rig)):F1} bar · holding {Gauge(man.PressureTarget):F1} · lifts {Gauge(r.SafetyValve):F1}" });
             if (rig.CoalFireman is AutoFireman coal)
             {
                 rows.Add(new Row
@@ -215,23 +234,29 @@ namespace RealisticFiring
             {
                 Label = "Feed",
                 Value = (man.OnPump ? $"pump {r.Pump.ToString().ToLowerInvariant()}" : $"injector {InjectorWord(r.Injector)}") +
-                        (man.BlowingDown ? $" · blowing down at {r.Solids:F0} ppm" : "") +
+                        (man.BlowingDown ? " · blowing down" : "") +
                         (man.BlowingGlass ? " · blowing glass" : ""),
                 Level = man.OnPump ? null : InjectorLevel(r.Injector),
             });
-            var road = rig.Road;
-            if (!road.Known)
-                rows.Add(new Row { Label = "Road", Value = "not read · standing, or off the end", RoadPlanning = true });
-            else
-            {
-                rows.Add(new Row { Label = "Road", Value = $"{Grade(road.GradeNow)} now · hardest {Grade(road.GradeSoon)} in {road.FireLead / 1000f:F1} km", RoadPlanning = true });
-                if (!float.IsNaN(road.GradeAhead))
-                    rows.Add(new Row { Label = "Further on", Value = $"{Grade(road.GradeAhead)} by {road.WaterLead / 1000f:F1} km", RoadPlanning = true });
-                rows.Add(new Row { Label = "Train", Value = $"{road.Mass / 1000f:F0} t · work soon {P0(road.WorkSoon)}, ahead {P0(road.WorkAhead)}", RoadPlanning = true });
-            }
-            var held = rig.Hands.Where(h => h.YieldLeft > 0f).Select(h => $"{h.Name} {h.YieldLeft:F0} s").ToList();
+            // The road is the host's fireman's to read, and not sent.
+            if (!Net.IsClient)
+                RoadRows(rig.Road, rows);
+            var held = rig.Held.Select(h => $"{h.Name} {h.Left:F0} s").ToList();
             if (held.Count > 0)
                 rows.Add(new Row { Label = "Yours for now", Value = string.Join(", ", held) });
+        }
+
+        private static void RoadRows(FiremanRig.RoadView road, List<Row> rows)
+        {
+            if (!road.Known)
+            {
+                rows.Add(new Row { Label = "Road", Value = "not read · standing, or off the end", RoadPlanning = true });
+                return;
+            }
+            rows.Add(new Row { Label = "Road", Value = $"{Grade(road.GradeNow)} now · hardest {Grade(road.GradeSoon)} in {road.FireLead / 1000f:F1} km", RoadPlanning = true });
+            if (!float.IsNaN(road.GradeAhead))
+                rows.Add(new Row { Label = "Further on", Value = $"{Grade(road.GradeAhead)} by {road.WaterLead / 1000f:F1} km", RoadPlanning = true });
+            rows.Add(new Row { Label = "Train", Value = $"{road.Mass / 1000f:F0} t · work soon {P0(road.WorkSoon)}, ahead {P0(road.WorkAhead)}", RoadPlanning = true });
         }
 
         private static string InjectorWord(InjectorState state)
@@ -404,7 +429,7 @@ namespace RealisticFiring
                 yield break;
             }
             var r = rig.Readings;
-            yield return $"Pressure {r.Pressure:F1} bar, holding {man.PressureTarget:F1} (safety valve {r.SafetyValve:F1})";
+            yield return $"Pressure {Pressure(rig):F1} bar, holding {man.PressureTarget:F1} (safety valve {r.SafetyValve:F1})";
             if (rig.CoalFireman is AutoFireman coal)
             {
                 var fire = rig.Firebox.Model;
@@ -426,10 +451,11 @@ namespace RealisticFiring
             }
             yield return $"Glass {rig.GlassShown:P0}, holding {rig.GlassTargetShown:P0}; " +
                          (man.OnPump ? $"feed pump {r.Pump.ToString().ToLowerInvariant()}" : $"injector {r.Injector.ToString().ToLowerInvariant()}") +
-                         (man.BlowingDown ? $"; blowing down ({r.Solids:F0} ppm)" : "") +
+                         (man.BlowingDown ? "; blowing down" : "") +
                          (man.BlowingGlass ? "; blowing glass through" : "");
-            yield return DescribeRoad(rig.Road);
-            var held = rig.Hands.Where(h => h.YieldLeft > 0f).Select(h => $"{h.Name} ({h.YieldLeft:F0} s)").ToList();
+            if (!Net.IsClient)
+                yield return DescribeRoad(rig.Road);
+            var held = rig.Held.Select(h => $"{h.Name} ({h.Left:F0} s)").ToList();
             if (held.Count > 0)
                 yield return "Yours for now: " + string.Join(", ", held);
             foreach (var notice in Notices(rig.Actions.Notices, rig.CoalFireman != null))

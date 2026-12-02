@@ -99,6 +99,52 @@ namespace RealisticFiring.Core.Tests
             Assert.True(small >= 0.85 * big, $"the S060's beat {small:F2} to the S282's {big:F2}");
         }
 
+        [Fact]
+        public void A_double_stack_keeps_the_blast_and_splits_the_chimney()
+        {
+            // The FEF-3 and S484-840 (tracker #117): two chimneys a metre apart over one blast pipe.
+            var one = ExhaustSpecs.For(S282);
+            var two = ExhaustSpecs.For(new ExhaustFigures
+            {
+                Cylinders = 2, Bore = 0.66f, Stroke = 0.762f, Saturated = false, FullSuperheat = 136f, WorkingPressure = 15.0f, Stacks = 2,
+            });
+            Assert.Equal(1, one.Stacks);
+            Assert.Equal(2, two.Stacks);
+            // The nozzles together as the one: the beats keep their pace.
+            Assert.Equal(one.NozzleDiameter, two.NozzleDiameter, 4);
+            // Each chimney half the one's area, as tall.
+            Assert.Equal(one.ChimneyDiameter / (float)Math.Sqrt(2), two.ChimneyDiameter, 4);
+            Assert.Equal(one.ChimneyLength, two.ChimneyLength, 4);
+        }
+
+        [Fact]
+        public void A_double_stack_sounds_as_loud_and_brighter()
+        {
+            var one = ExhaustSpecs.For(S282);
+            var two = ExhaustSpecs.For(new ExhaustFigures
+            {
+                Cylinders = 2, Bore = 0.66f, Stroke = 0.762f, Saturated = false, FullSuperheat = 136f, WorkingPressure = 15.0f, Stacks = 2,
+            });
+            var db = 20.0 * Math.Log10(Level(two) / Level(one));
+            Assert.InRange(db, -3.0, 3.0);
+            Assert.True(Crossings(two) > Crossings(one), $"zero crossings {Crossings(two)} on two chimneys, {Crossings(one)} on one");
+        }
+
+        // How often the sound crosses zero over two seconds after a second to settle: higher, the brighter.
+        private static int Crossings(ExhaustSpec spec)
+        {
+            const int rate = 48000;
+            var synth = new ExhaustSynth(spec, new ExhaustTuning(), rate, 7);
+            var state = new ExhaustState { TurnsPerSecond = 1f, Cutoff = 0.25f, Chest = 12f };
+            var buffer = new float[rate * 3];
+            synth.Render(buffer, 0, buffer.Length, state, state);
+            var count = 0;
+            for (var i = rate + 1; i < buffer.Length; i++)
+                if ((buffer[i - 1] < 0f) != (buffer[i] < 0f))
+                    count++;
+            return count;
+        }
+
         // A beat's loudest 2 ms over its quietest, averaged over three seconds of beats after a second to settle.
         private static double Contrast(ExhaustSpec spec, float beats, float cutoff)
         {

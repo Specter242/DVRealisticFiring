@@ -13,6 +13,13 @@ namespace RealisticStackEffects.Core
         /// </summary>
         public const float PistonShare = 0.3f;
 
+        /// <summary>
+        /// Under a hall's roof (a roundhouse's, found by looking up; tracker
+        /// #112) the wind outside reaches in at this share (assumed: the
+        /// building's walls and doors shelter it).
+        /// </summary>
+        public const float HallWindShare = 0.3f;
+
         /// <summary>The ceiling jet leaves the plume at this share of its rise under the roof.</summary>
         public const float JetShare = 0.8f;
 

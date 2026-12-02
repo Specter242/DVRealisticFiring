@@ -27,6 +27,9 @@ namespace RealisticFiring.Core
         public float ChimneyLength { get; set; } = 1.6f;
         public float ChimneyDiameter { get; set; } = 0.48f;
 
+        /// <summary>The chimneys sharing the blast (a double stack's two), each of <see cref="ChimneyDiameter"/>.</summary>
+        public int Stacks { get; set; } = 1;
+
         /// <summary>Superheated steam expands as p·V^1.3 and stays hot; saturated as p·V^1.135 at its boiling point.</summary>
         public bool Superheated { get; set; } = true;
 

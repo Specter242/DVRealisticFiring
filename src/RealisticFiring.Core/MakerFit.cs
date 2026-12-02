@@ -361,7 +361,26 @@ namespace RealisticFiring.Core
         public float? BoreRadiusM { get; set; }
         public float? OutsideRadiusM { get; set; }
 
-        public bool HasAny => LipHeightM.HasValue || BoreRadiusM.HasValue || OutsideRadiusM.HasValue;
+        /// <summary>
+        /// The engine's stacks, 1 to 4, where its model doesn't show them: the
+        /// chuffs are voiced through that many chimneys sharing the exhaust
+        /// (tracker #117). Null to find them from the model's smoke systems.
+        /// </summary>
+        public int? Count { get; set; }
+
+        /// <summary>
+        /// Where each stack's smoke leaves, in the car's frame, m, for a model
+        /// with one smoke emitter on a double stack; two to four, as many as
+        /// <see cref="Count"/> when both are given.
+        /// </summary>
+        public IReadOnlyList<MakerFitVec3> Emitters { get; set; }
+
+        public bool HasGeometry => LipHeightM.HasValue || BoreRadiusM.HasValue || OutsideRadiusM.HasValue;
+
+        public bool HasAny => HasGeometry || Count.HasValue || Emitters != null;
+
+        /// <summary>The stacks the maker gives, from the count or the places; null when neither.</summary>
+        public int? Stacks => Count ?? Emitters?.Count;
     }
 
     public sealed class MakerFitParseResult
@@ -393,7 +412,7 @@ namespace RealisticFiring.Core
 
         private static readonly HashSet<string> StackKeys = new HashSet<string>(StringComparer.Ordinal)
         {
-            "lipHeightM", "boreRadiusM", "outsideRadiusM",
+            "lipHeightM", "boreRadiusM", "outsideRadiusM", "count", "emitters",
         };
 
         private static readonly HashSet<string> FireboxKeys = new HashSet<string>(StringComparer.Ordinal)
@@ -619,11 +638,30 @@ namespace RealisticFiring.Core
             var outside = ReadOptionalFloat(obj, "outsideRadiusM", path, RealisticStackEffects.Core.StackGeometryHint.MinOutsideRadius, RealisticStackEffects.Core.StackGeometryHint.MaxOutsideRadius, errors);
             if (bore.HasValue && outside.HasValue && bore.Value > outside.Value)
                 errors.Add($"{path}: \"boreRadiusM\" ({bore.Value}) cannot exceed \"outsideRadiusM\" ({outside.Value}).");
+            var count = ReadOptionalInt(obj, "count", path, 1, RealisticStackEffects.Core.StackLayout.MostStacks, errors);
+            List<MakerFitVec3> emitters = null;
+            if (obj.ObjectProperties.TryGetValue("emitters", out var node) && node.Kind != JsonKind.Null)
+            {
+                if (node.Kind != JsonKind.Array || node.ArrayItems.Count < 2 || node.ArrayItems.Count > RealisticStackEffects.Core.StackLayout.MostStacks)
+                    errors.Add($"{path}.emitters: expected 2 to {RealisticStackEffects.Core.StackLayout.MostStacks} [x, y, z] places, one a stack.");
+                else
+                {
+                    emitters = new List<MakerFitVec3>();
+                    var reach = RealisticStackEffects.Core.StackGeometryHint.MaxEmitterReach;
+                    for (var i = 0; i < node.ArrayItems.Count; i++)
+                        if (ParseVec3(node.ArrayItems[i], $"{path}.emitters[{i}]", -reach, reach, errors) is MakerFitVec3 at)
+                            emitters.Add(at);
+                }
+            }
+            if (count.HasValue && emitters != null && count.Value != emitters.Count)
+                errors.Add($"{path}: \"count\" ({count.Value}) and \"emitters\" ({emitters.Count} places) disagree.");
             var stack = new MakerFitStack
             {
                 LipHeightM = lip,
                 BoreRadiusM = bore,
                 OutsideRadiusM = outside,
+                Count = count,
+                Emitters = emitters,
             };
             return stack.HasAny ? stack : null;
         }
@@ -1618,6 +1656,21 @@ namespace RealisticFiring.Core
             if (s.LipHeightM.HasValue) w.WriteProperty("lipHeightM", s.LipHeightM.Value, "0.###");
             if (s.BoreRadiusM.HasValue) w.WriteProperty("boreRadiusM", s.BoreRadiusM.Value, "0.###");
             if (s.OutsideRadiusM.HasValue) w.WriteProperty("outsideRadiusM", s.OutsideRadiusM.Value, "0.###");
+            if (s.Count.HasValue) w.WriteProperty("count", s.Count.Value);
+            if (s.Emitters != null)
+            {
+                w.WritePropertyName("emitters");
+                w.WriteStartArray();
+                foreach (var at in s.Emitters)
+                {
+                    w.WriteStartArray(inline: true);
+                    w.WriteNumber(at.X, "0.###");
+                    w.WriteNumber(at.Y, "0.###");
+                    w.WriteNumber(at.Z, "0.###");
+                    w.WriteEndArray();
+                }
+                w.WriteEndArray();
+            }
             w.WriteEndObject();
         }
 

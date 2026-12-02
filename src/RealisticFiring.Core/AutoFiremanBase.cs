@@ -153,6 +153,8 @@ namespace RealisticFiring.Core
         /// </summary>
         public const float PumpAfter = 30f;
 
+ public const float FireOutFeeds = 60f;
+
         /// <summary>Standing this long, in s, he shuts the pump for the injector: not for a moment's stop.</summary>
         public const float PumpDrop = 15f;
 
@@ -232,6 +234,7 @@ namespace RealisticFiring.Core
         private float steamOnFor;
         private float steamOffFor;
         private float standingFor;
+        private float fireOutFor;
         private bool feeding;
         private float feedingFor = LeastRest;
         // His reading of the glass, as the water would stand level.
@@ -282,8 +285,12 @@ namespace RealisticFiring.Core
                 {
                     lastPressure = seenGlass = float.NaN;
                     glassTrend = 0f;
+                    fireOutFor = 0f;
                     glassBlowLeft = glassBlowElapsed = glassBlowCooldown = 0f;
                     wasGlassBlowing = false;
+                    // On a guest, an order of its own too: what it heard of
+                    // the host's is not of his next.
+                    HostUnheard();
                 }
                 mode = value;
             }
@@ -331,6 +338,111 @@ namespace RealisticFiring.Core
 
         /// <summary>Whether he is blowing the gauge glass through.</summary>
         public bool BlowingGlass => glassBlowLeft > 0f;
+
+        /// <summary>What he read and did on the last tick he worked; on a multiplayer guest, what is shown of the host's (<see cref="Mirror"/>).</summary>
+        public FiremanReadings Readings { get; private set; }
+        public FiremanActions Actions { get; private set; }
+
+        /// <summary>Keeps what he read and did this tick, for his card.</summary>
+        public void Worked(FiremanReadings readings, FiremanActions actions)
+        {
+            Readings = readings;
+            Actions = actions;
+        }
+
+        /// <summary>What his card shows of him, for a multiplayer guest's copy; every figure within its bounds.</summary>
+        public FiremanState Snapshot()
+        {
+            var r = Readings;
+            var a = Actions;
+            var s = new FiremanState
+            {
+                CallLeft = CallLeft,
+                PressureTarget = PressureTarget,
+                PlannedSteam = PlannedSteam,
+                GlassTarget = GlassTarget,
+                Trim = Trim,
+                OnPump = OnPump,
+                BlowingDown = BlowingDown,
+                BlowingGlass = BlowingGlass,
+                SafetyValve = r.SafetyValve,
+                Solids = r.Solids,
+                Injector = r.Injector,
+                Pump = r.Pump,
+                HasStoker = r.HasStoker,
+                StokerJammed = r.StokerJammed,
+                StokerTableLoaded = r.StokerTableLoaded,
+                StokerThrottle = a.StokerThrottle,
+                LeftFrontJet = a.LeftFrontJet,
+                RightFrontJet = a.RightFrontJet,
+                LeftBackJet = a.LeftBackJet,
+                RightBackJet = a.RightBackJet,
+                Atomizer = a.Atomizer,
+                Heater = a.Heater,
+                Notices = (int)a.Notices,
+            };
+            SnapshotFire(ref s);
+            return s.Bounded();
+        }
+
+        /// <summary>
+        /// On a multiplayer guest: whether the host's fireman has been heard,
+        /// working (<see cref="Mirror"/>). Not by his pressure target, which he
+        /// hasn't worked out yet while he tends a starter fire.
+        /// </summary>
+        public bool HostHeard { get; private set; }
+
+        /// <summary>The host's last word on him could not be read, or he is off: nothing is shown of him until the next.</summary>
+        public void HostUnheard() => HostHeard = false;
+
+        /// <summary>
+        /// On a multiplayer guest, whose fireman never works: shows the host's.
+        /// Set after <see cref="Mode"/> and <see cref="Call"/>, which start a
+        /// call's time over. False, with nothing changed, for a state that is
+        /// not <see cref="FiremanState.Valid"/>; one of the other kind of
+        /// fireman (a guest's engine built the other way) shows all but the fire's.
+        /// </summary>
+        public bool Mirror(FiremanState s)
+        {
+            HostHeard = s.Valid && mode != FiremanMode.Off;
+            if (!s.Valid)
+                return false;
+            if (call != FiremanCall.None)
+                callAge = CallTime - s.CallLeft;
+            PressureTarget = s.PressureTarget;
+            PlannedSteam = s.PlannedSteam;
+            GlassTarget = s.GlassTarget;
+            Trim = s.Trim;
+            onPump = s.OnPump;
+            blowingDown = s.BlowingDown;
+            glassBlowLeft = s.BlowingGlass ? GlassBlowDuration : 0f;
+            var r = Readings;
+            r.SafetyValve = s.SafetyValve;
+            r.Solids = s.Solids;
+            r.Injector = s.Injector;
+            r.Pump = s.Pump;
+            r.HasStoker = s.HasStoker;
+            r.StokerJammed = s.StokerJammed;
+            r.StokerTableLoaded = s.StokerTableLoaded;
+            var a = Actions;
+            a.StokerThrottle = s.StokerThrottle;
+            a.LeftFrontJet = s.LeftFrontJet;
+            a.RightFrontJet = s.RightFrontJet;
+            a.LeftBackJet = s.LeftBackJet;
+            a.RightBackJet = s.RightBackJet;
+            a.Atomizer = s.Atomizer;
+            a.Heater = s.Heater;
+            a.Notices = (FiremanNotice)s.Notices;
+            Worked(r, a);
+            MirrorFire(s);
+            return true;
+        }
+
+        /// <summary>His own kind's fields of the state.</summary>
+        protected abstract void SnapshotFire(ref FiremanState s);
+
+        /// <summary>Shows his own kind's fields of a valid state, if it is of his kind.</summary>
+        protected abstract void MirrorFire(FiremanState s);
 
         /// <summary>The most steam a fire of these figures can make, in kg/s.</summary>
         public static float MostSteam(FireboxParameters p) => MostSteam(p.Efficiency);
@@ -498,7 +610,7 @@ namespace RealisticFiring.Core
         }
 
         /// <summary>The water: the glass and its trend, the injector or pump, and blowdowns.</summary>
-        protected void Water(float dt, FiremanReadings r, Judgement j, ref FiremanActions actions)
+        protected void Water(float dt, bool fireOn, FiremanReadings r, Judgement j, ref FiremanActions actions)
         {
             // He reads the glass through its bobbing and watches which way it
             // goes, as the water would stand level: he knows the grade he is on.
@@ -547,6 +659,11 @@ namespace RealisticFiring.Core
             var up = Math.Max(0f, Math.Max(r.GlassTilt, r.GlassTiltHigh));
             var down = Math.Min(0f, Math.Min(r.GlassTilt, r.GlassTiltLow));
             goal = Math.Max(Math.Min(goal, GlassTop - up), GlassLeast - down);
+            // The fire out a while, only his floor, to cover the crown sheet.
+            fireOutFor = fireOn ? 0f : fireOutFor + dt;
+            var deadFire = fireOutFor >= FireOutFeeds;
+            if (deadFire)
+                goal = GlassLeast - down;
             // Where he holds it as the glass reads it here.
             GlassTarget = goal + r.GlassTilt;
 
@@ -561,7 +678,10 @@ namespace RealisticFiring.Core
             pumpRest = Math.Max(0f, pumpRest - dt);
             if (r.HasPump && (r.Pump == FeedPumpState.Tripped || r.Pump == FeedPumpState.LostSuction))
                 pumpRest = PumpRest;
-            var usePump = r.HasPump && pumpRest <= 0f && (onPump ? standingFor < PumpDrop : steamOnFor >= PumpAfter);
+            // He takes it up with no less steam than starts the injector, unless
+            // the water is under his floor and only the pump can feed it.
+            var pumpSteam = r.Pressure >= r.InjectorStartPressure || seenGlass < GlassLeast - down;
+            var usePump = r.HasPump && pumpRest <= 0f && (onPump ? standingFor < PumpDrop : steamOnFor >= PumpAfter && pumpSteam);
             if (usePump != onPump)
             {
                 onPump = usePump;
@@ -589,7 +709,8 @@ namespace RealisticFiring.Core
                 feeding = true;
                 feedingFor = 0f;
             }
-            else if (feeding && (seenGlass > goal + GlassBand && feedingFor >= LeastRun && turnedDown
+            else if (feeding && (deadFire && seenGlass > goal + GlassBand
+                                 || seenGlass > goal + GlassBand && feedingFor >= LeastRun && turnedDown
                                  || seenGlass > goal + stray
                                  || storing && turnedDown && shortBy > FillShortfall))
             {

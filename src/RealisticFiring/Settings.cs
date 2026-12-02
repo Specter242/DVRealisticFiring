@@ -93,24 +93,31 @@ namespace RealisticFiring
         /// </summary>
         public bool ChimneyHandedOff => StackEffectsLink.HandedOff;
 
+        /// <summary>
+        /// Whether a multiplayer host's gameplay settings override this session;
+        /// host-controlled settings hide in external settings lists (such as the
+        /// Comms Tablet) via their InvisibleOn rule. Get-only, so never saved.
+        /// </summary>
+        public bool HostOverridesActive => Main.HostOverridesActive;
+
         [Header("Firing")]
-        [Draw("Realistic coal fireboxes (restart)", Tooltip =
+        [Draw("Realistic coal fireboxes (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Replace the fire model on supported coal locomotives, including the S282, S060,\n" +
             "and JK3.")]
         public bool ReplaceStockFireboxes = true;
 
-        [Draw("Light the coal from the lighter", Tooltip =
+        [Draw("Light the coal from the lighter", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Light the coal straight from the lighter, as in the stock game, skipping the\n" +
             "wood and rag. They still work. In multiplayer the host's setting applies.")]
         public bool LighterLightsCoal;
 
-        [Draw("Largest shovelful, kg", Min = MinShovelful, Max = MaxShovelful, Precision = 1, Tooltip =
+        [Draw("Largest shovelful, kg", Min = MinShovelful, Max = MaxShovelful, Precision = 1, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A full shovel on supported coal locomotives, and the fireman's (never under 3\n" +
             "kg for him). With the shovel in hand, the mouse wheel (or trigger + stick in\n" +
             "VR) takes less, half a kilogram a click down to 1 kg. 6 kg by default.")]
         public float ShovelfulMass = DefaultShovelful;
 
-        [Draw("Bigger shovelfuls during the accelerated startup", Tooltip =
+        [Draw("Bigger shovelfuls during the accelerated startup", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "While the game's Steam Startup speeds up a cold engine's fire, each shovelful\n" +
             "you scoop is bigger by as much, up to 12 kg (less in a small firebox): fewer\n" +
             "throws. None at Steam Startup 2,500 %; a stoker's own feed is unchanged.")]
@@ -125,22 +132,26 @@ namespace RealisticFiring
         internal const float MaxShovelful = 8f;
         internal const float DefaultShovelful = 6f;
 
-        /// <summary>The largest shovelful, kg (a full shovel, and the fireman's, never under 3 kg for him): the setting, or <see cref="DefaultShovelful"/> where it is out of range.</summary>
-        internal float Shovelful => ShovelfulMass >= MinShovelful && ShovelfulMass <= MaxShovelful ? ShovelfulMass : DefaultShovelful;
+        /// <summary>The largest shovelful, kg (a full shovel, and the fireman's, never under 3 kg for him): normalized to 0.1 kg, or <see cref="DefaultShovelful"/> where out of range.</summary>
+        internal float Shovelful => Core.HostGameplaySettings.NormalizeShovelful(ShovelfulMass);
 
-        /// <summary>The player's own shovelful, kg: the wheel's pick, 1 kg up to <see cref="Shovelful"/>, or a full one.</summary>
-        internal float Scoop => Core.ShovelSize.Scoop(ScoopMass, Shovelful, MinShovelful);
+        /// <summary>The player's own shovelful, kg: the wheel's pick, 1 kg up to the active largest (<see cref="Main.EffectiveShovelful"/>), or a full one.</summary>
+        internal float Scoop => Core.ShovelSize.Scoop(
+            Main.HostOverridesActive && Main.HostScoopMass.HasValue ? Main.HostScoopMass.Value : ScoopMass,
+            Main.EffectiveShovelful,
+            MinShovelful);
 
-        [Draw("Rain wets the coal", Tooltip =
+        [Draw("Rain wets the coal", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Coal in open tenders and bunkers gets wet, catches slower, and can stick on a\n" +
             "stoker table.")]
         public bool RainWetsCoal = true;
 
-        [Draw("Clinker tendency, ×", DrawType.Slider, Min = 0, Max = 20, Precision = 1, Tooltip =
+        [Draw("Clinker tendency, ×", DrawType.Slider, Min = 0, Max = 20, Precision = 1, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "1 is typical coal: about two hours of hard work between cleanings. 0 prevents\n" +
             "clinker; raise it to see clinker sooner.")]
         public float ClinkerTendency = 1f;
 
+        [Header("Shovel & grate")]
         [Draw("Aim through the fire door", Tooltip = "Place shovelfuls where you point in the open fire door.")]
         public bool AimShovelThroughDoor = true;
 
@@ -162,74 +173,81 @@ namespace RealisticFiring
             "it.")]
         public float GrateLeverSensitivity = 0.35f;
 
-        [Draw("Caboose stove", Tooltip =
+        [Draw("Caboose stove", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Make the caboose's stove work with firewood, oiled rags, and the lighter, with\n" +
             "firelight, interior warmth, and chimney smoke. Applies immediately.")]
         public bool CabooseStove = true;
 
         [Header("Boiler")]
-        [Draw("Realistic injectors (restart)", Tooltip = "Use live-steam injectors on the mod's steam locomotives.")]
+        [Draw("Realistic injectors (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Use live-steam injectors on the mod's steam locomotives.")]
         public bool RealisticInjectors = true;
 
-        [Draw("Injector priming and heat", Tooltip = "Prime before opening. A hot injector must cool before it will take.")]
+        [Draw("Injector priming and heat", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Prime before opening. A hot injector must cool before it will take.")]
         public bool InjectorTechniqueAndHeat = true;
 
-        [Draw("Separate injector steam valve (restart)", Tooltip =
+        [Draw("Separate injector steam valve (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "The injector lever controls water, with a separate Off / Prime / Feed steam\n" +
             "valve.")]
         public bool SeparateInjectorSteamValve = true;
 
-        [Draw("Boiler water impurities", Tooltip =
+        [Draw("Boiler water impurities", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Dissolved solids build up, causing foaming, carryover, and a choking gauge\n" +
             "glass. Blow down regularly, blow through the glass, check try cocks, or wash\n" +
             "out to clear them.")]
         public bool BoilerWaterImpurities = true;
 
-        [Draw("Feed water quality", DrawType.ToggleGroup, Tooltip = "Better water brings fewer dissolved solids into the boiler.")]
+        [Draw("Feed water quality", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip = "Better water brings fewer dissolved solids into the boiler.")]
         public Core.FeedWaterQuality BoilerWaterQuality = Core.FeedWaterQuality.Average;
 
-        [Draw("Fusible plugs and low-water alarm (restart)", Tooltip =
+        [Draw("Impurity buildup", DrawType.Slider, InvisibleOn = "#HostOverridesActive|True", Min = Core.BoilerWater.SlowestPace, Max = Core.BoilerWater.FastestPace, Precision = 1, Tooltip =
+            "How fast dissolved solids build up and blow down. 1 is true to life: five to\n" +
+            "twelve hours' work on average water before it foams. Scale on the tubes\n" +
+            "speeds up with it.")]
+        public float BoilerWaterPace = Core.BoilerWater.DefaultPace;
+
+        [Draw("Fusible plugs and low-water alarm (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Fit the prototype's protection. A melted plug drowns the fire; the Hudson uses\n" +
             "an alarm.")]
         public bool FusiblePlugs = true;
 
-        [Draw("Boiler thermal shock", Tooltip =
+        [Draw("Boiler thermal shock", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Forcing a cold boiler hard stresses tubes and stays, causing slow leaks and\n" +
             "efficiency loss until repaired at a service station. Off by default.")]
         public bool BoilerThermalShock;
 
-        [Draw("Superheater element care", Tooltip =
+        [Draw("Superheater element care", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Shutting off on a hot fire without steam flow overheats and scales the\n" +
             "superheater elements. Crack the throttle, open the drifting valve, or ease the\n" +
             "fire.")]
         public bool SuperheaterCare = true;
 
         [Header("Engine")]
-        [Draw("Realistic cylinders", Tooltip = "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.")]
+        [Draw("Realistic cylinders", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.")]
         public bool RealisticCylinders = true;
 
-        [Draw("Unlisted steam locomotives (restart)", Tooltip =
+        [Draw("Unlisted steam locomotives (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Also put the injectors, boiler water, superheater, and cylinders on steam\n" +
             "locomotives this mod does not list. Unchecked on them: they may steam or feed\n" +
             "badly.")]
         public bool UnlistedLocomotives;
 
-        [Draw("Santa Fe 2901 oil burner (restart)", Tooltip = "Firing valve, atomizer, oil heater, flarebacks, and flue sanding.")]
+        [Draw("Santa Fe 2901 oil burner (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Firing valve, atomizer, oil heater, flarebacks, and flue sanding.")]
         public bool RealisticOilBurners = true;
 
-        [Draw("Hudson booster (restart)", Tooltip = "Fit the NYC Hudson's Franklin trailing-truck booster.")]
+        [Draw("Hudson booster (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Fit the NYC Hudson's Franklin trailing-truck booster.")]
         public bool FitBoosters = true;
 
-        [Draw("Feedwater heaters and pumps (restart)", Tooltip =
+        [Draw("Feedwater heaters and pumps (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Fit the Hudson, 844, S484-840, QJ, and Santa Fe 2901 with their prototype\n" +
             "equipment.")]
         public bool FitFeedPumps = true;
 
-        [Draw("Stoker jams (restart)", Tooltip =
+        [Draw("Stoker jams (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Lumps, foreign objects, or wet-coal packing can jam the screw. Reverse its\n" +
             "engine to clear it.")]
         public bool StokerJams = true;
 
+        [Header("Stoker cab")]
         [Draw("Stoker jet valves in the cab", Tooltip = "Show the stoker's distribution valves. Applies when the cab next loads.")]
         public bool ShowStokerJetValves = true;
 
@@ -238,7 +256,7 @@ namespace RealisticFiring
         // engines through OnChange, from the window or a settings list alike.
 
         [Header("Upgrades")]
-        [Draw("Career upgrade scope", DrawType.ToggleGroup, Tooltip =
+        [Draw("Career upgrade scope", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Fleet-wide: buying an upgrade fits every eligible locomotive.\n" +
             "Per locomotive: Upgrades lists the S282s and S060s you own (Owned Vehicles,\n" +
             "a restored engine); pick one by its ID and buy its upgrades for it alone.\n" +
@@ -248,7 +266,7 @@ namespace RealisticFiring
             "to Per locomotive; nothing is lost.")]
         public Core.UpgradeScope UpgradeScope = Core.UpgradeScope.FleetWide;
         // The stock engines' brick arch.
-        [Draw("Brick arch", DrawType.ToggleGroup, Tooltip =
+        [Draw("Brick arch", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Without it the engines burn about 7 to 13 % more coal for the same work, steam\n" +
             "about 13 % less at their most, and smoke more after firing. Buy it in a career\n" +
             "at a career manager's Upgrades screen; sandbox has it unless set to Never\n" +
@@ -257,7 +275,7 @@ namespace RealisticFiring
 
         // The stock engines' over-fire jets, the same way; fitted only where
         // the arch is.
-        [Draw("Over-fire jets", DrawType.ToggleGroup, Tooltip =
+        [Draw("Over-fire jets", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Steam jets through the firebox sides, worked by a valve in the cab, that blow\n" +
             "air over the fire and burn its smoke. Fitted only with the brick arch. Buy them\n" +
             "in a career at a career manager's Upgrades screen after the arch.")]
@@ -265,7 +283,7 @@ namespace RealisticFiring
 
         // The S282's and S060's automatic fire door, the same way. Never
         // fitted also turns off the one the car packs' engines have as built.
-        [Draw("Automatic fire door", DrawType.ToggleGroup, Tooltip =
+        [Draw("Automatic fire door", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "With the shovel in hand at the fire door, holding jump (or trigger in VR)\n" +
             "opens the door with air, and it shuts when you let go. Buy it for the S282 and\n" +
             "S060 in a career at a career manager's Upgrades screen. The Hudson, 844,\n" +
@@ -274,7 +292,7 @@ namespace RealisticFiring
 
         // The stock engines' snifting valves on their steam chests, the same
         // way: drifting hooked up wears the engine a third as much.
-        [Draw("Snifting valves", DrawType.ToggleGroup, Tooltip =
+        [Draw("Snifting valves", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Vacuum relief valves on the steam chests that let air in when drifting with the\n" +
             "throttle shut, so the cylinders draw less smokebox gas: drifting hooked up wears\n" +
             "the engine a third as much. Buy them in a career at a career manager's Upgrades\n" +
@@ -282,7 +300,7 @@ namespace RealisticFiring
         public Upgrades.UpgradeRule SniftingValves = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock engines' drifting valve, worked from the cab, the same way.
-        [Draw("Drifting valve", DrawType.ToggleGroup, Tooltip =
+        [Draw("Drifting valve", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A DRIFTING valve in the cab that feeds a little steam to the steam chests while\n" +
             "drifting with the throttle shut: hooked up, it spares most of the wear, for a\n" +
             "little steam, and with by-pass valves ends the cylinders' braking. Buy it in a\n" +
@@ -290,7 +308,7 @@ namespace RealisticFiring
         public Upgrades.UpgradeRule DriftingValve = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock engines' by-pass valves on their cylinders, the same way.
-        [Draw("By-pass valves", DrawType.ToggleGroup, Tooltip =
+        [Draw("By-pass valves", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Valves on the cylinders that join their ends when drifting with the throttle\n" +
             "shut, so the engine drifts freely in any notch until it runs fast. Buy them in a\n" +
             "career at a career manager's Upgrades screen.")]
@@ -298,7 +316,7 @@ namespace RealisticFiring
 
         // The stock S282's mechanical stoker, the same way. Never fitted
         // leaves it out of the engine altogether, and so takes a restart.
-        [Draw("S282 stoker", DrawType.ToggleGroup, Tooltip =
+        [Draw("S282 stoker", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A mechanical stoker for the S282, worked from the cab, that feeds the fire from\n" +
             "the tender. Buy it in a career at a career manager's Upgrades screen. Changing\n" +
             "to or from Never fitted takes a restart.")]
@@ -306,7 +324,7 @@ namespace RealisticFiring
 
         // The stock S282's feedwater heater and pump, the same way; it needs
         // the realistic injectors. Never fitted takes a restart.
-        [Draw("S282 feed pump", DrawType.ToggleGroup, Tooltip =
+        [Draw("S282 feed pump", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Worthington feedwater heater and pump for the S282, worked from the cab, that\n" +
             "feeds the boiler hot water heated by the exhaust. Needs the realistic injectors.\n" +
             "Buy it in a career at a career manager's Upgrades screen. Changing to or from\n" +
@@ -315,13 +333,13 @@ namespace RealisticFiring
 
         // The stock S282's trailing-truck booster, the same way. Never fitted
         // takes a restart.
-        [Draw("S282 booster", DrawType.ToggleGroup, Tooltip =
+        [Draw("S282 booster", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Franklin trailing-truck booster for the S282, worked from the cab by the\n" +
             "reverser, for starting and slow climbing. Buy it in a career at a career\n" +
             "manager's Upgrades screen. Changing to or from Never fitted takes a restart.")]
         public Upgrades.UpgradeRule S282Booster = Upgrades.UpgradeRule.BuyInCareer;
 
-        [Draw("S282 oil burner", DrawType.ToggleGroup, Tooltip =
+        [Draw("S282 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "The S282 converted to burn oil: an oil tank in the tender's coal space and an\n" +
             "oil burner fired from the cab, in place of the coal fire and the stoker. Buy it\n" +
             "in a career at a career manager's Upgrades screen; in sandbox, Always fitted\n" +
@@ -605,7 +623,8 @@ namespace RealisticFiring
             BoilerThermalShock = false;
             SuperheaterCare = false;
             RainWetsCoal = false;
-            StokerJams = false;
+            if (!Main.HostOverridesActive)
+                StokerJams = false;
             ClinkerTendency = RelaxedClinker;
             ShowOverlay = true;
             ShowFiremanStatus = true;
@@ -620,7 +639,8 @@ namespace RealisticFiring
             BoilerThermalShock = false;
             SuperheaterCare = true;
             RainWetsCoal = true;
-            StokerJams = true;
+            if (!Main.HostOverridesActive)
+                StokerJams = true;
             ClinkerTendency = 1f;
             OnChange();
         }

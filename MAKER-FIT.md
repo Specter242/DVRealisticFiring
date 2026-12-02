@@ -168,6 +168,12 @@ when Realistic Stack Effects is not active.
 | `lipHeightM` | number | `0` – `3` | Height of the chimney lip above the smoke emitter along the stack's axis, in metres. |
 | `boreRadiusM` | number | `0.08` – `0.5` | Inside bore radius of the chimney at the lip, in metres. Must satisfy `boreRadiusM <= outsideRadiusM` when both are specified. |
 | `outsideRadiusM` | number | `0.1` – `0.5` | Outside radius of the chimney at the lip, in metres. Must satisfy `boreRadiusM <= outsideRadiusM` when both are specified. |
+| `count` | integer | `1` – `4` | The engine's stacks, where its model doesn't show them. The chuffs are voiced through that many chimneys sharing the blast. |
+| `emitters` | array of `[x, y, z]` | 2 – 4 places, each coordinate `-20` – `20` | Where each stack's smoke leaves, in the car's frame, in metres, for a model with one smoke emitter on a double stack. Each place gets its own plume with an equal share of the exhaust (custom smoke effects only). Must match `count` when both are given. |
+
+A model that gives each stack its own set of smoke systems (the FEF-3, the
+S484-840) needs neither `count` nor `emitters`: the stacks are found from
+where those systems emit. The lip and radius fields apply to each stack.
 
 When present with at least one dimension, a `stack` hint overrides a readable
 stack mesh. Any omitted dimension falls back individually to the readable stack

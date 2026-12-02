@@ -938,13 +938,14 @@ namespace RealisticStackEffects.AdapterCheck
             var outer = typeof(StackFireReading).GetFields(BindingFlags.Instance | BindingFlags.Public).ToDictionary(f => f.Name, f => f.FieldType);
             var unmatched = inner.Where(f => !outer.TryGetValue(f.Key, out var type) || type != f.Value).Select(f => f.Key)
                 .Concat(outer.Keys.Where(name => !inner.ContainsKey(name))).ToList();
-            Check(unmatched.Count == 0 && StackSources.ApiVersion == 3 && StackSources.EngineSteam(null) == null
+            Check(unmatched.Count == 0 && StackSources.ApiVersion == 4 && StackSources.EngineSteam(null) == null
                   && typeof(IEngineSteam).GetMethod("Add") != null
                   && typeof(StackGeometry).GetField(nameof(StackGeometry.LipHeight))?.FieldType == typeof(float?)
                   && typeof(StackGeometry).GetField(nameof(StackGeometry.BoreRadius))?.FieldType == typeof(float?)
                   && typeof(StackGeometry).GetField(nameof(StackGeometry.OutsideRadius))?.FieldType == typeof(float?)
+                  && typeof(StackGeometry).GetField(nameof(StackGeometry.Emitters))?.FieldType == typeof(UnityEngine.Vector3[])
                   && typeof(StackSources).GetMethod(nameof(StackSources.RegisterGeometry)) != null,
-                $"the contract's reading matches the plume's, {inner.Count} fields{(unmatched.Count > 0 ? $" (unmatched: {string.Join(", ", unmatched)})" : "")}, version {StackSources.ApiVersion} (with StackGeometry)");
+                $"the contract's reading matches the plume's, {inner.Count} fields{(unmatched.Count > 0 ? $" (unmatched: {string.Join(", ", unmatched)})" : "")}, version {StackSources.ApiVersion} (with StackGeometry and its Emitters)");
 
             // API v3 geometry provider validation, sanitization, and fault isolation.
             var rejectedBadReg = false;

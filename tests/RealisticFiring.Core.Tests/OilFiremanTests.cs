@@ -376,19 +376,93 @@ namespace RealisticFiring.Core.Tests;
         Assert.True(engine.Last.Heater < 0.5f);
     }
 
-    [Fact]
-    public void SootedFluesAreSandedWhileWorkingHardAndNotTooOften()
+    private static OilFootplate Sooted(float soot)
     {
         var engine = new OilFootplate();
         var sooted = engine.Fire.Snapshot();
-        sooted.FlueSoot = 0.6f;
+        sooted.FlueSoot = soot;
         engine.Fire.Mirror(sooted);
+        return engine;
+    }
+
+    [Fact]
+    public void SootedFluesAreSandedOnceAMinuteUntilClean()
+    {
+        var engine = Sooted(0.6f);
         engine.EngineSteam = 9f;
         engine.Run(30f);
         var first = engine.ThrownSand;
-        engine.Run(120f);
-        output.WriteLine($"sand thrown {first:F1} kg at first, {engine.ThrownSand:F1} kg after two more minutes; soot {engine.Fire.FlueSoot:F2}");
+        engine.Run(25f);
+        var withinAMinute = engine.ThrownSand;
+        var cleaned = -1f;
+        engine.Run(600f, e =>
+        {
+            if (cleaned < 0f && e.Fire.FlueSoot < AutoOilFireman.SootClear)
+                cleaned = e.Time;
+        });
+        var atClean = engine.ThrownSand;
+        engine.Run(600f);
+        output.WriteLine($"sand {first:F1} kg at 30 s, {withinAMinute:F1} at 55 s; flues clean at {cleaned:F0} s after {atClean:F1} kg; {engine.ThrownSand:F1} kg ten minutes on, soot {engine.Fire.FlueSoot:F2}");
         Assert.Equal(AutoOilFireman.SandThrow, first, 3);
-        Assert.Equal(first, engine.ThrownSand, 3);
+        Assert.Equal(first, withinAMinute, 3);
+        Assert.InRange(cleaned, 0f, 600f);
+        Assert.Equal(atClean, engine.ThrownSand, 3);
+    }
+
+    [Fact]
+    public void SootedFluesWorkedOnAndOffAreSandedClean()
+    {
+        // The bench of #110: 3 minutes at 7 kg/s of 12, 2 shut off. Once a
+        // throw every ten minutes, over half work, this took over an hour.
+        var engine = Sooted(0.6f);
+        for (var cycle = 0; cycle < 4; cycle++)
+        {
+            engine.EngineSteam = 7f;
+            engine.Run(180f);
+            engine.EngineSteam = 0f;
+            engine.Run(120f);
+        }
+        output.WriteLine($"soot {engine.Fire.FlueSoot:F2} after 20 minutes, {engine.ThrownSand:F1} kg of sand");
+        Assert.True(engine.Fire.FlueSoot < AutoOilFireman.SootToSand);
+    }
+
+    [Fact]
+    public void AtAThirdOfFullWorkHeStillSands()
+    {
+        var engine = Sooted(0.6f);
+        engine.EngineSteam = 4f;
+        engine.Run(2400f);
+        output.WriteLine($"soot {engine.Fire.FlueSoot:F2} after 40 minutes at a third, {engine.ThrownSand:F1} kg of sand");
+        Assert.True(engine.Fire.FlueSoot < AutoOilFireman.SootToSand);
+    }
+
+    [Fact]
+    public void DriftingOrLightWorkWastesNoSand()
+    {
+        var engine = Sooted(0.6f);
+        engine.EngineSteam = 2f;
+        engine.Run(600f);
+        Assert.Equal(0f, engine.ThrownSand);
+    }
+
+    [Fact]
+    public void HeWaitsForTheHardestWorkToThrow()
+    {
+        // Easing off from full work to just over the least he sands at, he
+        // holds the sand for a harder pull rather than wasting it at once.
+        var engine = Sooted(0.6f);
+        engine.Sand = 0f;
+        engine.EngineSteam = 12f;
+        engine.Run(60f);
+        engine.EngineSteam = 4.5f;
+        engine.Run(20f);
+        engine.Sand = 20f;
+        engine.Run(30f);
+        var eased = engine.ThrownSand;
+        engine.EngineSteam = 12f;
+        engine.Run(30f);
+        output.WriteLine($"sand {eased:F1} kg eased off, {engine.ThrownSand:F1} kg back at full work");
+        Assert.Equal(0f, eased);
+        Assert.Equal(AutoOilFireman.SandThrow, engine.ThrownSand, 3);
     }
 }

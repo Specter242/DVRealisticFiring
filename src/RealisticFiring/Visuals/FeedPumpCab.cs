@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using DV.CabControls;
 using DV.Simulation.Ports;
 using HarmonyLib;
@@ -91,6 +92,15 @@ namespace RealisticFiring.Visuals
         private static readonly Vector2 BackheadFromLever = new Vector2(0.25f, -0.15f);
         private static readonly Vector2 BackheadGauge = new Vector2(0f, 0.12f);
         private static readonly Dictionary<string, Spot> BuiltOnBackhead = new Dictionary<string, Spot>();
+        private static readonly ConditionalWeakTable<TrainCar, BackheadLog> BackheadLogs =
+            new ConditionalWeakTable<TrainCar, BackheadLog>();
+
+        private sealed class BackheadLog
+        {
+            public string Note;
+            public int InteriorId;
+            public bool Built;
+        }
 
         // A spot that gives the valve in the car's frame, from the bench or the profile.
         private static Spot? SeatedInCar(string livery) =>
@@ -109,11 +119,33 @@ namespace RealisticFiring.Visuals
             SeatedInCar(livery) ?? (BuiltOnBackhead.TryGetValue(livery, out var built) ? built : new Spot(Vector2.zero, BackheadGauge, Vector3.zero));
 
         /// <summary>
-        /// Builds the pump's valve and gauge on the backhead of a hand-fired
-        /// cab, whose engine has no stoker jets and so no manifold to carry
-        /// them, by its injector lever. Returns a line for the log, or null.
+        /// Fits the pump in this cab and reports the result when it changes.
+        /// The same car can load many copies of its cab.
         /// </summary>
         public static string AttachOnBackhead(TrainCar car, Transform interior)
+        {
+            var note = BuildOnBackhead(car, interior);
+            if (note == null)
+                return null;
+            var log = BackheadLogs.GetOrCreateValue(car);
+            var interiorId = interior.GetInstanceID();
+            var built = interior.Find(BackheadRoot) != null;
+            var lostInSameCab = built && log.Built && log.InteriorId == interiorId;
+            if (!lostInSameCab && log.Note == note)
+            {
+                log.InteriorId = interiorId;
+                log.Built = built;
+                return null;
+            }
+            log.Note = note;
+            log.InteriorId = interiorId;
+            log.Built = built;
+            return lostInSameCab ? "the cab had lost its feed pump; " + note : note;
+        }
+
+        // A hand-fired cab with no stoker manifold carries the pump's valve
+        // and gauge on the backhead by its injector lever.
+        private static string BuildOnBackhead(TrainCar car, Transform interior)
         {
             if (car == null || interior == null || interior.Find(BackheadRoot) != null || !InjectorRig.TryGet(car, out var rig)
                 || !FeedwaterFit.TryGet(car.carLivery.id, out var fit) || fit.OnInjectorLever)
@@ -208,7 +240,11 @@ namespace RealisticFiring.Visuals
             foreach (var rig in InjectorRig.All)
             {
                 var car = rig.Car;
-                var interior = car != null && car.loadedInterior != null ? car.loadedInterior.transform : null;
+                if (car == null)
+                    continue;
+                if (rig.Pump == null)
+                    BackheadLogs.Remove(car);
+                var interior = car.loadedInterior != null ? car.loadedInterior.transform : null;
                 if (interior == null || !FeedwaterFit.TryGet(car.carLivery.id, out var fit) || !fit.Upgrade)
                     continue;
                 CheckedGuids[car] = Upgrades.Fittings.CarGuidOf(car);
@@ -223,7 +259,7 @@ namespace RealisticFiring.Visuals
                     continue;
                 var result = AttachOnBackhead(car, interior);
                 if (result != null)
-                    Main.Mod.Logger.Log(refit ? $"{car.ID}: the feed pump fitted; {result}" : $"{car.ID}: the cab had lost its feed pump; {result}");
+                    Main.Mod.Logger.Log($"{car.ID}: {result}");
             }
         }
 
@@ -238,7 +274,7 @@ namespace RealisticFiring.Visuals
                 if (old == null)
                     continue;
                 Object.DestroyImmediate(old.gameObject);
-                var result = AttachOnBackhead(car, interior);
+                var result = BuildOnBackhead(car, interior);
                 if (result != null)
                     Main.Mod.Logger.Log($"{car.LogName()}: {result}");
             }
@@ -568,20 +604,22 @@ namespace RealisticFiring.Visuals
     }
 
     /// <summary>
-    /// What the fireman hears of the pump: a Worthington's hot pump clanking
-    /// with its strokes and its cold pump's turbine; an Elesco's turbine.
-    /// Losing the suction, the turbine runs away to a shriek. Under the cab
-    /// on the fireman's side.
+    /// What the fireman hears of the pump, of real
+    /// recordings (<see cref="FeedPumpVoice"/>): a Worthington's hot pump's
+    /// muffled strokes; an Elesco's rush. Losing the suction, the turbine runs away to a shriek.
+    /// Under the cab on the fireman's side. Until 2026-12-02 the game's own
+    /// air pump and dynamo clips, re-pitched, which a player took for those
+    /// (tracker #122).
     /// </summary>
     internal sealed class FeedPumpSounds : MonoBehaviour
     {
-        private const string PumpClip = "Steam_AirPump_01";
-        private const string TurbineClip = "Steam_Dynamo_01";
+        // A steady level, which the sound multiplies on the audio thread, so
+        // the source's distance and panning stay the game's (as ChuffSynth's).
+        private static AudioClip steady;
 
         private InjectorRig rig;
-        private FeedHeaterType type;
-        private AudioSource pump;
-        private AudioSource turbine;
+        private AudioSource source;
+        private volatile FeedPumpVoice synth;
 
         public static void Attach(TrainCar car, InjectorRig rig, FeedHeaterType type, Transform near)
         {
@@ -590,29 +628,39 @@ namespace RealisticFiring.Visuals
             {
                 var go = new GameObject("[RealisticFiring feed pump sounds]");
                 go.transform.SetParent(car.transform, false);
+                // The source first, so the sound is made on it.
+                var source = go.AddComponent<AudioSource>();
                 sounds = go.AddComponent<FeedPumpSounds>();
+                sounds.source = source;
                 sounds.Build(car);
             }
             sounds.rig = rig;
-            sounds.type = type;
+            if (sounds.synth == null || sounds.type != type)
+            {
+                sounds.type = type;
+                sounds.synth = new FeedPumpVoice(FeedPumpClips.BuiltIn, type, AudioSettings.outputSampleRate, (uint)(car.ID ?? "").GetHashCode());
+            }
             var local = car.transform.InverseTransformPoint(near.position);
             sounds.transform.localPosition = new Vector3(Mathf.Sign(local.x) * Mathf.Max(1f, Mathf.Abs(local.x)), Mathf.Max(0.5f, local.y - 1.3f), local.z);
         }
 
+        private FeedHeaterType type;
+
         private void Build(TrainCar car)
         {
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
-            pump = Source(clips.FirstOrDefault(c => c.name == PumpClip), mixer);
-            turbine = Source(clips.FirstOrDefault(c => c.name == TurbineClip), mixer);
-        }
-
-        private AudioSource Source(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer)
-        {
-            var source = gameObject.AddComponent<AudioSource>();
-            source.clip = clip;
+            if (steady == null)
+            {
+                var rate = AudioSettings.outputSampleRate;
+                steady = AudioClip.Create("RF feed pump steady", rate, 1, rate, false);
+                var ones = new float[rate];
+                for (var i = 0; i < ones.Length; i++)
+                    ones[i] = 1f;
+                steady.SetData(ones, 0);
+            }
+            source.clip = steady;
             source.loop = true;
             source.playOnAwake = false;
             source.spatialBlend = 1f;
@@ -621,33 +669,40 @@ namespace RealisticFiring.Visuals
             source.maxDistance = 40f;
             source.dopplerLevel = 0f;
             source.outputAudioMixerGroup = mixer;
-            return source;
         }
 
         private void Update()
         {
-            if (rig == null)
+            var voice = synth;
+            if (rig == null || voice == null || source == null)
                 return;
             var flow = rig.PumpFlow;
             var speed = flow.Speed;
-            var shrieking = flow.State == FeedPumpState.LostSuction;
+            voice.Speed = speed;
+            voice.SuctionLost = flow.State == FeedPumpState.LostSuction;
             var scale = Mathf.Max(0f, Main.Settings.FeedPumpVolume);
-            if (type == FeedHeaterType.Open)
-                Set(pump, speed > 0.02f ? scale * Mathf.Lerp(0.04f, 0.2f, Mathf.Clamp01(speed)) : 0f, Mathf.Lerp(0.6f, 1.2f, Mathf.Clamp01(speed / 1.8f)));
-            Set(turbine, speed > 0.02f ? scale * (shrieking ? 0.25f * Mathf.Clamp01(speed / 1.5f) : Mathf.Lerp(0.015f, 0.08f, Mathf.Clamp01(speed))) : 0f,
-                shrieking ? Mathf.Lerp(1.2f, 1.9f, Mathf.Clamp01(speed / 2.5f)) : Mathf.Lerp(0.8f, 1.2f, Mathf.Clamp01(speed)));
+            var volume = speed > 0.02f ? scale * (voice.SuctionLost ? 0.25f * Mathf.Clamp01(speed / 1.5f) : Mathf.Lerp(0.06f, 0.2f, Mathf.Clamp01(speed))) : 0f;
+            source.volume = volume;
+            if (volume > 0.005f && !source.isPlaying)
+                source.Play();
+            else if (volume <= 0.005f && source.isPlaying)
+                source.Stop();
         }
 
-        private static void Set(AudioSource source, float volume, float pitch)
+        private void OnAudioFilterRead(float[] data, int channels)
         {
-            if (source == null || source.clip == null)
+            var voice = synth;
+            if (voice == null || channels < 1)
+            {
+                System.Array.Clear(data, 0, data.Length);
                 return;
-            source.volume = volume;
-            source.pitch = pitch;
-            if (volume > 0.01f && !source.isPlaying)
-                source.Play();
-            else if (volume <= 0.01f && source.isPlaying)
-                source.Stop();
+            }
+            for (var i = 0; i + channels <= data.Length; i += channels)
+            {
+                var sample = voice.Next();
+                for (var c = 0; c < channels; c++)
+                    data[i + c] *= sample;
+            }
         }
     }
 }

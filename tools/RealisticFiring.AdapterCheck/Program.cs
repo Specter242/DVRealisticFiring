@@ -320,6 +320,7 @@ namespace RealisticFiring.AdapterCheck
             ChecklistChecks.Run(Check);
             BoilerAndSuperheaterCareChecks.Run(Check);
             GuestReadoutChecks.Run(gameParams, Check);
+            GuestFiremanChecks.Run(gameParams, Check);
             CheckNewDefaults();
             CheckOilIgnitionBinding();
             CheckFireboxQualitySettings();
@@ -1017,7 +1018,6 @@ namespace RealisticFiring.AdapterCheck
 
         private static void CheckMultiplayerCabHooks(string path)
         {
-            const string harmonyId = "RealisticFiring.AdapterCheck.MultiplayerCab";
             var modFolder = Path.GetDirectoryName(path);
             var gameFolder = Path.GetDirectoryName(Path.GetDirectoryName(modFolder));
             // Resolve game/mod dependencies without adding the game's
@@ -1042,27 +1042,12 @@ namespace RealisticFiring.AdapterCheck
                 CheckHudPolicy();
                 MakerFitChecks.RunMultiplayerShape(Check);
                 GuestChecks.Run(Check);
+                SnapshotOrderChecks.Run(Check);
+                SessionSettingsChecks.Run(Check);
+                PerLocoUpgradesChecks.RunWithMultiplayer(assembly, Check);
                 CabooseStoveChecks.RunWithMultiplayer(Check);
                 var type = assembly.GetType("Multiplayer.Components.Networking.Train.NetworkedTrainCar", throwOnError: true);
-                var targets = Multiplayer.CabControlsCompatibility.PatchTargets(type);
-                var helpers = targets.SelectMany(method => Multiplayer.CabControlsCompatibility.Transpile(
-                    HarmonyLib.PatchProcessor.GetOriginalInstructions(method)))
-                    .Select(instruction => instruction.operand as MethodInfo)
-                    .Where(method => method?.DeclaringType == typeof(Multiplayer.CabControlsCompatibility)).ToArray();
-                Check(targets.Length == 4 && helpers.Count(method => method.Name == "Discover") == 1
-                    && helpers.Count(method => method.Name == "ResolvePort") == 2 && helpers.Count(method => method.Name == "Kind") == 2,
-                    "installed Multiplayer cab hookup uses feeder discovery, both port reads, and null-safe scroll logging");
-                var warnings = new System.Collections.Generic.List<string>();
-                Multiplayer.CabControlsCompatibility.Install(harmonyId, _ => { }, warnings.Add);
-                var load = HarmonyLib.AccessTools.DeclaredMethod(type, "OnTrainCarInteriorLoaded");
-                Check(warnings.Count == 0 && targets.Concat(new MethodBase[] { load }).All(method =>
-                    HarmonyLib.Harmony.GetPatchInfo(method)?.Owners.Contains(harmonyId) == true),
-                    "all five Multiplayer cab patches compile and install against the installed assembly"
-                    + (warnings.Count > 0 ? ": " + string.Join("; ", warnings) : ""));
-                // The unload notification exits before touching a Unity
-                // component; invoking the patched original proves that path.
-                load.Invoke(System.Runtime.Serialization.FormatterServices.GetUninitializedObject(type), new object[] { null });
-                Check(true, "a null interior notification skips Multiplayer's load coroutine");
+                MultiplayerCabChecks.Run(type, Check);
                 CheckStandSync(assembly);
                 CheckHelloWatch();
                 CheckSupplyRequest();
@@ -1081,7 +1066,6 @@ namespace RealisticFiring.AdapterCheck
             }
             finally
             {
-                new HarmonyLib.Harmony(harmonyId).UnpatchAll(harmonyId);
                 AppDomain.CurrentDomain.AssemblyResolve -= resolve;
             }
         }
@@ -2707,6 +2691,101 @@ namespace RealisticFiring.AdapterCheck
                 "a broken JK3 boiler shuts down both injectors");
         }
 
+        // A grate shaken on the host throws its cinders on a guest too, once, and only when it is shaken.
+        private static void CheckMirroredCinders(SimGameParams gameParams, FireboxDefinition def)
+        {
+            var clock = RealisticFirebox.CindersClock;
+            var now = 100.0;
+            try
+            {
+                RealisticFirebox.CindersClock = () => now;
+                var host = Create(def, gameParams);
+                host.SetSaveStateData(new JObject { ["fireOn"] = true, ["coalMass"] = 60f });
+                var guest = Create(def, gameParams);
+                var stack = new RealisticFiring.Visuals.CoalStack(null, guest);
+                var readFire = AccessTools.Method(typeof(RealisticFiring.Visuals.CoalStack), "ReadFire");
+                float Frame()
+                {
+                    var args = new object[] { 0.02f, default(RealisticStackEffects.StackReading) };
+                    readFire.Invoke(stack, args);
+                    return ((RealisticStackEffects.StackReading)args[1]).ShakenCoal;
+                }
+                byte[] Shaken(float kg)
+                {
+                    host.Model.MirrorShakeCinders(host.Model.ShakeCinders + kg);
+                    return ClientMirror.Capture(host, null, null, null, null);
+                }
+                void Hear(byte[] state) => ClientMirror.Apply(state, guest, null, null, null, null);
+
+                // Shaken before the guest came.
+                var before = Shaken(5f);
+                var unheard = Frame();
+                Hear(before);
+                var atJoin = Frame();
+                var round = guest.Model.ShakeCinders == host.Model.ShakeCinders && host.Model.ShakeCinders == 5f;
+                now += 0.25;
+                var shake = Shaken(0.4f);
+                Hear(shake);
+                var burst = Frame();
+                var after = Frame();
+                round &= guest.Model.ShakeCinders == host.Model.ShakeCinders;
+                // An older state landing late, then the latest again.
+                now += 0.25;
+                Hear(before);
+                var late = Frame();
+                Hear(shake);
+                var repeated = Frame();
+                // Out of reach while it was shaken.
+                now += 60;
+                Hear(Shaken(2f));
+                var back = Frame();
+                now += 0.25;
+                Hear(Shaken(0.3f));
+                var next = Frame();
+                Check(round && unheard == 0f && atJoin == 0f && Math.Abs(burst - 0.4f) < 1e-4f && after == 0f && late == 0f && repeated == 0f
+                      && back == 0f && Math.Abs(next - 0.3f) < 1e-4f,
+                    $"a grate shaken on the host throws its cinders at a guest's stack once ({burst:F2} kg, then {after:F2}), and not for a shake before the guest came ({atJoin:F2}) " +
+                    $"or while out of reach ({back:F2}), nor again for a state that lands late ({late:F2}, {repeated:F2}); the next does ({next:F2})");
+
+                // More than one state before the stack is first drawn, at the join and after a gap, and between two frames.
+                guest = Create(def, gameParams);
+                stack = new RealisticFiring.Visuals.CoalStack(null, guest);
+                host = Create(def, gameParams);
+                host.SetSaveStateData(new JObject { ["fireOn"] = true, ["coalMass"] = 60f });
+                Hear(Shaken(5f));
+                now += 0.25;
+                Hear(Shaken(0.4f));
+                var kept = Frame();
+                var keptOnce = Frame();
+                now += 0.25;
+                Hear(Shaken(0.1f));
+                now += 0.25;
+                Hear(Shaken(0.2f));
+                Hear(Shaken(0f));
+                var both = Frame();
+                // Shaken as it was last heard, not drawn; then away, and a shake of its own on the return.
+                now += 0.25;
+                Hear(Shaken(0.15f));
+                now += 60;
+                Hear(Shaken(3f));
+                now += 0.25;
+                Hear(Shaken(0.25f));
+                var returned = Frame();
+                var settled = Frame();
+                // And a stack made since has nothing left to throw.
+                var second = (StackReading: default(RealisticStackEffects.StackReading), Stack: new RealisticFiring.Visuals.CoalStack(null, guest));
+                var secondArgs = new object[] { 0.02f, second.StackReading };
+                readFire.Invoke(second.Stack, secondArgs);
+                Check(Math.Abs(kept - 0.4f) < 1e-4f && keptOnce == 0f && Math.Abs(both - 0.3f) < 1e-4f && Math.Abs(returned - 0.4f) < 1e-4f && settled == 0f
+                      && ((RealisticStackEffects.StackReading)secondArgs[1]).ShakenCoal == 0f && guest.Model.ShakeCinders == host.Model.ShakeCinders,
+                    $"a shake heard before the stack is drawn is kept for it ({kept:F2} kg, then {keptOnce:F2}; {both:F2} of two; {returned:F2} across a gap, which itself throws none)");
+            }
+            finally
+            {
+                RealisticFirebox.CindersClock = clock;
+            }
+        }
+
         private static void CheckClientMirror(SimGameParams gameParams, FireboxDefinition def)
         {
             var host = Create(def, gameParams);
@@ -2766,6 +2845,8 @@ namespace RealisticFiring.AdapterCheck
                   && clientWater.Plug.Melted && clientWater.PlugVent == 0.8f,
                 "and the injector's overflow, the hose, and the melted plug's blow");
             Check(clientOil.Model.Snapshot().Equals(hostOil.Model.Snapshot()), "and the oil fire's state");
+
+            CheckMirroredCinders(gameParams, def);
 
             // Damaged state from the wire is dropped, section by section,
             // without throwing or reading one section into the next (audit
@@ -3983,8 +4064,11 @@ namespace RealisticFiring.AdapterCheck
             Check(lost.Count == 0, $"the realistic fires reach Realistic Stack Effects intact, {fields.Length} fields" +
                                    (lost.Count > 0 ? $" (lost: {string.Join(", ", lost)})" : ""));
 
-            Check(RealisticStackEffects.Api.StackSources.ApiVersion == 3,
-                $"Realistic Stack Effects contract is at API version {RealisticStackEffects.Api.StackSources.ApiVersion} (v3 geometry hints)");
+            Check(RealisticStackEffects.Api.StackSources.ApiVersion == 4,
+                $"Realistic Stack Effects contract is at API version {RealisticStackEffects.Api.StackSources.ApiVersion} (v3 geometry hints, v4 stack places)");
+            var addEmitters = typeof(RealisticFiring.StackEffects.Integration).GetMethod("AddEmitters", BindingFlags.Static | BindingFlags.NonPublic);
+            Check(addEmitters != null && (addEmitters.MethodImplementationFlags & MethodImplAttributes.NoInlining) != 0,
+                "AddEmitters, the only method naming the v4 stack places, is NoInlining so Realistic Firing stays compatible with Realistic Stack Effects v3");
 
             var linkGeom = typeof(RealisticFiring.StackEffects.Integration).GetMethod("LinkStackGeometry", BindingFlags.Static | BindingFlags.NonPublic);
             Check(linkGeom != null && (linkGeom.MethodImplementationFlags & MethodImplAttributes.NoInlining) != 0,
@@ -4599,9 +4683,9 @@ namespace RealisticFiring.AdapterCheck
         private static void CheckFiringManual()
         {
             var rows = Items.FiringManualContents.Entries;
-            Check(rows.Length == 17 && Items.FiringManualContents.PageCount == 19
+            Check(rows.Length == 18 && Items.FiringManualContents.PageCount == 20
                   && Items.FiringManualContents.ContentsPage == 1,
-                "the manual preserves O1's cover and fifteen lessons, with contents and the appended throttle and upgrades pages");
+                "the manual preserves O1's cover and fifteen lessons, with contents and the appended throttle, upgrades, and boiler water pages");
             for (var i = 0; i < rows.Length; i++)
             {
                 Check(Items.FiringManualContents.TryDestination(i, 1, out var target) && target == i + 2
@@ -4610,7 +4694,7 @@ namespace RealisticFiring.AdapterCheck
                     $"manual contents row {i + 1} opens its printed page {i + 2}");
             }
             Check(!Items.FiringManualContents.TryDestination(-1, 1, out _)
-                  && !Items.FiringManualContents.TryDestination(17, 1, out _)
+                  && !Items.FiringManualContents.TryDestination(18, 1, out _)
                   && !Items.FiringManualContents.TryDestination(0, 0, out _)
                   && !Items.FiringManualContents.TryDestination(0, 2, out _),
                 "manual links reject non-contents pages and invalid rows");

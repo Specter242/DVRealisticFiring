@@ -150,6 +150,8 @@ namespace RealisticFiring.Upgrades
         }
 
         private static readonly Dictionary<TrainCar, HostCarState> CarMasksFromHost = new Dictionary<TrainCar, HostCarState>();
+        // The host's locomotives by GUID: known before a guest's own copy is built.
+        private static readonly HostLocomotives LocomotivesFromHost = new HostLocomotives();
         private static readonly List<TrainCar> PruneBuffer = new List<TrainCar>();
         private static ushort? hostPerCarVersion;
         private static int hostCarUpdates;
@@ -189,6 +191,7 @@ namespace RealisticFiring.Upgrades
             hostCarUpdates = 0;
             PruneBuffer.Clear();
             CarMasksFromHost.Clear();
+            LocomotivesFromHost.Clear();
             Changed();
         }
 
@@ -278,9 +281,9 @@ namespace RealisticFiring.Upgrades
         {
             if (upgrade == UpgradeMask.None)
                 return false;
-            // A Multiplayer client: the host's word, whose per-car masks name cars it hasn't built yet.
+            // A Multiplayer client: the host's word on that GUID, whether or not its car is built here yet.
             if (HostPerLocomotive == true)
-                return (HostFleetMask() & upgrade) == upgrade;
+                return (HostMask(carGuid) & upgrade) == upgrade;
             if (TryHostFleetFlag(upgrade, out var hostValue))
                 return hostValue;
             Read();
@@ -292,11 +295,7 @@ namespace RealisticFiring.Upgrades
         public static UpgradeMask EffectiveMask(TrainCar car)
         {
             if (HostPerLocomotive == true)
-            {
-                if (car != null && CarMasksFromHost.TryGetValue(car, out var carState))
-                    return UpgradeLedger.EnforcePrerequisites(carState.Mask);
-                return HostFleetMask();
-            }
+                return HostMask(car);
             if (HasAnyHostFleetOverride)
                 return HostFleetMask();
             Read();
@@ -310,12 +309,7 @@ namespace RealisticFiring.Upgrades
             if (upgrade == UpgradeMask.None)
                 return false;
             if (HostPerLocomotive == true)
-            {
-                var mask = car != null && CarMasksFromHost.TryGetValue(car, out var carState)
-                    ? UpgradeLedger.EnforcePrerequisites(carState.Mask)
-                    : HostFleetMask();
-                return (mask & upgrade) == upgrade;
-            }
+                return (HostMask(car) & upgrade) == upgrade;
             if (TryHostFleetFlag(upgrade, out var hostValue))
             {
                 if (upgrade == UpgradeMask.OverFireJets)
@@ -362,6 +356,68 @@ namespace RealisticFiring.Upgrades
                 if (Specs[i].GetHostOverride() == true)
                     mask |= Specs[i].Mask;
             return UpgradeLedger.EnforcePrerequisites(mask);
+        }
+
+        // Per locomotive, on a Multiplayer client: the car's own word (a batch or a newer snapshot), or its GUID's, or the fleet's.
+        private static UpgradeMask HostMask(TrainCar car) =>
+            car != null && CarMasksFromHost.TryGetValue(car, out var carState)
+                ? UpgradeLedger.EnforcePrerequisites(carState.Mask)
+                : HostMask(CarGuidOf(car));
+
+        private static UpgradeMask HostMask(string carGuid) =>
+            LocomotivesFromHost.TryGet(carGuid, out var locomotive)
+                ? UpgradeLedger.EnforcePrerequisites(locomotive.Mask)
+                : HostFleetMask();
+
+        /// <summary>
+        /// On a Multiplayer client: whether the host's S282 with <paramref name="carGuid"/> is built as an oil
+        /// burner, which can differ from whether it is converted (<see cref="HasForGuid"/>) until the host
+        /// rebuilds it; null when the host hasn't said.
+        /// </summary>
+        internal static bool? HostBuiltOil(string carGuid) =>
+            LocomotivesFromHost.TryGet(carGuid, out var locomotive) ? locomotive.BuiltOil : null;
+
+        /// <summary>On a Multiplayer client: the host's mask for a car found by network ID (<see cref="HostLocomotives.MaskFor"/>).</summary>
+        internal static UpgradeMask? HostMaskByNetId(TrainCar car, UpgradeMask byNetId) =>
+            LocomotivesFromHost.MaskFor(CarGuidOf(car), byNetId);
+
+        /// <summary>
+        /// On a Multiplayer client, before <paramref name="car"/> is deleted: neither how the host's was built nor
+        /// the mask given this copy outlives it.
+        /// </summary>
+        internal static void ForgetDeletedCar(TrainCar car)
+        {
+            LocomotivesFromHost.ForgetBuilt(CarGuidOf(car));
+            CarMasksFromHost.Remove(car);
+        }
+
+        /// <summary>Takes the host's locomotives whole, on a Multiplayer client, in either scope.</summary>
+        internal static void SetHostLocomotives(IEnumerable<HostLocomotive> locomotives)
+        {
+            if (LocomotivesFromHost.Replace(locomotives))
+                Changed();
+        }
+
+        /// <summary>Every fleet-wide flag as one mask: what the host tells its guests, and tells them again when it changes.</summary>
+        internal static UpgradeMask FleetMask
+        {
+            get
+            {
+                var mask = UpgradeMask.None;
+                for (var i = 0; i < Specs.Length; i++)
+                    if (Has(Specs[i].Mask, null))
+                        mask |= Specs[i].Mask;
+                return mask;
+            }
+        }
+
+        /// <summary>Each locomotive with purchases of its own, built now or not, and the upgrades it has.</summary>
+        internal static IEnumerable<(string Guid, UpgradeMask Mask)> BoughtLocomotives()
+        {
+            Read();
+            var scope = Main.Settings?.UpgradeScope ?? UpgradeScope.FleetWide;
+            var rules = CurrentRules();
+            return Ledger.LocomotiveBought.Keys.Select(guid => (guid, Ledger.Resolve(rules, scope, InCareer, guid))).ToList();
         }
 
         /// <summary>Updates one car's host-authoritative upgrade mask on a Multiplayer client.</summary>

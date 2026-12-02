@@ -348,8 +348,8 @@ namespace RealisticFiring.AdapterCheck
                 var shapeOn = Multiplayer.Integration.Shape();
                 Main.Settings.CabooseStove = false;
                 var shapeOff = Multiplayer.Integration.Shape();
-                check(shapeOn.Contains("caboose stove True") && shapeOff.Contains("caboose stove False") && shapeOn != shapeOff,
-                    "Multiplayer Integration.Shape() includes Settings.CabooseStove so host/guest mismatches warn on join");
+                check(shapeOn == shapeOff && !shapeOn.Contains("caboose stove"),
+                    "Multiplayer Integration.Shape() leaves Settings.CabooseStove out so guests inherit it from the host instead of being kicked");
 
                 var sendSnapshots = typeof(Multiplayer.Integration).GetMethod("SendSnapshots", Declared);
                 var sendIl = PatchProcessor.GetOriginalInstructions(sendSnapshots);

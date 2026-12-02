@@ -63,7 +63,7 @@ namespace RealisticFiring
                 && profile.StackGeometry is RealisticStackEffects.Core.StackGeometryHint builtIn)
             {
                 var clean = builtIn.Sanitize();
-                if (clean.HasAny)
+                if (clean.HasAny || clean.HasEmitters)
                     return clean;
             }
             if (MakerFitRegistry.TryGetStackGeometry(livery, out var maker))

@@ -42,8 +42,8 @@ namespace RealisticFiring.Sim
         private bool wasEnabled;
         private bool wasMirrorActive;
 
-        /// <summary>Whether the caboose stove feature is enabled in settings.</summary>
-        internal bool FeatureEnabled => Main.Settings == null || Main.Settings.CabooseStove;
+        /// <summary>Whether the caboose stove feature is enabled in settings (or inherited from the host in multiplayer).</summary>
+        internal bool FeatureEnabled => Main.EffectiveCabooseStove;
 
         /// <summary>Whether any stock sim door ports were found on this caboose.</summary>
         internal bool HasDoorPorts => doorPorts.Count > 0;

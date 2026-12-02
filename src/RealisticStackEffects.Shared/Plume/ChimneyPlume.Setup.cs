@@ -44,28 +44,27 @@ namespace RealisticStackEffects
             // Cab refreshes call the same stock reader's Init again. Rebind its
             // ports and fire, but keep its particles, materials and driver:
             // another clone would leave the previous plume emitting as well.
+            // A double stack's other plumes are on the reader's children.
             var plume = reader.GetComponent<ChimneyPlume>();
             if (plume != null)
             {
+                var others = OtherStacks(reader);
                 if (!plume.Active || plume.smoke == null)
                 {
-                    plume.enabled = false;
-                    plume.Release();
+                    foreach (var target in new[] { plume }.Concat(others))
+                    {
+                        target.enabled = false;
+                        target.Release();
+                    }
+                    foreach (var other in others)
+                        Destroy(other.gameObject);
                     Destroy(plume);
                     return "incomplete plume retired; keeping the stock smoke until the next initialization";
                 }
-                Bind(plume);
-                plume.stock.StopAllCoroutines();
-                // A cab refresh can replace its steam renderers too. Restore
-                // their old sorting before gathering the current set once.
-                plume.AlignSteam(false);
-                plume.steamSorting.Clear();
-                var reboundSteam = plume.AttachVents();
-                plume.MatchSorting(car);
-                plume.ShimmerFirst();
-                plume.SyncHeatShimmer();
-                plume.enabled = true;
-                return $"realistic chimney smoke rebound to the existing plume; {reboundSteam}";
+                var rebound = Rebind(plume);
+                foreach (var other in others)
+                    Rebind(other);
+                return $"realistic chimney smoke rebound to the existing plume{(others.Length > 0 ? $" and its {others.Length} other stack{(others.Length > 1 ? "s" : "")}" : "")}; {rebound}";
             }
 
             var systems = reader.smokeParticlesParent != null
@@ -74,37 +73,79 @@ namespace RealisticStackEffects
             if (systems.Length == 0)
                 return "no smoke particle systems; keeping the stock smoke";
 
-            plume = reader.gameObject.AddComponent<ChimneyPlume>();
-            Bind(plume);
-            All.Add(plume);
-            var custom = StackHost.Settings.CustomEffects && StackHost.Assets.PlumePrefab != null && plume.UseCustomEffect(systems);
-            plume.custom = custom;
-            if (!custom)
+            var custom = StackHost.Settings.CustomEffects && StackHost.Assets.PlumePrefab != null;
+            var stacks = Stacks(car, systems, custom, out var layout);
+            var share = StackLayout.Share(stacks.Count);
+            var described = new List<string>();
+            ChimneyPlume lead = null;
+            for (var k = 0; k < stacks.Count; k++)
             {
-                // The largest stock system carries the plume; a second one, if any, the sooty core.
-                plume.smoke = systems.OrderByDescending(s => s.main.maxParticles).First();
-                plume.sootCore = systems.FirstOrDefault(s => s != plume.smoke);
+                ChimneyPlume target;
+                if (k == 0)
+                    target = reader.gameObject.AddComponent<ChimneyPlume>();
+                else
+                {
+                    var host = new GameObject($"{OtherStackName} {k + 1}");
+                    host.transform.SetParent(reader.transform, false);
+                    target = host.AddComponent<ChimneyPlume>();
+                }
+                target.stackShare = share;
+                target.leader = lead;
+                lead = lead ?? target;
+                described.Add((stacks.Count > 1 ? $"stack {k + 1} of {stacks.Count}: " : "") + Build(target, stacks[k].Systems, stacks[k].At));
             }
-            plume.embers = plume.ChooseSparks(reader, custom);
-            // The stock systems take the origin-shift space only once awake.
-            if (!custom)
+            return (stacks.Count > 1 ? $"{stacks.Count} stacks ({layout}), each with {share:P0} of the exhaust; " : "") + string.Join("; ", described);
+
+            string Build(ChimneyPlume target, ParticleSystem[] group, Vector3? at)
             {
-                foreach (var system in new[] { plume.smoke, plume.sootCore }.Concat(plume.embers))
-                    WorldParticles.FollowOriginShifts(system);
+                Bind(target);
+                All.Add(target);
+                var customHere = custom && target.UseCustomEffect(group, car, at);
+                target.custom = customHere;
+                if (!customHere)
+                {
+                    // The largest stock system carries the plume; a second one of the same stack, if any, the sooty core.
+                    target.smoke = group.OrderByDescending(s => s.main.maxParticles).First();
+                    target.sootCore = group.FirstOrDefault(s => s != target.smoke);
+                }
+                target.embers = target.ChooseSparks(reader, customHere, stacks.Count > 1);
+                // The stock systems take the origin-shift space only once awake.
+                if (!customHere)
+                {
+                    foreach (var system in new[] { target.smoke, target.sootCore }.Concat(target.embers))
+                        WorldParticles.FollowOriginShifts(system);
+                }
+                target.TakeOver();
+                var steam = target.AttachVents();
+                var sorting = target.MatchSorting(car);
+                target.ShimmerFirst();
+                target.stackLip = MeasureStackLip(car, Emitter(target.smoke), target.smoke.transform.up, out var lip, out target.boreRadius, out target.outsideRadius);
+                lip += $"; aloft: {string.Join("; ", target.aloft.Values.Select(a => a.Setup))}";
+                return $"realistic chimney smoke {(customHere ? "with the custom effects" : "on the game's systems")}: " +
+                       $"cloud '{target.smoke.name}'" +
+                       (target.sootCore != null ? $", soot '{target.sootCore.name}'" : "") +
+                       (target.jet != null ? $", jet '{target.jet.name}'" : "") +
+                       $", sparks {string.Join("/", target.embers.Select(s => $"'{s.name}'"))}" +
+                       $", {2 * engine.numCylinders} beats per revolution from '{engineId}', flow from '{exhaust.ID}'; {sorting}; {lip}; {steam}; " +
+                       $"emitting at {car.transform.InverseTransformPoint(Emitter(target.smoke))} in the car's frame; " +
+                       $"simulated in {(target.smoke.main.simulationSpace == ParticleSystemSimulationSpace.Custom && target.smoke.main.customSimulationSpace != null ? $"'{target.smoke.main.customSimulationSpace.name}'" : target.smoke.main.simulationSpace.ToString())}";
             }
-            plume.TakeOver();
-            var steam = plume.AttachVents();
-            var sorting = plume.MatchSorting(car);
-            plume.ShimmerFirst();
-            plume.stackLip = MeasureStackLip(car, Emitter(plume.smoke), plume.smoke.transform.up, out var lip, out plume.boreRadius, out plume.outsideRadius);
-            lip += $"; aloft: {string.Join("; ", plume.aloft.Values.Select(a => a.Setup))}";
-            return $"realistic chimney smoke {(custom ? "with the custom effects" : "on the game's systems")}: " +
-                   $"cloud '{plume.smoke.name}'" +
-                   (plume.sootCore != null ? $", soot '{plume.sootCore.name}'" : "") +
-                   (plume.jet != null ? $", jet '{plume.jet.name}'" : "") +
-                   $", sparks {string.Join("/", plume.embers.Select(s => $"'{s.name}'"))}" +
-                   $", {2 * engine.numCylinders} beats per revolution from '{engineId}', flow from '{exhaust.ID}'; {sorting}; {lip}; {steam}; " +
-                   $"simulated in {(plume.smoke.main.simulationSpace == ParticleSystemSimulationSpace.Custom && plume.smoke.main.customSimulationSpace != null ? $"'{plume.smoke.main.customSimulationSpace.name}'" : plume.smoke.main.simulationSpace.ToString())}";
+
+            string Rebind(ChimneyPlume target)
+            {
+                Bind(target);
+                target.stock.StopAllCoroutines();
+                // A cab refresh can replace its steam renderers too. Restore
+                // their old sorting before gathering the current set once.
+                target.AlignSteam(false);
+                target.steamSorting.Clear();
+                var reboundSteam = target.AttachVents();
+                target.MatchSorting(car);
+                target.ShimmerFirst();
+                target.SyncHeatShimmer();
+                target.enabled = true;
+                return reboundSteam;
+            }
 
             void Bind(ChimneyPlume target)
             {
@@ -501,7 +542,7 @@ namespace RealisticStackEffects
         // Puts the custom plume where the stock smoke leaves the stack, in the
         // game's world-origin-shift space, as the stock smoke has once awake,
         // and switches the stock smoke systems off.
-        private bool UseCustomEffect(ParticleSystem[] stockSystems)
+        private bool UseCustomEffect(ParticleSystem[] stockSystems, TrainCar car, Vector3? at)
         {
             var stockSmoke = stockSystems.OrderByDescending(s => s.main.maxParticles).First();
             var fx = Instantiate(StackHost.Assets.PlumePrefab, stockSmoke.transform.parent, false);
@@ -509,6 +550,9 @@ namespace RealisticStackEffects
             fx.name = PlumeEffectsName;
             fx.transform.localPosition = stockSmoke.transform.localPosition;
             fx.transform.localRotation = stockSmoke.transform.localRotation;
+            // A stack the maker places: its emitter moved there, the stock smoke's offset kept.
+            if (at.HasValue && car != null)
+                fx.transform.position += car.transform.TransformPoint(at.Value) - Emitter(stockSmoke);
 
             // Leave from exactly where the stock smoke leaves: the same emitter
             // shape, offset, and turn as well as the same simulation space.
@@ -570,11 +614,19 @@ namespace RealisticStackEffects
         // off; otherwise the stock single sparks. The stock "EmberClusters"
         // system draws a sprite of a whole clump of dots that grows over its
         // life, which read as a round cloud of cinders.
-        private ParticleSystem[] ChooseSparks(SteamSmokeParticlePortReader reader, bool custom)
+        private ParticleSystem[] ChooseSparks(SteamSmokeParticlePortReader reader, bool custom, bool severalStacks = false)
         {
             var stock = reader.emberParticlesParent != null
                 ? reader.emberParticlesParent.GetComponentsInChildren<ParticleSystem>(true)
                 : new ParticleSystem[0];
+            // With several stacks on the game's systems, each throws only its own stack's sparks.
+            if (!custom && severalStacks && smoke != null)
+            {
+                var here = Emitter(smoke);
+                var own = stock.Where(e => (Emitter(e) - here).sqrMagnitude <= StackLayout.SameStack * StackLayout.SameStack).ToArray();
+                if (own.Length > 0)
+                    stock = own;
+            }
             var customSparks = custom && smoke != null ? Child(smoke.transform.parent.gameObject, "Sparks") : null;
             if (customSparks != null)
             {
@@ -593,6 +645,61 @@ namespace RealisticStackEffects
 
         private static ParticleSystem Child(GameObject root, string name) =>
             root.GetComponentsInChildren<ParticleSystem>(true).FirstOrDefault(s => s.name == name);
+
+        // A double stack's other plumes go on children of the reader, named so.
+        private const string OtherStackName = "RSE other stack";
+
+        private static ChimneyPlume[] OtherStacks(SteamSmokeParticlePortReader reader) =>
+            reader.GetComponentsInChildren<ChimneyPlume>(true)
+                .Where(p => p != null && p.gameObject != reader.gameObject && p.gameObject.name.StartsWith(OtherStackName, System.StringComparison.Ordinal))
+                .ToArray();
+
+        // The engine's stacks: its smoke systems grouped by where they emit
+        // (StackLayout), or, where the maker gives the stacks' places and the
+        // model has one emitter, its systems at each place (custom effects
+        // only: the game's own systems can't be moved).
+        private static List<(ParticleSystem[] Systems, Vector3? At)> Stacks(TrainCar car, ParticleSystem[] systems, bool custom, out string layout)
+        {
+            var points = systems.Select(s => car.transform.InverseTransformPoint(Emitter(s))).Select(v => (v.x, v.y, v.z)).ToList();
+            var stackOf = StackLayout.Group(points);
+            var found = stackOf.Length == 0 ? 0 : stackOf.Max() + 1;
+            var stacks = Enumerable.Range(0, found)
+                .Select(k => (Systems: systems.Where((_, i) => stackOf[i] == k).ToArray(), At: (Vector3?)null))
+                .ToList();
+            layout = found > 1
+                ? "found from its smoke systems at " + string.Join(", ", stacks.Select(g => car.transform.InverseTransformPoint(Emitter(g.Systems[0])).ToString("F2")))
+                : "one stack";
+            if (found == 1 && Hint(car) is StackGeometryHint hint && hint.HasEmitters)
+            {
+                if (!custom)
+                {
+                    layout = "one stack: the maker's stack places need the custom effects";
+                    return stacks;
+                }
+                var given = hint.Emitters;
+                stacks = Enumerable.Range(0, given.Length / 3)
+                    .Select(k => (Systems: systems, At: (Vector3?)new Vector3(given[3 * k], given[3 * k + 1], given[3 * k + 2])))
+                    .ToList();
+                layout = "the maker's places " + string.Join(", ", stacks.Select(g => g.At.Value.ToString("F2")));
+            }
+            return stacks;
+        }
+
+        // The stack geometry hint for the car, if any host or mod gives one.
+        private static StackGeometryHint? Hint(TrainCar car)
+        {
+            if (StackHost.StackGeometry == null)
+                return null;
+            try
+            {
+                return StackHost.StackGeometry(car, out var hint, out _) ? hint.Sanitize() : (StackGeometryHint?)null;
+            }
+            catch (System.Exception e)
+            {
+                StackHost.Mod?.Logger.LogException("Reading stack geometry hint failed; finding the stacks from the smoke systems", e);
+                return null;
+            }
+        }
 
         private static string ComponentOf(string portId)
         {

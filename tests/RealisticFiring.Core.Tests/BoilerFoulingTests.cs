@@ -50,6 +50,59 @@ public class BoilerFoulingTests
         Assert.Equal(0f, fouling.Loss(Surface));
     }
 
+    // Hours of steady boiling on the S282's surface (16 m² a m³ of its 16,978 L).
+    private const float S282Surface = 271.6f;
+
+    private static void Boil(BoilerFouling fouling, FeedWaterQuality quality, float pace, float steam, float hours) =>
+        fouling.Step(1f, new BoilerFoulingInputs
+        {
+            Boiled = steam * 3600f * hours,
+            FeedSolids = new BoilerWater(quality, 11400f) { Pace = pace }.ScalingConcentration,
+        });
+
+    private static float LossAfter(FeedWaterQuality quality, float pace, float steam, float hours)
+    {
+        var fouling = new BoilerFouling();
+        Boil(fouling, quality, pace, steam, hours);
+        return fouling.Loss(S282Surface);
+    }
+
+    [Theory]
+    [InlineData(1f, 1f)]
+    [InlineData(4f, 50f)]
+    [InlineData(8f, 115.333f)]
+    public void Scale_has_a_pace_of_its_own_lifes_at_one_and_fifty_times_at_the_default(float pace, float scalePace)
+    {
+        var water = new BoilerWater(FeedWaterQuality.Average, 100f) { Pace = pace };
+        Assert.Equal(scalePace, water.ScalePace, 2);
+        Assert.Equal(350f * water.ScalePace, water.ScalingConcentration, 1);
+    }
+
+    [Fact]
+    public void At_the_default_pace_average_water_shows_scale_in_a_few_hours_and_takes_a_day_to_matter()
+    {
+        const float pace = BoilerWater.DefaultPace;
+        Assert.InRange(LossAfter(FeedWaterQuality.Average, pace, 2f, 4.5f), 0.0095f, 0.0105f);
+        Assert.InRange(LossAfter(FeedWaterQuality.Average, pace, 2f, 22.4f), 0.048f, 0.052f);
+        // The harsh end, bad water worked hard, and the most it can lose.
+        Assert.InRange(LossAfter(FeedWaterQuality.Bad, pace, 4f, 5f), 0.045f, 0.055f);
+        Assert.Equal(BoilerFouling.MostLoss, LossAfter(FeedWaterQuality.Bad, pace, 4f, 100f));
+    }
+
+    [Fact]
+    public void A_washout_every_two_hours_keeps_average_waters_scale_under_a_hundredth()
+    {
+        var fouling = new BoilerFouling();
+        var most = 0f;
+        for (var spell = 0; spell < 200; spell++)
+        {
+            Boil(fouling, FeedWaterQuality.Average, BoilerWater.DefaultPace, 2f, 2f);
+            most = Math.Max(most, fouling.Loss(S282Surface));
+            fouling.Washout();
+        }
+        Assert.InRange(most, 0.008f, 0.01f);
+    }
+
     [Fact]
     public void Drifting_hooked_up_with_the_throttle_shut_wears_the_engine_but_not_in_full_gear_or_with_steam()
     {
