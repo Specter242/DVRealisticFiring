@@ -101,6 +101,20 @@ namespace RealisticFiring.AdapterCheck
                           && Math.Abs(client.Model.CoalMass - host.Model.CoalMass) < .001f
                           && client.LastStoker.Value.Fed == host.LastStoker.Value.Fed,
                         $"host tender amount and stoked fire reach the guest together (modifier {scale})");
+                    // What the guest draws: from the mirrored reading, with no model of its own.
+                    var guestStoker = Stoker(client, engine, relay, consume, reverse, jets);
+                    Net.ClientCheck = () => true;
+                    var guestCoal = client.Model.CoalMass;
+                    var guestTable = client.StokerTableCoal;
+                    guestStoker.Tick(.02f);
+                    var drawnAs = guestStoker.NewShown();
+                    drawnAs.Show(client.LastStoker.Value, client.AirFlowIn, client.Model.FeedMoisture);
+                    Net.ClientCheck = () => false;
+                    check(client.StokerModel == null && drawnAs != guestStoker.Model
+                          && drawnAs.Spec.MaxFeedRate == stoker.Model.Spec.MaxFeedRate
+                          && (client.LastStoker.Value.EjectedRate > 0f) == (drawnAs.LumpShares.Sum() > 0f)
+                          && client.Model.CoalMass == guestCoal && client.StokerTableCoal == guestTable,
+                        $"the guest draws the host's stoked coal ({client.LastStoker.Value.EjectedRate:F2} kg/s) and feeds nothing itself (modifier {scale})");
                     var stoppedCoal = hostCoal.amountReadOut.Value;
                     ApplyPorts(multiplayer, new[] { reverse }, new[] { 0f });
                     stoker.Tick(.02f);

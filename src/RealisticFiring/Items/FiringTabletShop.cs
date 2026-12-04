@@ -16,6 +16,8 @@ namespace RealisticFiring.Items
     [HarmonyPatch(typeof(GlobalShopController), "Awake")]
     internal static class FiringTabletShop
     {
+        private const float ShelfScale = 0.9f;
+
         private static void Prefix(GlobalShopController __instance)
         {
             try
@@ -74,13 +76,10 @@ namespace RealisticFiring.Items
                     copy.name = "RealisticFiring_FiringTablet_ShelfItem";
                     var tag = copy.GetComponent<ScanItemCashRegisterModule>();
                     tag.sellingItemSpec = spec;
-                    var display = copy.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "gadget_clinometer_base");
-                    if (display != null)
-                    {
-                        foreach (var renderer in display.GetComponentsInChildren<Renderer>(true))
-                            renderer.enabled = false;
-                        FiringTabletBody.Build(display).localScale = Vector3.one * 0.42f;
-                    }
+                    ShelfTag.Clear(copy);
+                    var display = FiringTabletBody.ShelfModel(copy.transform);
+                    display.localScale = Vector3.one * ShelfScale;
+                    ShelfTag.Stand(display, FiringTablet.Size.y * ShelfScale, FiringTablet.Thickness * ShelfScale);
                     copy.transform.SetParent(source.transform.parent, false);
                     copy.transform.localPosition = source.transform.localPosition;
                     copy.transform.localRotation = source.transform.localRotation;

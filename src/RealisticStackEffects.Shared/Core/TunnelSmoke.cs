@@ -20,6 +20,27 @@ namespace RealisticStackEffects.Core
         /// </summary>
         public const float HallWindShare = 0.3f;
 
+        /// <summary>
+        /// Smoke that goes in or out at a portal is out of the weather's wind,
+        /// or in it, over about this time, s (<see cref="Shelter"/>).
+        /// </summary>
+        public const float PortalEase = 0.3f;
+
+        /// <summary>
+        /// How sheltered smoke is from the weather's wind (1: wholly, under a
+        /// tunnel's roof; 0: in the open), <paramref name="dt"/> s on from
+        /// <paramref name="was"/>: eased, so nothing snaps at a portal.
+        /// </summary>
+        public static float Shelter(float was, bool underRoof, float dt)
+        {
+            var to = underRoof ? 1f : 0f;
+            var now = to + (was - to) * (float)Math.Exp(-Math.Max(0f, dt) / PortalEase);
+            return Math.Abs(now - to) < 0.01f ? to : now;
+        }
+
+ public static float WindShare(float shear, float shelter) =>
+            shear * (1f - Math.Min(1f, Math.Max(0f, shelter)));
+
         /// <summary>The ceiling jet leaves the plume at this share of its rise under the roof.</summary>
         public const float JetShare = 0.8f;
 

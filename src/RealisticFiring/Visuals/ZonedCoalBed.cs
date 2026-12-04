@@ -22,13 +22,6 @@ namespace RealisticFiring.Visuals
     /// </summary>
     internal sealed partial class ZonedCoalBed : MonoBehaviour
     {
-        // Height of a zone's coal over the stock pile's, per even share of capacity.
-        private const float MinHeightScale = 0.08f;
-        private const float MaxHeightScale = 1.6f;
-
-        // Below this a zone shows as a gap in the bed, in kg.
-        private const float EmptyZoneMass = 0.2f;
-
         // The embers show only where some zone has more heat than this.
         private const float ColdHeat = 0.001f;
 
@@ -112,6 +105,7 @@ namespace RealisticFiring.Visuals
         // raised onto a floor that hides it.
         private Vector3 rest;
         private float floorLift;
+        private float boxLift;
         private string liftReason = "";
         private Vector3 fullScale;
         // The bed's frame under the pivot's parent (x across the car, y up,
@@ -323,8 +317,7 @@ namespace RealisticFiring.Visuals
             {
                 var zone = fire.Zones[i];
                 var coal = zone.Coal;
-                heights[i] = coal < EmptyZoneMass ? 0f : Mathf.Clamp(coal / zoneShare, MinHeightScale, MaxHeightScale);
-                empty[i] = coal < EmptyZoneMass ? 1f : 0f;
+                SetThin(i, coal);
 
                 // Lit coal glows even when burning slowly and brighter as it is
                 // forced. The back draws hardest, but a forced fire lights the
@@ -351,6 +344,8 @@ namespace RealisticFiring.Visuals
                 ash[i] = dirt * (1f - Mathf.Clamp01(coal / (ThinShare * zoneShare)));
                 clinker[i] = Mathf.Clamp01(1.2f * zone.Clinker / (zone.Clinker + coal + 0.1f));
             }
+
+            MeasureScatter();
 
             if (emberRenderer != null)
             {

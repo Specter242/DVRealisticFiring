@@ -385,6 +385,11 @@ namespace RealisticFiring
         [Draw("Fireman status", Tooltip = "Show what the fireman is doing at the top of the screen.")]
         public bool ShowFiremanStatus = true;
 
+        [Draw("Valve text by the crosshair", Tooltip =
+            "Name a valve or control, and what it is doing, when you point at it. Prompts\n" +
+            "for the shovel, rag, and lighter stay. Desktop only.")]
+        public bool ShowValveText = true;
+
         [Draw("Host: require cab instruments", Tooltip =
             "In multiplayer, hide RF's overlay, fireman's orders and status, and aiming\n" +
             "helpers for everyone. Changes apply live. The physical tablet, manual, and\n" +

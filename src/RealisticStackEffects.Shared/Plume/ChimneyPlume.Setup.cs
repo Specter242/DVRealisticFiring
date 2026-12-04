@@ -191,6 +191,7 @@ namespace RealisticStackEffects
             beats = new ExhaustBeatCounter(beatsPerRevolution);
             beatsPerTurn = Mathf.Max(1, beatsPerRevolution);
             pendingBeatCount = 0;
+            surgeWaveCount = 0;
             crankRotation = crank;
             exhaustPressure = pressure;
             totalFlow = total;

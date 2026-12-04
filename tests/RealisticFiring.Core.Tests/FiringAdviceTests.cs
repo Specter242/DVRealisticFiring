@@ -183,7 +183,7 @@ namespace RealisticFiring.Core.Tests;
         oil.BoilerPressure = 20f;
         oil.OilTemperature = 60f;
         oil.BlowerOn = oil.AtomizerOpen = true;
-        Assert.Equal(5, FiringAdvice.ForOil(oil).LightingStep);
+        Assert.Equal(0, FiringAdvice.ForOil(oil).LightingStep);
         Assert.Contains("open the main fire door", FiringAdvice.ForOil(oil).Text);
         oil.FiremanActive = true;
         Assert.Contains("fireman Off", FiringAdvice.ForOil(oil).Text);
@@ -222,6 +222,94 @@ namespace RealisticFiring.Core.Tests;
         Assert.Equal(FiringAdvice.LightingSteps, steps.Count);
         Assert.True(steps.Take(4).All(s => s.Done));
         Assert.True(steps[4].Current);
+    }
+
+    // A running engine, its fire just out, brick and boiler hot (tracker #147).
+    private static OilReading Running => new OilReading
+    {
+        BoilerPressure = 15f, OilTemperature = 60f, GlassLevel = 0.6f, BrickTemperature = 1000f, BlowerOn = true, FiringValve = 0.4f, FeedRate = 0.3f,
+    };
+
+    private static void NoColdStart(OilReading oil)
+    {
+        Assert.False(FiringAdvice.IsCold(oil));
+        var advice = FiringAdvice.ForOil(oil);
+        Assert.Equal(0, advice.LightingStep);
+        Assert.DoesNotContain("Step ", advice.Text);
+        var s = new ChecklistSnapshot { IsOil = true, GlassLevel = oil.GlassLevel, Oil = oil };
+        Assert.NotEqual(ChecklistId.OilColdStart, FiringChecklists.AutoSelect(s));
+        Assert.True(FiringChecklists.Evaluate(s, ChecklistId.OilColdStart).Steps.Skip(1).All(step => step.Done));
+    }
+
+    [Fact]
+    public void AShutAtomizerOnARunningOilFireIsNotAColdStart()
+    {
+        var oil = Running;
+        NoColdStart(oil);
+        Assert.Equal(OilOut.Unburned, FiringAdvice.Out(oil));
+        Assert.Contains("open the atomizer now", FiringAdvice.ForOil(oil).Text);
+        oil.Vapor = 0.5f;
+        Assert.Contains("Shut the firing valve and clear the box", FiringAdvice.ForOil(oil).Text);
+        Assert.DoesNotContain("open the atomizer", FiringAdvice.ForOil(oil).Text);
+        // Reopened over the vapor: it clears first; and with the valve shut, too.
+        oil.AtomizerOpen = true;
+        oil.Atomizing = 2f;
+        Assert.Equal(OilOut.NotClear, FiringAdvice.Out(oil));
+        Assert.Contains("shut the firing valve and blow it out", FiringAdvice.ForOil(oil).Text);
+        oil.FiringValve = oil.FeedRate = 0f;
+        Assert.Contains(": blow it out", FiringAdvice.ForOil(oil).Text);
+        oil.Vapor = 0f;
+        NoColdStart(oil);
+        Assert.Equal(AdviceLevel.Ok, FiringAdvice.ForOil(oil).Level);
+        Assert.Contains("crack the firing valve and she relights", FiringAdvice.ForOil(oil).Text);
+    }
+
+    [Fact]
+    public void AnOilFireShutOffOnPurposeGetsACalmLine()
+    {
+        var oil = Running;
+        oil.FiringValve = oil.FeedRate = 0f;
+        NoColdStart(oil);
+        Assert.Equal(OilOut.ShutOff, FiringAdvice.Out(oil));
+        Assert.Equal(AdviceLevel.Ok, FiringAdvice.ForOil(oil).Level);
+        oil.GlassLevel = 0.1f;
+        Assert.Contains("injector on before you relight", FiringAdvice.ForOil(oil).Text);
+    }
+
+    [Fact]
+    public void ASteamedEngineWithCoolBrickIsRelitWithTheTorch()
+    {
+        var oil = Running;
+        oil.BrickTemperature = 500f;
+        oil.FiringValve = oil.FeedRate = 0f;
+        NoColdStart(oil);
+        var text = FiringAdvice.ForOil(oil).Text;
+        Assert.Contains("burning oiled rag", text);
+        Assert.Contains("atomizer cracked", text);
+        Assert.DoesNotContain("warm", text);
+        Assert.DoesNotContain("steam for the burner", text);
+        oil.OilTemperature = 20f;
+        Assert.Contains("too cold to run", FiringAdvice.ForOil(oil).Text);
+        // Cool brick and little steam: cold again, with the five steps.
+        oil.BoilerPressure = 3f;
+        Assert.Equal(OilOut.Cold, FiringAdvice.Out(oil));
+        Assert.Equal(2, FiringAdvice.ForOil(oil).LightingStep);
+    }
+
+    [Fact]
+    public void HotBrickWithNoSteamOilOrTooMuchDraftSaysSo()
+    {
+        var oil = Running;
+        oil.AtomizerOpen = true;
+        oil.Atomizing = 2f;
+        Assert.Equal(OilOut.BlownOut, FiringAdvice.Out(oil));
+        oil.FeedRate = 0f;
+        Assert.Equal(OilOut.NoOil, FiringAdvice.Out(oil));
+        oil.BoilerPressure = 1f;
+        Assert.Equal(OilOut.NoSteam, FiringAdvice.Out(oil));
+        NoColdStart(oil);
+        oil.FireOn = true;
+        Assert.Equal(OilOut.Lit, FiringAdvice.Out(oil));
     }
 
     // Audit 2026-11-09: the lighting steps came before any look at the glass.

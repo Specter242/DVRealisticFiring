@@ -1,3 +1,4 @@
+using System.Linq;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
@@ -107,6 +108,9 @@ namespace RealisticFiring.Visuals
         private Vector3 bedUp = Vector3.up;
         private Vector3 bedAlong = Vector3.forward;
         private bool culled;
+        private Stoker shown;
+        private float nextShownLook;
+        private const float ShownLookEvery = 2f;
 #if !PUBLIC_RELEASE
         private float nextReport;
 #endif
@@ -295,7 +299,6 @@ namespace RealisticFiring.Visuals
         {
             if (firebox == null || bed == null || !bed.Ready || lumps == null)
                 return;
-            var stoker = firebox.StokerModel;
             if (!(firebox.LastStoker is StokerFlow flow))
                 return;
             if (!draftSet)
@@ -320,8 +323,7 @@ namespace RealisticFiring.Visuals
             var gravity = transform.InverseTransformDirection(Physics.gravity);
             Firelight();
             UpdateTableCoal(plate);
-            // Clients can draw the host's retained pile without a local
-            // feeding model; airborne landing shares remain host-owned.
+            var stoker = firebox.StokerModel ?? Shown(flow);
             if (stoker == null) return;
             var (lumpShare, fineTotal) = Shares(stoker);
             if (seed && fedRate > 0f)
@@ -346,6 +348,20 @@ namespace RealisticFiring.Visuals
                 if (lit)
                     Burn(plate, target);
             }
+        }
+
+        private Stoker Shown(StokerFlow flow)
+        {
+            if (!Net.IsClient)
+                return null;
+            if (shown == null && Time.time >= nextShownLook)
+            {
+                nextShownLook = Time.time + ShownLookEvery;
+                var sim = firebox.Car != null && firebox.Car.SimController != null ? firebox.Car.SimController.SimulationFlow : null;
+                shown = sim?.OrderedSimComps.OfType<RealisticStoker>().FirstOrDefault()?.NewShown();
+            }
+            shown?.Show(flow, firebox.AirFlowIn, firebox.Model.FeedMoisture);
+            return shown;
         }
 
         // The fire's light on the lumps, by how hard it burns.
@@ -608,7 +624,7 @@ namespace RealisticFiring.Visuals
                 column = GrateLayout.Column(zone);
                 var across = (column + Random.value) / GrateLayout.Columns;
                 var along = Mathf.Max((GrateLayout.Row(zone) + Random.value) / GrateLayout.Rows, plateBox.y + AheadOfPlate);
-                return transform.InverseTransformPoint(bed.BedPoint(across, along, bed.ZoneHeight(zone)));
+                return transform.InverseTransformPoint(bed.BedPoint(across, along, Mathf.Max(bed.ZoneHeight(zone), bed.SurfaceHeight(across, along))));
             }
             overArch = true;
             column = 1;

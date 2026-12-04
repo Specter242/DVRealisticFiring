@@ -330,7 +330,7 @@ namespace RealisticFiring
                 ["onShedSteam"] = fire.OnSteamLine,
                 ["steamLinePct"] = oil.SteamLineOpening * 100f,
                 ["flueSootPct"] = fire.FlueSoot * 100f,
-                ["lighting"] = fire.FireOn
+                ["lighting"] = FiringAdvice.Out(reading) != OilOut.Cold
                     ? new List<object>()
                     : FiringAdvice.Steps(reading).Select(step => (object)new Dictionary<string, object>
                     {

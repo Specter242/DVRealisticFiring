@@ -77,6 +77,11 @@ namespace RealisticFiring.Visuals
         private MeshRenderer lumpRenderer;
         private Material material;
         private Texture2D zones;
+        // The same with thin coal scattered (ZonedCoalBed.FillScatter), made when first needed.
+        private Texture2D scatter;
+        private Color[] scatterPixels;
+        // At most this often, in s.
+        private const float ScatterInterval = 0.1f;
         private Mesh mesh;
         private int[] fullTriangles;
         // Where each lump's triangles begin in fullTriangles, and their end.
@@ -285,15 +290,39 @@ namespace RealisticFiring.Visuals
             ApplyQuality();
             if (Time.unscaledTime < nextUploadAt)
                 return;
-            nextUploadAt = Time.unscaledTime + FireboxDetail.For(Main.Settings.FireboxQuality).UploadInterval;
-            for (var i = 0; i < GrateLayout.ZoneCount; i++)
+            // The scatter is far larger than the zones (0.3 ms to fill), and its coal burns slowly.
+            var every = FireboxDetail.For(Main.Settings.FireboxQuality).UploadInterval;
+            nextUploadAt = Time.unscaledTime + (bed.Scattered ? Mathf.Max(every, ScatterInterval) : every);
+            for (var i = 0; !bed.Scattered && i < GrateLayout.ZoneCount; i++)
             {
                 var zone = (GrateZone)i;
                 var texel = GrateLayout.Row(zone) * GrateLayout.Columns + GrateLayout.Column(zone);
                 pixels[texel] = new Color(bed.ZoneHeight(zone), bed.ZoneHeat(zone), bed.ZoneCover(zone), bed.ZoneAsh(zone));
             }
-            zones.SetPixels(pixels);
-            zones.Apply(false);
+            var shown = zones;
+            if (bed.Scattered)
+            {
+                if (scatter == null)
+                {
+                    scatterPixels = new Color[ZonedCoalBed.ScatterAcross * ZonedCoalBed.ScatterAlong];
+                    scatter = new Texture2D(ZonedCoalBed.ScatterAcross, ZonedCoalBed.ScatterAlong, TextureFormat.RGBAHalf, false, true)
+                    {
+                        name = "coal lump scatter",
+                        wrapMode = TextureWrapMode.Clamp,
+                        filterMode = FilterMode.Bilinear,
+                    };
+                }
+                bed.FillScatter(scatterPixels);
+                scatter.SetPixels(scatterPixels);
+                scatter.Apply(false);
+                shown = scatter;
+            }
+            else
+            {
+                zones.SetPixels(pixels);
+                zones.Apply(false);
+            }
+            material.SetTexture(LumpZonesId, shown);
             // The bed's swells and heaps, which the lumps lie on as the bed does.
             if (bed.ReliefTexture != null)
                 material.SetTexture(BedReliefId, bed.ReliefTexture);
@@ -301,7 +330,7 @@ namespace RealisticFiring.Visuals
             material.SetFloat(GlowStrengthId, GlowStrength);
             // The continuous layers follow this same surface and heat,
             // with their own depth below it.
-            bed.SetLumpSurface(zones, UnderDrop, upPerUnit, material.GetTexture(NoiseId));
+            bed.SetLumpSurface(shown, UnderDrop, upPerUnit, material.GetTexture(NoiseId));
         }
 
         private void OnDestroy()
@@ -312,6 +341,8 @@ namespace RealisticFiring.Visuals
                 Destroy(material);
             if (zones != null)
                 Destroy(zones);
+            if (scatter != null)
+                Destroy(scatter);
             if (mesh != null)
                 Destroy(mesh);
         }

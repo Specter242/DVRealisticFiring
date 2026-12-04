@@ -372,10 +372,14 @@ namespace RealisticStackEffects.Core.Tests;
         // A hard beat's head, 0.05 s out and already 0.9 m up: by its age barely formed.
         var byAge = cloud.Left(0.05f, 3.6f, 3f, 1f);
         var sheath = SteamCloud.Sheath(0.9f, 0.6f, 3f);
-        Assert.Equal(0.5f, sheath, 3);
+        // Half way to the layers' meeting, the ring from the rim is three
+        // quarters of the jet's cross-section.
+        Assert.Equal(0.75f, sheath, 3);
 
         Assert.True(byAge < 0.3f, $"by age {byAge}");
-        Assert.Equal(0.5f, cloud.Left(0.05f, 3.6f, 3f, 1f, sheath), 3);
+        Assert.Equal(0.75f, cloud.Left(0.05f, 3.6f, 3f, 1f, sheath), 3);
+        // Low down it grows twice as fast as the height.
+        Assert.InRange(SteamCloud.Sheath(0.18f, 0.6f, 3f), 0.19f, 0.2f);
         // Formed across by three bore diameters up; none in the stack.
         Assert.Equal(1f, SteamCloud.Sheath(1.8f, 0.6f, 3f), 3);
         Assert.Equal(0f, SteamCloud.Sheath(-0.2f, 0.6f, 3f), 3);

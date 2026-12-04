@@ -97,11 +97,14 @@ namespace RealisticFiringFX
             // six ways (fx/textures/make_rolling_steam.py). The mod picks
             // each particle's puff and frame (its second custom data).
             puff.SetFloat("_SixWay", 1f);
-            puff.SetTexture("_LightA", ImportFlipbook("smoke_roll_a.png", data: true));
-            puff.SetTexture("_LightB", ImportFlipbook("smoke_roll_b.png", data: true));
+            // Two families of eight puffs: the steam's round ones, then coal
+            // smoke's ragged ones (make_rolling_steam.py --combine).
+            puff.SetTexture("_LightA", ImportFlipbook("smoke_puffs_a.png", data: true));
+            puff.SetTexture("_LightB", ImportFlipbook("smoke_puffs_b.png", data: true));
             puff.SetFloat("_SixColumns", 16f);
-            puff.SetFloat("_SixRows", 16f);
+            puff.SetFloat("_SixRows", 32f);
             puff.SetFloat("_SixFrames", 32f);
+            puff.SetFloat("_SixFamilies", 2f);
             // As a particle thins it turns to a wisp: the wisp flipbook above,
             // as the plume drew before its puffs rolled.
             puff.SetFloat("_Wisps", 1f);
@@ -239,6 +242,8 @@ namespace RealisticFiringFX
             importer.mipmapEnabled = true;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.textureCompression = TextureImporterCompression.CompressedHQ;
+            // The puffs' two families are 4096 tall: kept whole.
+            importer.maxTextureSize = 4096;
             importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
         }

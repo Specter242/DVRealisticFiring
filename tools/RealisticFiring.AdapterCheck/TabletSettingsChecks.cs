@@ -51,7 +51,7 @@ namespace RealisticFiring.AdapterCheck
             ("Stoker cab", new[] { "ShowStokerJetValves" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),
             ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume" }),
-            ("On screen", new[] { "ShowOverlay", "ShowFiremanStatus", "HostHidesHud" }),
+            ("On screen", new[] { "ShowOverlay", "ShowFiremanStatus", "ShowValveText", "HostHidesHud" }),
             ("Keys", new[] { "OpenSettingsKey", "HandPumpKey", "ShakeGrateKey", "ToggleOverlayKey", "FiremanKey", "ShowControlsKey",
                 "FiremanOffKey", "FiremanKeepAliveKey", "FiremanShuntingKey", "FiremanRoadKey", "FiremanNextKey",
                 "FiremanHeavyAheadKey", "FiremanEasingOffKey" }),
@@ -83,6 +83,19 @@ namespace RealisticFiring.AdapterCheck
             check(drawn.Select(d => d.Field.Name).SequenceEqual(expected),
                 $"a settings list shows the window's rows in its order and nothing else ({drawn.Count} rows; no one-time action, developer setting, or saved state)"
                 + (drawn.Select(d => d.Field.Name).SequenceEqual(expected) ? "" : ": " + string.Join(", ", drawn.Select(d => d.Field.Name))));
+            // The valves' text under the crosshair: each player's own, on as it comes, and read each frame.
+            var text = new Settings();
+            var asked = 0;
+            string Reading() { asked++; return "Atomizer: 40 %"; }
+            var shownOn = text.ShowValveText && Visuals.HoverName.Shown(text, Reading, "Atomizer") == "Atomizer: 40 %"
+                     && Visuals.HoverName.Shown(text, null, "Blower line valve") == "Blower line valve";
+            text.ShowValveText = false;
+            asked = 0;
+            var shownOff = Visuals.HoverName.Shown(text, Reading, "Atomizer") == null
+                      && Visuals.HoverName.Shown(text, null, "Blower line valve") == null && asked == 0;
+            text.ShowValveText = true;
+            check(shownOn && shownOff && Visuals.HoverName.Shown(text, null, "Blower line valve") == "Blower line valve",
+                "Valve text by the crosshair is on as it comes; off, no valve or control shows its text, and on again it does at once");
             var headings = drawn.Where(d => d.Heading != null).Select(d => (d.Heading, d.Field.Name)).ToList();
             check(headings.SequenceEqual(Layout.Select(t => (t.Heading, t.Fields[0]))),
                 "each of the window's tabs heads its rows: " + string.Join(", ", headings.Select(h => h.Heading)));

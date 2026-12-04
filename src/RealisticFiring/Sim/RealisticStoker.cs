@@ -401,12 +401,30 @@ namespace RealisticFiring.Sim
 
         private void Build()
         {
+            stoker = NewModel();
+            RestoreHandling();
+        }
+
+        /// <summary>
+        /// A stoker like this one, to draw a guest's from the host's reading
+        /// (<see cref="Stoker.Show"/>): never ticked, so it feeds no coal, and
+        /// apart from the model, so the mirrored table stands.
+        /// </summary>
+        internal Stoker NewShown()
+        {
+            if (!resolved && car != null)
+                Resolve();
+            return firebox != null ? NewModel() : null;
+        }
+
+        private Stoker NewModel()
+        {
             var parameters = firebox != null
                 ? firebox.Model.Parameters
                 : new FireboxParameters(Mathf.Max(1f, fireboxCoalCapacity.Value), FallbackBurnTime);
             var habits = firebox != null ? firebox.Character : null;
             var typical = new StokerSpec(parameters, 1f);
-            stoker = new Stoker(new StokerSpec(parameters, maxTransferRate / coalMultiplier)
+            return new Stoker(new StokerSpec(parameters, maxTransferRate / coalMultiplier)
             {
                 // This loco's stoker: whether its back corners run short, and
                 // which side its screw sends the lumps.
@@ -419,7 +437,6 @@ namespace RealisticFiring.Sim
                 FullSpeedPressure = Mathf.Max(MinWorkingPressure + 0.1f, fullSpeedPressure),
                 EngineSmoothTime = Mathf.Max(0.1f, smoothTime),
             }, parameters);
-            RestoreHandling();
         }
     }
 }

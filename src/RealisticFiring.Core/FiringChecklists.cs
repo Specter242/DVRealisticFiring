@@ -321,7 +321,7 @@ namespace RealisticFiring.Core
             var injectorPriming = state.InjectorPriming || state.InjectorState == InjectorState.Priming;
             if (state.IsOil)
             {
-                if (!state.FireOn)
+                if (!state.FireOn && FiringAdvice.IsCold(state.Oil))
                     return ChecklistId.OilColdStart;
                 if (state.GlassLevel < FiringAdvice.LowGlass || injectorTrouble || injectorPriming)
                     return ChecklistId.InjectorsAndWater;
@@ -465,6 +465,7 @@ namespace RealisticFiring.Core
                 oil.GlassLevel = s.GlassLevel;
             var waterOk = s.GlassLevel >= FiringAdvice.LowGlass;
             var oilSteps = FiringAdvice.Steps(oil);
+            var started = !s.FireOn && !FiringAdvice.IsCold(oil);
 
             var raw = new List<(string title, string how, bool done)>(oilSteps.Count + 1)
             {
@@ -473,9 +474,10 @@ namespace RealisticFiring.Core
             for (var i = 0; i < oilSteps.Count; i++)
             {
                 var step = oilSteps[i];
-                // FiringAdvice.Steps marks step 5 false while unlit; once lit all lighting steps are done.
-                var stepDone = s.FireOn || step.Done;
-                raw.Add((step.Title, step.How, stepDone));
+                // FiringAdvice.Steps marks step 5 false while unlit; once lit all lighting steps are done,
+                // and stay so with the fire out until the engine is cold again.
+                var stepDone = s.FireOn || started || step.Done;
+                raw.Add((step.Title, started ? "done; the fire's out since: the next step says how to relight it" : step.How, stepDone));
             }
             return BuildSteps(raw);
         }

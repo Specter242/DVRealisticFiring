@@ -12,7 +12,8 @@ namespace RealisticFiring.Items
     /// <summary>
     /// Sells the firing checklists beside the stock clinometer in gadget shops
     /// (always available, including alongside the Comms Tablet). The shelf
-    /// shows a small copy of the booklet lying where the card lay, cover up.
+    /// shows a copy of the booklet leaning back on it, and none of the
+    /// clinometer's models (<see cref="ShelfTag"/>).
     /// </summary>
     [HarmonyPatch(typeof(GlobalShopController), "Awake")]
     internal static class ChecklistBookletShop
@@ -25,8 +26,8 @@ namespace RealisticFiring.Items
         /// Tablet is not installed.
         /// </summary>
         internal static readonly Vector3 ShelfOffset = new Vector3(0.20f, 0f, 0f);
-        /// <summary>The shelf copy: the booklet at the size the card had there, its thickness along the display's Z.</summary>
-        internal static readonly Vector3 ShelfSize = new Vector3(0.15f, 0.15f / PaperBooklet.PageWidth * PaperBooklet.PageHeight, 0.008f) * 0.65f;
+        /// <summary>The shelf copy: the booklet's width, height, and thickness.</summary>
+        internal static readonly Vector3 ShelfSize = new Vector3(0.15f, 0.15f / PaperBooklet.PageWidth * PaperBooklet.PageHeight, 0.008f) * 0.9f;
         private static Material shelfMaterial;
 
         private static void Prefix(GlobalShopController __instance)
@@ -80,13 +81,8 @@ namespace RealisticFiring.Items
                     copy.name = "RealisticFiring_ChecklistBooklet_ShelfItem";
                     var tag = copy.GetComponent<ScanItemCashRegisterModule>();
                     tag.sellingItemSpec = spec;
-                    var display = copy.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "gadget_clinometer_base");
-                    if (display != null)
-                    {
-                        foreach (var renderer in display.GetComponentsInChildren<Renderer>(true))
-                            renderer.enabled = false;
-                        ShelfCopy(display, BookletAssets.Checklists.Pages?[0]);
-                    }
+                    ShelfTag.Clear(copy);
+                    ShelfTag.Stand(ShelfCopy(copy.transform, BookletAssets.Checklists.Pages?[0]), ShelfSize.y, ShelfSize.z);
                     copy.transform.SetParent(source.transform.parent, false);
                     copy.transform.localPosition = source.transform.localPosition + source.transform.localRotation * ShelfOffset;
                     copy.transform.localRotation = source.transform.localRotation;
@@ -108,24 +104,24 @@ namespace RealisticFiring.Items
             }
         }
 
-        /// <summary>
-        /// A thin box the booklet's size in the clinometer display's XY plane,
-        /// where the card lay. The display's Z is up on the shelf (read in game),
-        /// so the box lies flat, cover up; both large faces show the cover.
-        /// </summary>
-        private static void ShelfCopy(Transform display, Texture cover)
+        /// <summary>A thin box the booklet's size, its cover upright on the -z face.</summary>
+        private static Transform ShelfCopy(Transform tag, Texture cover)
         {
             var copy = GameObject.CreatePrimitive(PrimitiveType.Cube);
             copy.name = "[firing checklists on the shelf]";
             Object.Destroy(copy.GetComponent<Collider>());
-            copy.transform.SetParent(display, false);
+            copy.transform.SetParent(tag, false);
             copy.transform.localScale = ShelfSize;
             if (shelfMaterial == null)
             {
                 shelfMaterial = new Material(Shader.Find("Standard")) { name = "RealisticFiring_ChecklistsShelf", mainTexture = cover };
+                // The cube's -z face, the shopper's, maps its texture upside down.
+                shelfMaterial.mainTextureScale = new Vector2(-1f, -1f);
+                shelfMaterial.mainTextureOffset = Vector2.one;
                 shelfMaterial.SetFloat("_Glossiness", 0.15f);
             }
             copy.GetComponent<MeshRenderer>().sharedMaterial = shelfMaterial;
+            return copy.transform;
         }
     }
 

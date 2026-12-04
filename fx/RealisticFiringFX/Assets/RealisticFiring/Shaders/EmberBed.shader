@@ -91,7 +91,8 @@ Shader "RealisticFiring/EmberBed"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                half heat = i.color.r;
+                float4 state = tex2D(_LumpZones, i.uv);
+                half heat = _UnderLumps > 0.5 ? state.g : i.color.r;
                 half ash = i.color.b;
                 float2 uv = i.uv * _Tiling * 1.7;
                 half hot = tex2D(_CoalTex, uv).r;
@@ -116,7 +117,12 @@ Shader "RealisticFiring/EmberBed"
                 c *= _GlowStrength * lerp(0.6 + 0.4 * heat * heat, 1.0, _UnderLumps) * (1.0 + 0.5 * _Pulse);
                 // Nothing glows where nothing burns: a dead zone is black, while
                 // a slow fire (heat 0.2 and up) keeps its full glow.
+                // Under the lumps, thin coal is scattered at a
+                // finer grain than this mesh: where it lies is read for each
+                // pixel, and its edge broken up, not lit a triangle at a time.
                 c *= saturate(heat * 20.0);
+                if (_UnderLumps > 0.5)
+                    c *= smoothstep(0.0, 1.0, state.r * 17.5 - 0.2 + 0.4 * (fine - 0.5));
                 fixed4 col = fixed4(FireExposed(c), 1.0);
                 UNITY_APPLY_FOG(i.fogCoord, col);
                 return col;

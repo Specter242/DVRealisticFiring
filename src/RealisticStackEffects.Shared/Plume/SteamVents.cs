@@ -137,6 +137,8 @@ namespace RealisticStackEffects
             public float Travel;
             public float Mass;
             public float Ambient;
+            // How far it is out of the weather's wind, in a tunnel (TunnelSmoke.Shelter).
+            public float Shelter;
             public float Hard;
             public float Share;
             public int Early;
@@ -212,12 +214,13 @@ namespace RealisticStackEffects
         /// <summary>
         /// A frame: new parcels from every source that blows, and every
         /// parcel moved, mixed, and drawn. <paramref name="wind"/> is the
-        /// air's velocity and <paramref name="carVelocity"/> the engine's,
+        /// air's velocity, <paramref name="weather"/> the weather's part of
+        /// it (none in a tunnel), and <paramref name="carVelocity"/> the engine's,
         /// in the world; <paramref name="share"/> the share of parcels drawn
         /// at the player's smoke quality; <paramref name="look"/> the test
         /// bed's.
         /// </summary>
-        public void Step(float dt, Vector3 wind, Vector3 carVelocity, PlumeAir air, float share, PlumeLook look, TunnelRoof roof = null,
+        public void Step(float dt, Vector3 wind, Vector3 weather, Vector3 carVelocity, PlumeAir air, float share, PlumeLook look, TunnelRoof roof = null,
             PlumeAloft plume = null, Vector3? eye = null, Vector3 lip = default)
         {
             if (Drawn == null || dt <= 0f)
@@ -228,8 +231,6 @@ namespace RealisticStackEffects
             var load = count / (Budget * Mathf.Clamp(share, 0.25f, 1f));
             var throttle = Mathf.Lerp(1f, 0.25f, Mathf.InverseLerp(0.6f, 1f, load));
             var mixing = Mathf.Max(0f, look.VentMixing);
-            var past = wind - carVelocity;
-            var airSpeed = new Vector2(wind.x, wind.z).magnitude;
             foreach (var source in sources)
             {
                 if (source.Anchor == null)
@@ -257,8 +258,14 @@ namespace RealisticStackEffects
                 source.Due += rate * dt;
                 var emitted = (int)source.Due;
                 source.Due -= emitted;
+                if (emitted == 0)
+                    continue;
+                // From a nozzle in a tunnel, none of the weather's wind.
+                var anchor = source.Anchor.position;
+                var shelter = roof != null && roof.InBore(space != null ? space.InverseTransformPoint(anchor) : anchor) ? 1f : 0f;
+                var past = wind - weather * shelter - carVelocity;
                 for (var i = 0; i < emitted && count < MostParcels; i++)
-                    Emit(source, mass, bore, cloud, past, carVelocity, dt * (i + UnityEngine.Random.value) / emitted, dt, space, strength, early);
+                    Emit(source, mass, bore, cloud, past, shelter, carVelocity, dt * (i + UnityEngine.Random.value) / emitted, dt, space, strength, early);
             }
 
             roofed = 0;
@@ -299,7 +306,7 @@ namespace RealisticStackEffects
                 // out and back, each parcel and its particle cost as much
                 // again as its working out.
                 ref var parcel = ref parcels[i];
-                if (!Advance(ref parcel, dt, wind, carVelocity, airSpeed, air, mixing, look, space, ground, roof, out buffer[kept]))
+                if (!Advance(ref parcel, dt, wind, weather, carVelocity, air, mixing, look, space, ground, roof, out buffer[kept]))
                     continue;
                 // Before the plume or after it: placed as it leaves, then
                 // looked at again every eighth pass.
@@ -426,7 +433,7 @@ namespace RealisticStackEffects
             return nearest < float.MaxValue && PlumeOrder.Behind(was, depth, plumeDepth);
         }
 
-        private void Emit(Source source, float mass, float bore, SteamCloud cloud, Vector3 past, Vector3 carVelocity, float lead, float dt,
+        private void Emit(Source source, float mass, float bore, SteamCloud cloud, Vector3 past, float shelter, Vector3 carVelocity, float lead, float dt,
             Transform space, float strength, int early)
         {
             if (count >= parcels.Length)
@@ -466,18 +473,23 @@ namespace RealisticStackEffects
                 Hard = 0.6f * Mathf.Clamp01(strength * Mathf.InverseLerp(10f, VentSpec.Sonic, source.Spec.Speed)),
                 Seed = (uint)UnityEngine.Random.Range(int.MinValue, int.MaxValue),
                 Cloud = cloud,
+                Shelter = shelter,
             };
             parcels[count++] = parcel;
         }
 
         // A parcel a frame on, and as it is drawn; false once it is gone.
-        private bool Advance(ref Parcel parcel, float dt, Vector3 wind, Vector3 carVelocity, float airSpeed, PlumeAir air, float mixing, PlumeLook look,
+        private bool Advance(ref Parcel parcel, float dt, Vector3 wind, Vector3 weather, Vector3 carVelocity, PlumeAir air, float mixing, PlumeLook look,
             Transform space, float ground, TunnelRoof roof, out ParticleSystem.Particle particle)
         {
             particle = default;
             parcel.Age += dt;
             if (parcel.Age > LongestLife)
                 return false;
+            // In a tunnel no weather's wind blows, changing over at a portal.
+            parcel.Shelter = TunnelSmoke.Shelter(parcel.Shelter, roof != null && roof.InBore(parcel.Position), dt);
+            wind -= weather * parcel.Shelter;
+            var airSpeed = new Vector2(wind.x, wind.z).magnitude;
             // Mixed as the jet's axis is at its age; gone its own share of the way.
             var axis = VentSteam.Travel(parcel.Age, parcel.Speed, parcel.Bore);
             var travel = parcel.Share * axis;

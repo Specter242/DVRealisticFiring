@@ -52,6 +52,9 @@ namespace RealisticFiring.Visuals
         private bool originBound;
         private Vector3 chimneyLocal = DefaultChimneyLocal;
         private bool chimneyResolved;
+        // The tunnel it goes through (halls are the chimney plume's own).
+        private readonly TunnelRoof roof = new TunnelRoof(halls: false);
+        private const float LongestLife = 8f;
 
         private static Material fallbackMaterial;
 
@@ -153,7 +156,7 @@ namespace RealisticFiring.Visuals
             main.loop = true;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
             main.maxParticles = MaxParticles;
-            main.startLifetime = new ParticleSystem.MinMaxCurve(5f, 8f);
+            main.startLifetime = new ParticleSystem.MinMaxCurve(5f, LongestLife);
             main.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.42f);
             main.startSpeed = new ParticleSystem.MinMaxCurve(0.65f, 1.0f);
             main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
@@ -252,12 +255,16 @@ namespace RealisticFiring.Visuals
             var count = smoke.GetParticles(buffer);
             if (count <= 0)
                 return;
-            var targetVel = PlumeWeather.Wind + Vector3.up * 0.95f;
+            // The weather's wind, but none of it in a tunnel (tracker #144).
+            roof.Follow(rig.Car, smoke.transform.position, smoke, LongestLife);
+            var rise = Vector3.up * 0.95f;
+            var wind = PlumeWeather.Wind;
             var drag = 1f - Mathf.Exp(-dt * 1.1f);
             for (var i = 0; i < count; i++)
             {
                 var vel = buffer[i].velocity;
-                buffer[i].velocity = Vector3.Lerp(vel, targetVel, drag);
+                var target = roof.InBore(buffer[i].position) ? rise : wind + rise;
+                buffer[i].velocity = Vector3.Lerp(vel, target, drag);
             }
             smoke.SetParticles(buffer, count);
         }

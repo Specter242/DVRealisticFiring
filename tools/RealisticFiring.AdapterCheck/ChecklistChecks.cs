@@ -70,6 +70,23 @@ namespace RealisticFiring.AdapterCheck
                   && ChecklistBookletShop.ShelfSource == "Clinometer",
                 $"the checklists' shelf copy ({ChecklistBookletShop.ShelfSize.x:F3} m wide) stands {ChecklistBookletShop.ShelfOffset.magnitude:F2} m from the clinometer, tags and colliders apart");
 
+            // The shelf tags the mod copies: their own texts pick out the price plate, and a tag left unplaced is seen.
+            var spawn = AccessTools.Method(typeof(DV.Shops.ShopShelves), nameof(DV.Shops.ShopShelves.SpawnShopItems));
+            check(AccessTools.Field(typeof(DV.Shops.ScanItemCashRegisterModule), "itemNameText")?.FieldType.Name == "TextMeshPro"
+                  && AccessTools.Field(typeof(DV.Shops.ScanItemCashRegisterModule), "itemPriceText")?.FieldType.Name == "TextMeshPro"
+                  && spawn != null && spawn.ReturnType == typeof(bool)
+                  && spawn.GetParameters().Any(p => p.Name == "shop" && p.ParameterType.Name == "Shop"),
+                "a shelf tag's name and price texts, which tell its price plate from its models, and the shelves' placing of the tags are as the shelf copies need");
+            check(new[] { typeof(ChecklistBookletShop), typeof(FiringTabletShop) }.All(shop => new[] { "Clear", "Stand" }.All(step =>
+                    PatchProcessor.GetOriginalInstructions(AccessTools.Method(shop, "Postfix")).Any(i =>
+                        i.operand is System.Reflection.MethodBase m && m.DeclaringType == typeof(ShelfTag) && m.Name == step))),
+                "neither the checklists' shelf copy nor the firing tablet's keeps the clinometer's models");
+
+            // The feed pump's hover text leaves out its make; the status log keeps it.
+            bool NamesPump(string method) => PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(FeedPumpCab), method))
+                .Any(i => i.operand is System.Reflection.MethodBase m && m.Name == "get_PumpName");
+            check(!NamesPump("Hover") && NamesPump("Status"), "the feed pump's make is in the status log and not in its hover text");
+
             // Dual-injector isolation in ChecklistReader: water on right + steam on left must NOT tick water+prime together.
             CheckDualInjectorReader(check);
 

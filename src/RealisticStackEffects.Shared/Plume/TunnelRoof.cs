@@ -42,7 +42,9 @@ namespace RealisticStackEffects
         private const float Spacing = 2f;
         private const float AlongReach = 0.75f * Spacing;
         private const float AcrossReach = TunnelSmoke.HalfWidth + 3f;
-        // The samples are filed by this size of square, m, at least the reach across.
+        // The samples are filed by this size of square, m, at least the reach
+        // across, each in its own square and the eight round it, so a spot
+        // looks in its own only.
         private const float Cell = 6f;
         private const int MostSamples = 4096;
         // A ceiling higher than this over the rail is no tunnel's, m.
@@ -70,6 +72,23 @@ namespace RealisticStackEffects
         private Vector3 lastPoint;
         private bool sampled;
 
+        // How far the tunnel's roof over the stack runs on along the track
+        // each way, m, looked for this far at most.
+        private const float RunLook = 120f;
+        private float runAhead, runBehind;
+        // The run is sampled again each time the stack has gone this far, m,
+        // and standing, as often as this, s, so its samples are not forgotten.
+        private const float RunStep = 10f;
+        private const float RunEvery = 20f;
+        private Vector3 runFrom;
+        private float runAt = float.NegativeInfinity;
+        private RailTrack runTrack;
+
+        private readonly bool findsHalls;
+
+        /// <param name="halls">Whether to look for halls' roofs too (<see cref="FindsHalls"/>).</param>
+        public TunnelRoof(bool halls = true) => findsHalls = halls;
+
         /// <summary>The roof over the stack now, or null in the open.</summary>
         public Sample? OverStack { get; private set; }
 
@@ -89,11 +108,15 @@ namespace RealisticStackEffects
             if (hall != null && now - hall.Time > keep)
                 hall = null;
             var point = ChimneyPlume.SimulationPoint(space, stack);
-            if (sampled && Flat(point - lastPoint).sqrMagnitude < Spacing * Spacing)
+            var moved = !sampled || Flat(point - lastPoint).sqrMagnitude >= Spacing * Spacing;
+            if (!moved && !(OverStack is Sample stood && !stood.Hall && now - runAt > RunEvery))
                 return;
-            sampled = true;
-            lastPoint = point;
-            OverStack = null;
+            if (moved)
+            {
+                sampled = true;
+                lastPoint = point;
+                OverStack = null;
+            }
             if (lastHall != null && now - lastHall.Time > keep)
                 lastHall = null;
 
@@ -108,7 +131,7 @@ namespace RealisticStackEffects
             var height = bogie.track.SampleCeilingHeight(span);
             if (!(height > 0f && height < HighestRoof))
             {
-                if (FindsHalls)
+                if (moved && FindsHalls && findsHalls)
                     FollowHall(stack, rail, forward, space, now);
                 return;
             }
@@ -125,8 +148,96 @@ namespace RealisticStackEffects
                 Height = height,
                 Time = now,
             };
-            Add(sample);
-            OverStack = sample;
+            if (moved)
+            {
+                Add(sample);
+                OverStack = sample;
+                runAhead = Run(bogie.track, span, 1f);
+                runBehind = Run(bogie.track, span, -1f);
+            }
+            if (bogie.track == runTrack && now - runAt <= RunEvery && Flat(point - runFrom).sqrMagnitude < RunStep * RunStep)
+                return;
+            runTrack = bogie.track;
+            runAt = now;
+            runFrom = point;
+            SampleRun(bogie.track, span, forward, space, now);
+        }
+
+        // The roof along the run, where no sample is yet; those that are, kept.
+        private void SampleRun(RailTrack track, float span, Vector3 forward, ParticleSystem space, float now)
+        {
+            var points = track.GetKinkedPointSet().points;
+            if (points == null || points.Length < 2)
+                return;
+            var from = span - runBehind;
+            var to = span + runAhead;
+            var i = 0;
+            for (var at = from; at <= to; at += Spacing)
+            {
+                while (i < points.Length - 2 && points[i + 1].span < at)
+                    i++;
+                var a = (Vector3)points[i].position;
+                var b = (Vector3)points[i + 1].position;
+                var length = (float)(points[i + 1].span - points[i].span);
+                var rail = Vector3.Lerp(a, b, length > 0f ? (at - (float)points[i].span) / length : 0f) + WorldMover.currentMove;
+                var height = track.SampleCeilingHeight(at);
+                var way = Flat(Direction(space, b - a)).normalized;
+                if (!(height > 0f && height < HighestRoof) || way.sqrMagnitude < 0.5f)
+                    continue;
+                // The same way along as the stack's own samples.
+                if (Vector3.Dot(way, Flat(Direction(space, forward))) < 0f)
+                    way = -way;
+                var roof = ChimneyPlume.SimulationPoint(space, rail + Vector3.up * height);
+                var there = Find(roof, 0.5f * Spacing);
+                if (there >= 0)
+                {
+                    ring[there].Time = now;
+                    continue;
+                }
+                Add(new Sample { Point = roof, Along = way, Across = Vector3.Cross(Vector3.up, way), Height = height, Time = now });
+            }
+        }
+
+        // How far a tunnel's roof runs on from a spot on the track, m: to the
+        // portal, the track's end, or as far as is looked.
+        private static float Run(RailTrack track, float span, float way)
+        {
+            var end = (float)track.GetKinkedPointSet().span;
+            var run = 0f;
+            while (run < RunLook)
+            {
+                var at = span + way * (run + Spacing);
+                if (at < 0f || at > end)
+                    break;
+                var height = track.SampleCeilingHeight(at);
+                if (!(height > 0f && height < HighestRoof))
+                    break;
+                run += Spacing;
+            }
+            return run;
+        }
+
+        /// <summary>
+        /// Whether a spot in the smoke's space is inside a tunnel (not a
+        /// hall): under a sample, or where the roof over the stack runs on,
+        /// which the stack itself has not been (or was long ago).
+        /// </summary>
+        public bool InBore(Vector3 position)
+        {
+            if (TryFind(position, out var roof))
+                return !roof.Hall;
+            return RunsOver(position);
+        }
+
+        /// <summary>Whether the tunnel's roof over the stack runs on over a spot no sample was found for.</summary>
+        public bool RunsOver(Vector3 position)
+        {
+            if (!(OverStack is Sample over) || over.Hall)
+                return false;
+            var offset = position - over.Point;
+            var along = Vector3.Dot(offset, over.Along);
+            return along <= runAhead + AlongReach && along >= -runBehind - AlongReach
+                   && Mathf.Abs(Vector3.Dot(offset, over.Across)) <= AcrossReach;
         }
 
         // Under a building the game keeps no ceiling for: the roof over the
@@ -215,29 +326,35 @@ namespace RealisticStackEffects
         {
             if (FindsHalls && (FindHall(hall, position, out roof) || FindHall(lastHall, position, out roof)))
                 return true;
-            roof = default;
+            var found = Find(position, AlongReach);
+            roof = found >= 0 ? ring[found] : default;
+            return found >= 0;
+        }
+
+        // The nearest sample along the track to a spot, within this far along it, or -1.
+        private int Find(Vector3 position, float reach)
+        {
             if (count == 0)
-                return false;
-            var x = Mathf.FloorToInt(position.x / Cell);
-            var z = Mathf.FloorToInt(position.z / Cell);
+                return -1;
+            if (!cells.TryGetValue(KeyOf(position), out var list))
+                return -1;
+            var found = -1;
             var best = float.PositiveInfinity;
-            for (var dx = -1; dx <= 1; dx++)
-            for (var dz = -1; dz <= 1; dz++)
+            for (var i = 0; i < list.Count; i++)
             {
-                if (!cells.TryGetValue(Key(x + dx, z + dz), out var list))
+                var index = list[i];
+                ref var sample = ref ring[index];
+                var x = position.x - sample.Point.x;
+                var y = position.y - sample.Point.y;
+                var z = position.z - sample.Point.z;
+                var along = Mathf.Abs(x * sample.Along.x + y * sample.Along.y + z * sample.Along.z);
+                if (along > reach || along >= best
+                    || Mathf.Abs(x * sample.Across.x + y * sample.Across.y + z * sample.Across.z) > AcrossReach)
                     continue;
-                foreach (var index in list)
-                {
-                    var sample = ring[index];
-                    var offset = position - sample.Point;
-                    var along = Mathf.Abs(Vector3.Dot(offset, sample.Along));
-                    if (along > AlongReach || along >= best || Mathf.Abs(Vector3.Dot(offset, sample.Across)) > AcrossReach)
-                        continue;
-                    best = along;
-                    roof = sample;
-                }
+                best = along;
+                found = index;
             }
-            return best < float.PositiveInfinity;
+            return found;
         }
 
         private void Add(Sample sample)
@@ -247,17 +364,28 @@ namespace RealisticStackEffects
             var index = (oldest + count) % MostSamples;
             ring[index] = sample;
             count++;
-            var key = KeyOf(sample.Point);
-            if (!cells.TryGetValue(key, out var list))
-                cells[key] = list = new List<int>(4);
-            list.Add(index);
+            var x = Mathf.FloorToInt(sample.Point.x / Cell);
+            var z = Mathf.FloorToInt(sample.Point.z / Cell);
+            for (var dx = -1; dx <= 1; dx++)
+            for (var dz = -1; dz <= 1; dz++)
+            {
+                var key = Key(x + dx, z + dz);
+                if (!cells.TryGetValue(key, out var list))
+                    cells[key] = list = new List<int>(12);
+                list.Add(index);
+            }
         }
 
         private void Drop()
         {
-            var key = KeyOf(ring[oldest].Point);
-            if (cells.TryGetValue(key, out var list))
+            var x = Mathf.FloorToInt(ring[oldest].Point.x / Cell);
+            var z = Mathf.FloorToInt(ring[oldest].Point.z / Cell);
+            for (var dx = -1; dx <= 1; dx++)
+            for (var dz = -1; dz <= 1; dz++)
             {
+                var key = Key(x + dx, z + dz);
+                if (!cells.TryGetValue(key, out var list))
+                    continue;
                 list.Remove(oldest);
                 if (list.Count == 0)
                     cells.Remove(key);

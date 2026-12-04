@@ -94,8 +94,20 @@ namespace RealisticFiring.Sim
         /// </summary>
         internal static System.Func<TrainCar, SteamExhaust, float> HouseLineOf =
             (car, exhaust) => exhaust != null ? Shed.ShedConnections.BlowerLine(exhaust) : 0f;
+
+        /// <summary>Whether a stand's blower line reaches the car's connection (checks outside the game set it).</summary>
+        internal static System.Func<TrainCar, bool> StandReachesOf = Shed.ShedConnections.StandReaches;
+
+        /// <summary>The car's exhaust, whose connection the blower line goes in (checks outside the game set it).</summary>
+        internal static System.Func<TrainCar, SteamExhaust> ExhaustOf =
+            car => FlowOf(car)?.OrderedSimComps.OfType<SteamExhaust>().FirstOrDefault();
+
+        private static SimulationFlow FlowOf(TrainCar car) =>
+            car != null && car.SimController != null ? car.SimController.SimulationFlow : null;
+
         private ReciprocatingSteamEngine engine;
         private SteamExhaust exhaustSim;
+        private bool found;
         private bool resolved;
         private bool restored;
 
@@ -213,6 +225,16 @@ namespace RealisticFiring.Sim
         /// <summary>How far a roundhouse stand's valve is open to the burner through its blower line, 0 without one in.</summary>
         public float HouseLine => HouseLineOf(Car, exhaustSim);
 
+        // The steam the line brings the burner's valves, absolute bar; 0 with none.
+        private float LinePressure
+        {
+            get
+            {
+                var opening = SteamLineOpening;
+                return opening > 0f ? 1f + (SteamLinePressure - 1f) * opening : 0f;
+            }
+        }
+
         /// <summary>Air drawn through the firebox, in kg/s.</summary>
         public float AirFlowIn => airFlow.Value;
 
@@ -302,18 +324,23 @@ namespace RealisticFiring.Sim
 
         public override void Tick(float delta)
         {
-            // On a multiplayer client the host simulates; its ports carry the host's values.
-            if (Net.IsClient)
-                return;
-            if (!resolved)
-                Resolve();
+            if (!found)
+                FindParts();
             // Whether a stand's line reaches, for the lighting steps, looked for once a second.
             standCheck -= delta;
             if (standCheck <= 0f)
             {
                 standCheck = 1f;
-                standReaches = Shed.ShedConnections.StandReaches(Car);
+                standReaches = StandReachesOf(Car);
             }
+            // On a multiplayer client the host simulates; its ports carry the host's values.
+            if (Net.IsClient)
+            {
+                Model.SetSteamLine(LinePressure, boilerPressure.Value);
+                return;
+            }
+            if (!resolved)
+                Resolve();
             if (ignitionExtIn.Value == 1f)
             {
                 ignitionExtIn.Value = 0f;
@@ -340,7 +367,7 @@ namespace RealisticFiring.Sim
                 TenderFuel = Feed != null ? Feed.TenderFuel : 0f,
                 IntakeWater = intakeWaterContent.Value,
                 StartupMultiplier = StartupMultiplier(),
-                SteamLinePressure = SteamLineOpening > 0f ? 1f + (SteamLinePressure - 1f) * SteamLineOpening : 0f,
+                SteamLinePressure = LinePressure,
             });
             // On the shed's line, the burner's steam is not the boiler's.
             Feed?.Draw(drawn, Model.OnSteamLine ? 0f : Model.AtomizerSteam + Model.HeaterSteamUsed, delta);
@@ -405,12 +432,17 @@ namespace RealisticFiring.Sim
             return Mathf.Lerp(1f, StartupMultiplierBase / parameter, pressure * standing);
         }
 
+        // The engine's parts, found on the first tick, on a multiplayer client too.
+        private void FindParts()
+        {
+            found = true;
+            engine = FlowOf(Car)?.OrderedSimComps.OfType<ReciprocatingSteamEngine>().FirstOrDefault();
+            exhaustSim = ExhaustOf(Car);
+        }
+
         private void Resolve()
         {
             resolved = true;
-            var flow = Car != null && Car.SimController != null ? Car.SimController.SimulationFlow : null;
-            engine = flow?.OrderedSimComps.OfType<ReciprocatingSteamEngine>().FirstOrDefault();
-            exhaustSim = flow?.OrderedSimComps.OfType<SteamExhaust>().FirstOrDefault();
             // A loco spawned cold has cold oil and brick.
             if (!restored && !Model.FireOn && boilerPressure.Value < 2f)
                 Model.Restore(false, Mathf.Max(OilFire.ColdBrick, boilerTemperature.Value), Ambient.TenderOil, Model.FlueSoot);

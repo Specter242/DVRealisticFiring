@@ -30,6 +30,38 @@ public class TunnelSmokeTests
     }
 
     [Fact]
+    public void No_weather_wind_blows_under_the_roof_and_all_of_it_in_the_open()
+    {
+        Assert.Equal(0f, TunnelSmoke.WindShare(1.6f, 1f));
+        Assert.Equal(1.6f, TunnelSmoke.WindShare(1.6f, 0f));
+    }
+
+    [Fact]
+    public void Smoke_changes_over_at_a_portal_without_a_snap()
+    {
+        var shelter = TunnelSmoke.Shelter(0f, true, 0.016f);
+        Assert.InRange(shelter, 0.02f, 0.2f);
+        for (var i = 0; i < 125; i++)
+            shelter = TunnelSmoke.Shelter(shelter, true, 0.016f);
+        Assert.Equal(1f, shelter);
+        shelter = TunnelSmoke.Shelter(shelter, false, 0.016f);
+        Assert.InRange(shelter, 0.8f, 0.98f);
+        for (var i = 0; i < 125; i++)
+            shelter = TunnelSmoke.Shelter(shelter, false, 0.016f);
+        Assert.Equal(0f, shelter);
+    }
+
+    [Fact]
+    public void The_change_at_a_portal_is_the_same_at_any_frame_rate()
+    {
+        var once = TunnelSmoke.Shelter(0f, true, 0.2f);
+        var steps = 0f;
+        for (var i = 0; i < 10; i++)
+            steps = TunnelSmoke.Shelter(steps, true, 0.02f);
+        Assert.Equal(once, steps, 3);
+    }
+
+    [Fact]
     public void The_ceiling_jet_slows_as_it_goes()
     {
         var first = TunnelSmoke.JetSpeed(3f, 0f);

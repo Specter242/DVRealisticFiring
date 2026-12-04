@@ -523,6 +523,38 @@ namespace RealisticFiring.Core
             return flow;
         }
 
+        /// <summary>
+        /// Sets where the coal of <paramref name="flow"/> goes (the shares)
+        /// for drawing it, from a stoker run elsewhere: a multiplayer guest's,
+        /// from the host's reading. The jets' settings are read back from
+        /// their pressures. It feeds nothing and moves no coal on the table.
+        /// </summary>
+        public void Show(StokerFlow flow, float airFlow, float moisture)
+        {
+            Array.Clear(lumpShares, 0, lumpShares.Length);
+            Array.Clear(fineShares, 0, fineShares.Length);
+            LostShare = LostLumpShare = LostFineShare = 0f;
+            var ejected = StokerHandling.Finite(flow.EjectedRate);
+            if (!(ejected > 0f))
+                return;
+            var manifold = Math.Min(Spec.ManifoldMaxPressure, Math.Max(0f, StokerHandling.Finite(flow.ManifoldPressure)));
+            float Valve(float pressure) => manifold > 1e-3f ? Clamp01(StokerHandling.Finite(pressure) / manifold) : 0f;
+            var controls = new StokerControls
+            {
+                Direction = StokerDirection.Forward,
+                MasterJet = Spec.ManifoldMaxPressure > 0f ? manifold / Spec.ManifoldMaxPressure : 0f,
+                LeftBack = Valve(flow.LeftBackPressure), RightBack = Valve(flow.RightBackPressure),
+                LeftFront = Valve(flow.LeftFrontPressure), RightFront = Valve(flow.RightFrontPressure),
+                Fines = Valve(flow.FinesPressure),
+            };
+            // Against a boiler at the manifold's full gauge pressure the
+            // master jet's share gives back the pressure read.
+            LostShare = DistributeAtRate(controls, Spec.ManifoldMaxPressure + 1f, StokerHandling.Finite(airFlow), lumpShares, fineShares,
+                ejected, Math.Min(Core.CoalMoisture.Soaked, StokerHandling.Finite(moisture)));
+            LostLumpShare = distributionLumpLoss;
+            LostFineShare = Math.Max(0f, LostShare - LostLumpShare);
+        }
+
         /// <summary>A hook or rake dislodges retained fuel onto the grate; no fuel is drawn from the tender.</summary>
         public float ClearTable(FireModel fire, float most = 3f)
         {

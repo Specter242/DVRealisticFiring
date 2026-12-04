@@ -75,6 +75,9 @@ Shader "RealisticFiring/ChimneySmoke"
         _SixColumns ("Frames across", Float) = 16
         _SixRows ("Frames down", Float) = 8
         _SixFrames ("Frames a loop", Float) = 32
+        // Read by the mod, which picks each particle's puff: the sheet's
+        // puffs in this many families, the steam's first, then coal smoke's.
+        _SixFamilies ("Puff families", Float) = 1
         _SixPlume ("Shaded by the plume's far side", Range(0, 1)) = 0.5
         _SixShade ("Sun scattered into a puff's shade", Range(0, 1)) = 0.4
         _ThickFloor ("Thickness taken as none, below (its square root)", Range(0, 0.1)) = 0.05
@@ -107,6 +110,12 @@ Shader "RealisticFiring/ChimneySmoke"
         _FringeRimFrom ("Fringe from this far on the plume's silhouette (the mod's)", Range(0, 1)) = 0.45
         _FringeRimTo ("Wholly fringed by this", Range(0, 1)) = 0.8
         _FringeCore ("Its edge, below this thickness", Range(0.01, 1)) = 0.35
+        // Dark smoke's fringe (by the particle's color, as dark as coal
+        // smoke's), in place of the four above: steam's lobes stay crisp.
+        _SmokeFringe ("Dark smoke's edge frays", Range(0, 1)) = 0
+        _SmokeFringeRimFrom ("Dark smoke fringed from", Range(0, 1)) = 0.45
+        _SmokeFringeRimTo ("Dark smoke wholly fringed by", Range(0, 1)) = 0.8
+        _SmokeFringeCore ("Dark smoke's edge, below this thickness", Range(0.01, 1)) = 0.35
         // 15 drawn at half resolution (the mod's PlumeOffscreen), its
         // coverage kept in alpha to lay over the scene after; 14 (RGB) on it.
         [HideInInspector] _ColorMask ("Channels written", Float) = 14
@@ -229,6 +238,19 @@ Shader "RealisticFiring/ChimneySmoke"
             float _FringeRimFrom;
             float _FringeRimTo;
             float _FringeCore;
+            float _SmokeFringe;
+            float _SmokeFringeRimFrom;
+            float _SmokeFringeRimTo;
+            float _SmokeFringeCore;
+
+            // How dark a particle's color is, 0 for steam's white to 1 for
+            // coal smoke's: its fringe set between steam's and smoke's (a
+            // smoke's ragged edge see-through, steam's lobes crisp; Gemini
+            // against RGS 20 and Cass Shay 6, 2026-12-01).
+            half Smoky(half3 color)
+            {
+                return saturate((0.8 - dot(color, half3(0.299, 0.587, 0.114))) / 0.55);
+            }
             float4 _LightB_TexelSize;
             float4 _MainTex_TexelSize;
             UNITY_DECLARE_DEPTH_TEXTURE(_CameraDepthTexture);
@@ -304,7 +326,9 @@ Shader "RealisticFiring/ChimneySmoke"
                 // Grown (_Grow) only where its wisp shows: on the plume's
                 // silhouette, or turning to a wisp (grown every one, the plume
                 // cost a third more).
-                float fringed = smoothstep(_FringeRimFrom, _FringeRimTo, v.texcoord1.w);
+                half smoky = Smoky(v.color.rgb);
+                float fringed = smoothstep(lerp(_FringeRimFrom, _SmokeFringeRimFrom, smoky),
+                                           lerp(_FringeRimTo, _SmokeFringeRimTo, smoky), v.texcoord1.w);
 
 
 
@@ -577,7 +601,9 @@ Shader "RealisticFiring/ChimneySmoke"
                     // Only a puff frays so: a wisp is its own strands (on the
                     // silhouette, its own wisp added again over it, 0.5
                     // opaque drew 0.71, and the edge a rope).
-                    half fringe = puffOut < wispOut ? _Fringe * atEdge * (1 - smoothstep(0, _FringeCore, rootPuff)) * (1 - wispy) : 0;
+                    half smoky = Smoky(i.color.rgb);
+                    half fringe = puffOut < wispOut ? lerp(_Fringe, _SmokeFringe, smoky) * atEdge
+                        * (1 - smoothstep(0, lerp(_FringeCore, _SmokeFringeCore, smoky), rootPuff)) * (1 - wispy) : 0;
                     half wispyHere = max(wispy, fringe);
                     bool readWisp = wispyHere > 0.005 && puffOut < wispOut;
                     if (!readPuff && !readWisp)

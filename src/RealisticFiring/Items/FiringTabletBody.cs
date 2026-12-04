@@ -23,6 +23,36 @@ namespace RealisticFiring.Items
             return body.transform;
         }
 
+        private static Material shelfScreen;
+
+        /// <summary>The tablet's shell with its screen showing a page, for the shops' shelves: the page and its material are one for all, and kept.</summary>
+        internal static Transform ShelfModel(Transform parent)
+        {
+            var shell = Build(parent);
+            if (shelfScreen == null)
+            {
+                Texture2D page = null;
+                try
+                {
+                    page = FiringTabletScreen.SamplePage();
+                }
+                catch (System.Exception error)
+                {
+                    Main.Mod?.Logger.Warning("The firing tablet on the shelf has no page to show (" + error.Message + "); its screen stays dark");
+                }
+                shelfScreen = page != null
+                    ? new Material(Shader.Find("Unlit/Texture")) { mainTexture = page }
+                    : new Material(Shader.Find("Standard")) { color = new Color(0.02f, 0.025f, 0.03f) };
+                shelfScreen.name = "RealisticFiring_TabletShelfScreen";
+            }
+            var display = new GameObject("[firing tablet shelf screen]");
+            display.transform.SetParent(shell, false);
+            display.transform.localPosition = new Vector3(0f, 0f, FiringTabletScreen.SurfaceDepth);
+            display.AddComponent<MeshFilter>().sharedMesh = FiringTabletScreen.SurfaceMesh();
+            display.AddComponent<MeshRenderer>().sharedMaterial = shelfScreen;
+            return shell;
+        }
+
         private static Material Material
         {
             get

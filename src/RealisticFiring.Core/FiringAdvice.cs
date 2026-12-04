@@ -78,6 +78,12 @@ namespace RealisticFiring.Core
         public float FlueSoot;
         public bool BlowerOn;
         public bool AtomizerOpen;
+        /// <summary>The firing valve, 0 to 1, as its stop lets it.</summary>
+        public float FiringValve;
+        /// <summary>Oil running to the burner, firebox kg/s.</summary>
+        public float FeedRate;
+        /// <summary>The atomizer's steam over what the oil needs.</summary>
+        public float Atomizing;
         public float DoorOpening;
         public bool FiremanActive;
         /// <summary>Whether a shed stand's blower line reaches the engine: the shed's steam comes only by plugging one in.</summary>
@@ -91,6 +97,31 @@ namespace RealisticFiring.Core
         public bool SuperheaterHot;
         /// <summary>Whether the locomotive has a cab drifting valve fitted.</summary>
         public bool DriftingValve;
+    }
+
+    /// <summary>Where an oil fire that is out stands (<see cref="FiringAdvice.Out"/>).</summary>
+    public enum OilOut
+    {
+        /// <summary>It burns.</summary>
+        Lit,
+        /// <summary>A cold engine: the lighting steps.</summary>
+        Cold,
+        /// <summary>Oil runs in with too little steam to burn it.</summary>
+        Unburned,
+        /// <summary>Vapor or pooled oil would flare back on relighting.</summary>
+        NotClear,
+        /// <summary>No steam for the burner, the boiler's or the shed's.</summary>
+        NoSteam,
+        /// <summary>The oil is too cold to run.</summary>
+        ColdOil,
+        /// <summary>The oil shut off, the brick hot enough to relight it.</summary>
+        ShutOff,
+        /// <summary>The firing valve is open and no oil comes.</summary>
+        NoOil,
+        /// <summary>Oil and steam both on, on hot brick, and blown out.</summary>
+        BlownOut,
+        /// <summary>The brick too cool to relight it: the torch.</summary>
+        Torch,
     }
 
     /// <summary>One step of lighting an oil fire, for the overlay's checklist.</summary>
@@ -331,15 +362,18 @@ namespace RealisticFiring.Core
             if (!oil.FireOn && oil.GlassCheck == GlassCheck.Stuck && canBlowGlass)
                 return new Advice(AdviceLevel.Act, "The glass looks dead — don't trust it: check the try cocks and blow the glass through.");
             if (!oil.FireOn && oil.GlassLevel < LowGlass)
-                return new Advice(AdviceLevel.Act, "Water's low in the glass: fill her before you light the fire (a shed stand's water hose, or the hand pump).");
+                return new Advice(AdviceLevel.Act, !IsCold(oil) ? "Water's low in the glass: get the injector on before you relight the fire." : "Water's low in the glass: fill her before you light the fire (a shed stand's water hose, or the hand pump).");
             if (!oil.FireOn)
-                return Lighting(oil);
+                return IsCold(oil) ? Lighting(oil) : Relighting(oil);
             if (Injector(oil.Injectors) is Advice injector)
                 return injector;
             if (oil.GlassCheck == GlassCheck.Stuck && canBlowGlass)
                 return new Advice(AdviceLevel.Act, "The glass looks dead — don't trust it: check the try cocks and blow the glass through.");
             if (oil.GlassLevel < LowGlass)
                 return new Advice(AdviceLevel.Act, "Water's low in the glass: get the injector on.");
+            if (oil.FeedRate > 0f && oil.Atomizing < OilFire.FlameAtomizing)
+                return new Advice(AdviceLevel.Act, (oil.AtomizerOpen ? "Too little atomizer steam" : "Atomizer shut")
+                    + ": the oil's burning raw off the pan and brick, black and weak. Open the atomizer or shut the firing valve before she goes out.");
             if (oil.OilTemperature > OilFire.HotOil)
                 return new Advice(AdviceLevel.Act, $"The oil's too hot ({oil.OilTemperature:F0} °C): it sputters and smokes. Shut the OIL HEATER and let it cool.");
             if (oil.BoilerWarmingTooFast)
@@ -361,6 +395,84 @@ namespace RealisticFiring.Core
             if (oil.GlassCheck == GlassCheck.Due && canBlowGlass)
                 return new Advice(AdviceLevel.Watch, "Dirty water and the glass hasn't been blown through lately: crack its bottom cock to see it's free.");
             return new Advice(AdviceLevel.Ok, "Light haze at the stack: she's burning right.");
+        }
+
+ public static bool IsCold(OilReading oil) => oil.BrickTemperature <= OilFire.BrickRelights && oil.BoilerPressure < OwnSteam;
+
+        /// <summary>Where an oil fire that is out stands, most pressing first: unburned oil before relighting.</summary>
+        public static OilOut Out(OilReading oil)
+        {
+            if (oil.FireOn)
+                return OilOut.Lit;
+            if (IsCold(oil))
+                return OilOut.Cold;
+            var valveOpen = oil.FiringValve > 0.01f;
+            if (valveOpen && oil.FeedRate > 0f && (!oil.AtomizerOpen || oil.Atomizing < OilFire.FlameAtomizing))
+                return OilOut.Unburned;
+            if (oil.Vapor + oil.PooledOil > OilFire.SafeToLight)
+                return OilOut.NotClear;
+            if (!HasSteam(oil))
+                return OilOut.NoSteam;
+            var hot = oil.BrickTemperature > OilFire.BrickRelights;
+            if (oil.OilTemperature < (hot ? OilFire.OilStops : RunningOil))
+                return OilOut.ColdOil;
+            if (!hot)
+                return OilOut.Torch;
+            return !valveOpen ? OilOut.ShutOff : oil.FeedRate <= 0f ? OilOut.NoOil : OilOut.BlownOut;
+        }
+
+        private static bool HasSteam(OilReading oil) => oil.OnSteamLine || oil.BoilerPressure >= DeadBoiler;
+
+        // A fire out on an engine that is not cold: what happened, and what to do.
+        private static Advice Relighting(OilReading oil)
+        {
+            var state = Out(oil);
+            var hot = oil.BrickTemperature > OilFire.BrickRelights;
+            var valveOpen = oil.FiringValve > 0.01f;
+            var gathered = oil.Vapor + oil.PooledOil;
+            var shutFirst = valveOpen ? "shut the firing valve and " : "";
+            switch (state)
+            {
+                case OilOut.Unburned:
+                    var why = oil.AtomizerOpen ? "Too little atomizer steam" : "Atomizer shut";
+                    return new Advice(AdviceLevel.Act, gathered > OilFire.SafeToLight
+                        ? $"{why}, fire out: oil's going in unburned ({gathered:F1} kg in the box). Shut the firing valve and clear the box with the blower before any atomizer steam: it would flare back."
+                        : hot && HasSteam(oil)
+                            ? $"{why}, fire out: oil's going in unburned. Shut the firing valve, or open the atomizer now and she relights off the brick."
+                            : $"{why}, fire out: oil's going in unburned. Shut the firing valve.");
+                case OilOut.NotClear:
+                    return new Advice(AdviceLevel.Act, oil.Vapor >= oil.PooledOil
+                        ? $"Fire's out, {gathered:F1} kg of oil vapor in the box: {shutFirst}blow it out with the blower before you relight, or it flares back."
+                        : $"Fire's out, {gathered:F1} kg of oil pooled in the pan: {shutFirst}let it drain out, damper open, before you relight, or it flares back.");
+            }
+            if (Injector(oil.Injectors) is Advice injector && injector.Level == AdviceLevel.Act)
+                return injector;
+            switch (state)
+            {
+                case OilOut.NoSteam:
+                    return new Advice(AdviceLevel.Act, oil.StandNearby
+                        ? "Fire's out and there's no steam for the burner: plug the stand's blower line in and open the stand's valve."
+                        : "Fire's out and there's no steam for the burner: tow her to a stand's blower line.");
+                case OilOut.ColdOil:
+                    return new Advice(AdviceLevel.Watch, $"Fire's out and the oil's too cold to run ({oil.OilTemperature:F0} °C): OIL HEATER open before you relight.");
+                case OilOut.NoOil:
+                    return new Advice(AdviceLevel.Act, "Fire's out, the firing valve's open and no oil comes: check the tender's oil, or shut the firing valve.");
+                case OilOut.BlownOut:
+                    return new Advice(AdviceLevel.Act, "The draft blew the fire out: ease the blower or damper, or give her more oil, and she relights off the brick.");
+                case OilOut.ShutOff:
+                    return new Advice(AdviceLevel.Ok, oil.AtomizerOpen
+                        ? "Oil shut off, the brick's hot: crack the firing valve and she relights."
+                        : "Oil shut off, the brick's hot: to relight, open the atomizer, then crack the firing valve.");
+            }
+            if (FiremanBlocksLighting(oil))
+                return new Advice(AdviceLevel.Act, $"Fire's out, the brick too cool to relight her: {LightingHow(oil)}.");
+            if (oil.Torch > 0f)
+                return new Advice(AdviceLevel.Act, $"Lit: crack the firing valve now, atomizer on ({oil.Torch:F0} s).");
+            var ready = valveOpen ? "shut the firing valve, " : "";
+            ready += oil.BlowerOn ? "" : "blower on, ";
+            ready += oil.AtomizerOpen ? "" : "atomizer cracked, ";
+            return new Advice(valveOpen ? AdviceLevel.Act : AdviceLevel.Watch,
+                $"Fire's out, steam's up, the brick too cool to relight her ({oil.BrickTemperature:F0} °C): {ready}{LightingHow(oil)}.");
         }
 
         /// <summary>Lighting a cold oil fire, step by step: done steps ticked, the current one lit.</summary>

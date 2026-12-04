@@ -338,22 +338,21 @@ namespace RealisticFiring.Visuals
     }
 
     /// <summary>
-    /// What the crew hears of the booster: its rapid staccato exhaust, four
-    /// beats a crank turn; the cylinder cocks blowing while they are open; and
+    /// What the crew hears of the booster: its exhaust, four soft beats a
+    /// crank turn (<see cref="BoosterVoice"/>); the cylinder cocks blowing while they are open; and
     /// the gears clashing. Lives under the cab on the car body.
     /// </summary>
     internal sealed class BoosterSounds : MonoBehaviour
     {
-        private static readonly string[] ChuffClips = { "Steam_ChuffS_01", "Steam_ChuffS_02", "Steam_ChuffS_03", "Steam_ChuffS_04" };
         private const string CocksClip = "Steam_CylinderCock_02";
+        internal const float Reach = 60f;
         private const string ClashClip = "GearGrind_02";
 
         private RealisticBooster booster;
-        private AudioSource beats;
+        private BoosterExhaust exhaust;
+        private AudioSource gears;
         private AudioSource cocks;
-        private AudioClip[] chuffs;
         private AudioClip clash;
-        private float beatPhase;
         private int clashes;
 
         public static void Attach(TrainCar car, RealisticBooster booster, Transform near)
@@ -376,25 +375,33 @@ namespace RealisticFiring.Visuals
         private void Build(TrainCar car)
         {
             var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            chuffs = ChuffClips.Select(n => clips.FirstOrDefault(c => c.name == n)).Where(c => c != null).ToArray();
             clash = clips.FirstOrDefault(c => c.name == ClashClip);
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
-            beats = Source(null, mixer, loop: false);
+            gears = Source(null, mixer, loop: false);
+            // On an object of its own: the sound it makes is the whole of what its object plays.
+            var host = new GameObject("[RealisticFiring booster exhaust]");
+            host.transform.SetParent(transform, false);
+            var source = Source(host, ChuffSynth.Steady(), mixer, loop: true);
+            source.priority = 0;
+            exhaust = host.AddComponent<BoosterExhaust>();
+            exhaust.Begin(source, car);
             cocks = Source(clips.FirstOrDefault(c => c.name == CocksClip), mixer, loop: true);
         }
 
-        private AudioSource Source(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer, bool loop)
+        private AudioSource Source(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer, bool loop) => Source(gameObject, clip, mixer, loop);
+
+        private static AudioSource Source(GameObject on, AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer, bool loop)
         {
-            var source = gameObject.AddComponent<AudioSource>();
+            var source = on.AddComponent<AudioSource>();
             source.clip = clip;
             source.loop = loop;
             source.playOnAwake = false;
             source.spatialBlend = 1f;
             source.rolloffMode = AudioRolloffMode.Linear;
             source.minDistance = 2f;
-            source.maxDistance = 60f;
+            source.maxDistance = Reach;
             source.dopplerLevel = 0f;
             source.outputAudioMixerGroup = mixer;
             return source;
@@ -403,26 +410,15 @@ namespace RealisticFiring.Visuals
         private void Update()
         {
             if (booster == null)
+            {
+                if (exhaust != null)
+                    exhaust.Work(false, default, new BoosterSpec());
                 return;
+            }
             var flow = booster.Flow;
             var working = flow.State == BoosterState.Working || flow.State == BoosterState.CocksOpen || flow.State == BoosterState.Idling;
 
-            // Its exhaust: a small chuff a beat, louder the harder it works.
-            if (working && chuffs.Length > 0 && flow.BeatRate > 0f)
-            {
-                beatPhase += flow.BeatRate * Time.deltaTime;
-                var loudness = flow.State == BoosterState.Idling ? 0.15f : Mathf.Lerp(0.25f, 0.8f, Mathf.Clamp01(flow.InletPressure / 17f));
-                for (var n = 0; beatPhase >= 1f && n < 4; n++, beatPhase -= 1f)
-                {
-                    beats.pitch = Random.Range(1.25f, 1.45f);
-                    beats.PlayOneShot(chuffs[Random.Range(0, chuffs.Length)], loudness);
-                }
-                beatPhase = Mathf.Min(beatPhase, 1f);
-            }
-            else
-            {
-                beatPhase = 0f;
-            }
+            exhaust.Work(working && flow.BeatRate > 0f, flow, booster.Model.Spec);
 
             SetLoop(cocks, flow.CocksOpen ? 0.15f : 0f);
 
@@ -430,7 +426,7 @@ namespace RealisticFiring.Visuals
             {
                 clashes = booster.Clashes;
                 if (clash != null)
-                    beats.PlayOneShot(clash, 1f);
+                    gears.PlayOneShot(clash, 1f);
             }
         }
 
@@ -443,6 +439,75 @@ namespace RealisticFiring.Visuals
                 source.Play();
             else if (volume <= 0.01f && source.isPlaying)
                 source.Stop();
+        }
+    }
+
+    /// <summary>
+    /// The booster's synthesized exhaust (<see cref="BoosterVoice"/>): its
+    /// source plays a steady level, which this multiplies on the audio thread.
+    /// </summary>
+    internal sealed class BoosterExhaust : MonoBehaviour
+    {
+        // How long after the voice shuts its source keeps playing, s.
+        private const float FadesWithin = 0.5f;
+
+        private AudioSource source;
+        private TrainCar car;
+        private BoosterVoice voice;
+        private volatile System.Exception failure;
+        private bool failed;
+        private float shutAt;
+
+        /// <summary>The last block's RMS, before distance and panning.</summary>
+        internal double LastLevel => voice != null ? voice.LastLevel : 0.0;
+
+        internal void Begin(AudioSource steady, TrainCar on)
+        {
+            source = steady;
+            car = on;
+        }
+
+        internal void Work(bool working, BoosterFlow flow, BoosterSpec spec)
+        {
+            if (failure != null)
+            {
+                Faults.Report("the booster's exhaust", car, failure);
+                failure = null;
+                failed = true;
+            }
+            if (voice == null)
+                voice = new BoosterVoice(spec, AudioSettings.outputSampleRate, 10);
+            var listener = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera.transform : null;
+            var near = listener == null || (listener.position - transform.position).sqrMagnitude < BoosterSounds.Reach * BoosterSounds.Reach;
+            var heard = working && near && !failed;
+            voice.Set(flow.BeatRate, flow.InletPressure, spec.Cutoff);
+            voice.InCab = PlayerManager.Car == car ? 1f : 0f;
+            voice.Open = heard ? 1f : 0f;
+            if (heard)
+            {
+                shutAt = Time.time;
+                if (!source.isPlaying && source.isActiveAndEnabled)
+                    source.Play();
+            }
+            else if (source.isPlaying && Time.time - shutAt > FadesWithin)
+            {
+                source.Stop();
+            }
+        }
+
+        private void OnAudioFilterRead(float[] data, int channels)
+        {
+            if (voice == null)
+                return;
+            try
+            {
+                voice.Fill(data, channels);
+            }
+            catch (System.Exception e)
+            {
+                failure = e;
+                System.Array.Clear(data, 0, data.Length);
+            }
         }
     }
 }

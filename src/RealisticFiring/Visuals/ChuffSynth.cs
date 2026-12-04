@@ -151,7 +151,7 @@ namespace RealisticFiring.Visuals
         }
 
         // A second of a steady 1: what the audio engine scales for distance and pans, for the sound to multiply.
-        private static AudioClip Steady()
+        internal static AudioClip Steady()
         {
             if (steady != null)
                 return steady;

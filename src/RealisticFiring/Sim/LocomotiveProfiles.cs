@@ -314,6 +314,7 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
+                    CoalBed = (0.35f, 0.16f), // the firebox is a hopper, as wide as the bed only from here up
                     AshpanPull = new Vector3(-1.07f, 1.18f, 1.79f), 
                     FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0.076f, 0.24f)),
                     InjectorSteamSeat = (new Vector3(0f, -0.22f, 0f), StandardInjectorTurns), // 2026-10-11
@@ -636,6 +637,7 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
+                    CoalBed = (0.35f, 0.16f), // the Hudson's firebox
                     AshpanPull = new Vector3(-1.4f, 1.53f, -0.11f), 
                     DropGrateOffset = new Vector3(0.95f, -0.17f, -0.3f), 
                     FeedPumpSpot = new FeedPumpCab.Spot(new Vector2(0.26f, -0.28f), new Vector2(0.26f, -0.14f)),
@@ -700,6 +702,7 @@ namespace RealisticFiring.Sim
                     FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0f, 0.12f), new Vector3(-0.8f, 3.11f, -3.53f)),
                     InjectorSteamSeat = (new Vector3(0.09f, -0.17f, 0f), StandardInjectorTurns), 
                     PlainFireboxWallTone = new Color(0.30f, 0.24f, 0.20f),
+                    CoalFloor = (0.199f, 0.011f), // from its bundle, 2026-12-03
                 },
             },
 

@@ -137,12 +137,13 @@ namespace RealisticFiring.Visuals
                         Mathf.Lerp(bed.min.x, bed.max.x, across),
                         Mathf.Lerp(bed.min.y, bed.max.y, up),
                         Mathf.Lerp(bed.min.z, bed.max.z, along));
-                    var glow = Sample(heat, across, along) * (0.85f + 0.3f * glowJitter[index]);
+                    var bars = Scattered ? (lumpSurface ? 1f - CoalOn(across, along) : Sample(empty, across, along)) : 0f;
+                    var glow = (1f - bars) * Sample(heat, across, along) * (0.85f + 0.3f * glowJitter[index]);
                     // A fresh heap lies black as its zone's green coal does.
                     var forced = Sample(forcing, across, along);
                     var heapCover = Grid(heapFresh, across, along) * (1f - (1f - ForcedGreenShows) * forced * forced);
                     colors[index] = new Color(Mathf.Clamp01(glow), Mathf.Max(Sample(cover, across, along), heapCover), Sample(ash, across, along), Sample(clinker, across, along));
-                    bare[index] = new Vector2(Sample(empty, across, along), 0f);
+                    bare[index] = new Vector2(bars, 0f);
                 }
             }
             mesh.vertices = vertices;
@@ -216,12 +217,12 @@ namespace RealisticFiring.Visuals
             {
                 var zone = fire.Zones[i];
                 var isAimed = aimed == (GrateZone)i;
-                var visible = zone.Coal >= EmptyZoneMass || isAimed;
+                var visible = zone.Coal > 0f || isAimed;
                 tileRenderers[i].enabled = visible;
                 if (!visible)
                     continue;
 
-                Place(i, Mathf.Clamp(zone.Coal / zoneShare, MinHeightScale, MaxHeightScale));
+                Place(i, Mathf.Max(0.005f, heights[i]));
 
                 var glow = heat[i] * (1f - 0.85f * cover[i]);
                 var flicker = 0.85f + 0.15f * Mathf.PerlinNoise(Time.time * 1.7f, i * 3.1f);

@@ -39,6 +39,14 @@ namespace RealisticStackEffects.Core
         /// <summary>The fire's heat over the most it makes, 0 to 1: how hot the gas leaving the stack is.</summary>
         public float HeatShare;
 
+        /// <summary>
+        /// The engine's exhaust's share of the steam up the stack, 0 to 1, the
+        /// rest the blower's: the exhaust leaves in its beats
+        /// (<see cref="ExhaustBlast"/>), the blower's as a steady stream. 0
+        /// unless set, all of it the stream's.
+        /// </summary>
+        public float ExhaustSteamShare;
+
         private float? steamWhiteness;
         private float? waterWhiteness;
 
@@ -157,7 +165,7 @@ namespace RealisticStackEffects.Core
         public float HeavyVolume { get; set; } = 1f;
 
         /// <summary>Launch speed of the hardest beat's puff, in m/s; a drifting beat leaves at 3.</summary>
-        public float LaunchSpeed { get; set; } = 18f;
+        public float LaunchSpeed { get; set; } = 32f;
 
         /// <summary>Multiplier on the particles per puff.</summary>
         public float PuffParticles { get; set; } = 1f;
@@ -191,7 +199,16 @@ namespace RealisticStackEffects.Core
  public float HazeOpacity { get; set; } = 0.15f;
 
         /// <summary>How far the hardest beat's jet carries before it spreads, in m.</summary>
-        public float JetLength { get; set; } = 3.5f;
+        public float JetLength { get; set; } = 6.2f;
+
+        /// <summary>
+        /// How much of the engine's exhaust steam also leaves between its
+        /// beats as the blower's steady stream (<see cref="PlumeModel.Between"/>),
+        /// 0 to 1. Kept at 0.4 so the stack stays rooted to the rim between
+        /// beats at a slower pace (~3–4 m/s) while each chuff burst shoots up
+        /// visibly through it.
+        /// </summary>
+        public float ExhaustStream { get; set; } = 0.4f;
 
         /// <summary>
         /// Multiplier on the plume's buoyancy, the stack's heat
@@ -212,9 +229,13 @@ namespace RealisticStackEffects.Core
         /// <summary>
         /// The bore diameters over the lip by which the steam's white has
         /// formed across the jet, whatever its age (<see cref="SteamCloud.Sheath"/>);
-        /// 0 for by its age only, as until 2026-11-11.
+        /// 0 for by its age only, as until 2026-11-11. 3 until 2026-12-01,
+        /// when a light beat in cold air still left the lip faint, where
+        /// RGS 20's at Golden is attached: by 1.5 (the mixing ring's share)
+        /// it filled the lip in the most frames of 3, 2 and 1.5 (Gemini and
+        /// Astra, job 3574), with no white plug at the lip.
         /// </summary>
-        public float WhiteByHeight { get; set; } = 3f;
+        public float WhiteByHeight { get; set; } = 1.5f;
 
         /// <summary>The share of the train's speed its wake carries the plume's base with at the stack's lip (<see cref="PlumeRise.Wake(float, float, float)"/>).</summary>
         public float WakeCarry { get; set; } = PlumeRise.WakeCarry;
@@ -348,8 +369,8 @@ namespace RealisticStackEffects.Core
 
         public const float Gravity = 9.81f;
 
-        /// <summary>A cinder rides the blast and leaves a little faster than the smoke around it, in m/s.</summary>
-        public static float SparkLaunchSpeed(Puff puff) => 1.2f * puff.Speed;
+        /// <summary>A heavy coal cinder accelerates up in the blast behind the peak gas speed, in m/s.</summary>
+        public static float SparkLaunchSpeed(Puff puff) => 0.75f * puff.Speed;
 
         /// <summary>A cinder's upward speed after <paramref name="dt"/> seconds of drag and gravity.</summary>
         public static float SparkVelocityAfter(float upwardSpeed, float dt) =>
@@ -381,7 +402,9 @@ namespace RealisticStackEffects.Core
         /// </summary>
         public static Haze Between(PlumeTuning tuning, PlumeInputs inputs)
         {
-            var steam = SteamThroughStack(inputs.TotalFlowNormalized);
+            // The blower's steam, and as much of the exhaust's as the tuning streams.
+            var exhaust = Clamp01(inputs.ExhaustSteamShare);
+            var steam = SteamThroughStack(inputs.TotalFlowNormalized) * (1f - exhaust * (1f - Clamp01(tuning.ExhaustStream)));
             var darkness = Darkness(tuning, Soot(inputs));
             var fireboxSmoke = inputs.FireOn ? Math.Max(0f, inputs.FireboxGas) + Math.Max(0f, inputs.FireboxSmokeOut) : 0f;
             var haze = tuning.HazeOpacity * (1f - Clamp01(inputs.ClearStack));

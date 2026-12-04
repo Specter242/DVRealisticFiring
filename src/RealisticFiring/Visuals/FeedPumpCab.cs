@@ -542,7 +542,10 @@ namespace RealisticFiring.Visuals
             return string.Join("/", names);
         }
 
-        internal static string Hover(InjectorRig rig) => $"{FeedwaterFit.Valve.Label} ({rig.PumpName}): {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)}";
+ internal static string Hover(InjectorRig rig) => $"{FeedwaterFit.Valve.Label}: {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)}";
+
+        /// <summary>The same for the status log, with its make.</summary>
+        internal static string Status(InjectorRig rig) => $"{FeedwaterFit.Valve.Label} ({rig.PumpName}): {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)}";
 
         /// <summary>The pump and heater in a few words.</summary>
         internal static string Describe(FeedPumpFlow flow)

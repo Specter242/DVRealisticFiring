@@ -92,9 +92,17 @@ namespace RealisticStackEffects
             {
                 // Each its own puff, mirrored or not, from its own place in
                 // the loop; fast off the jet, slowing as its eddies spend.
-                puff = Mathf.Min(air.Puffs - 1, Mathf.Floor(record.Puff * air.Puffs)) + (record.Mirrored ? 0.5f : 0f);
-                // Each at its own pace, so puffs of an age do not turn together.
-                roll = record.RollFrom + Rolled(age, air.RollRate, air.RollSlows) * record.RollPace;
+                // The steam's round puffs, or coal smoke's ragged ones for a
+                // share of the smoky (by its smoke as it left, so it keeps them).
+                var each = Mathf.Max(1, air.Puffs / Mathf.Max(1, air.PuffFamilies));
+                var asSmoke = DrawnAsSmoke(record);
+                puff = (asSmoke ? each : 0) + Mathf.Min(each - 1, Mathf.Floor(record.Puff * each)) + (record.Mirrored ? 0.5f : 0f);
+                // Each at its own pace, so puffs of an age do not turn together,
+                // boosted while chuff surge waves churn through the parcel. Coal
+                // smoke's ragged flipbook advects less per loop than steam's
+                // lobes, so drive it faster to match the white steam's churn.
+                var smokeRoll = asSmoke ? 1.75f : 1f;
+                roll = record.RollFrom + (Rolled(age, air.RollRate, air.RollSlows) * record.RollPace + record.Parcel.SurgeRoll) * smokeRoll;
             }
             var shade = record.ShadeRound == shadeRound ? record.Shade : 0f;
             if (air.Puffs > 0)
@@ -108,9 +116,27 @@ namespace RealisticStackEffects
                     var facing = Vector3.Dot(new Vector3(shape.x, shape.y, shape.z), toEye);
                     shade = shape.w * Mathf.Sqrt(Mathf.Max(0f, 1f - facing * facing));
                 }
+                if (air.Bore > 0f)
+                    shade *= SmoothRange(0.3f * air.Bore, 1.5f * air.Bore, record.Height);
             }
             return new Vector4(onset, shade, roll, puff);
         }
+
+        /// <summary>
+        /// Whether <paramref name="record"/>'s particle is drawn with coal
+        /// smoke's puffs rather than the steam's: a share of the smoky, by
+        /// its smoke as it left, so it keeps them (PlumeLook.Churn).
+        /// </summary>
+        private bool DrawnAsSmoke(Record record) =>
+            air.Puffs > 0 && air.PuffFamilies > 1 && record.Sooty < air.Churn * Mathf.SmoothStep(0f, 1f,
+                Mathf.InverseLerp(air.ChurnFrom, air.ChurnTo, record.Smokiness));
+
+        /// <summary>
+        /// A particle's quad, × its size: coal smoke's puffs show less of
+        /// their frame than the steam's (PlumeLook.ChurnSize), so drawn
+        /// larger they show as wide.
+        /// </summary>
+        private float DrawnScale(Record record) => DrawnAsSmoke(record) ? Mathf.Max(0.1f, air.ChurnSize) : 1f;
 
         /// <summary>
         /// How many loops a puff has rolled by <paramref name="age"/> s,

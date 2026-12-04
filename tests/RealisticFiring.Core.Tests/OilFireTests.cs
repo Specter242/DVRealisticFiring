@@ -352,6 +352,21 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
+    public void AGuestsFireWorksOutItsSteamLineWhichTheHostsStateLeavesAlone()
+    {
+        var host = new OilFire(Box);
+        var guest = new OilFire(Box);
+        guest.SetSteamLine(8f, 1f);
+        Assert.True(guest.OnSteamLine);
+        guest.Mirror(host.Snapshot());
+        Assert.True(guest.OnSteamLine);
+        guest.SetSteamLine(8f, 9f);
+        Assert.False(guest.OnSteamLine);
+        guest.SetSteamLine(0f, 0f);
+        Assert.False(guest.OnSteamLine);
+    }
+
+    [Fact]
     public void AMirroredFireShowsWhatTheOtherShows()
     {
         var fire = Burning();

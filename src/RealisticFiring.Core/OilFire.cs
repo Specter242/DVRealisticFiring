@@ -150,6 +150,13 @@ namespace RealisticFiring.Core
         /// <summary>The lit waste thrown in to light the fire burns this long, in s.</summary>
         public const float TorchTime = 25f;
 
+        private const float PanBurns = 0.35f;
+        private const float PanHoldsWork = 0.4f;
+        private const float PanHoldsFeed = 0.2f;
+        private const float StarvedLastsCold = 0.2f;
+        private const float StarvedLastsHot = 12f;
+        private const float PanFireBrick = 500f;
+
         /// <summary>Vapor and pooled oil past this, in firebox kg, flare back when lit.</summary>
         public const float FlarebackFuel = 0.3f;
 
@@ -161,6 +168,7 @@ namespace RealisticFiring.Core
 
         // Pooled oil vaporizes off brick hotter than vaporizing with this time constant, in s.
         private const float PoolVaporizeTime = 30f;
+        private const float PoolFlashTime = 3f;
 
         private const float PoolDrainTime = 120f;
 
@@ -308,6 +316,22 @@ namespace RealisticFiring.Core
         /// <summary>Oil pooled in the firepan, in firebox kg.</summary>
         public float PooledOil { get; private set; }
 
+        /// <summary>Whether it burns with too little atomizing steam for a flame, off the pan and brick.</summary>
+        public bool Starved => FireOn && FeedRate > 0f && Atomizing < FlameAtomizing;
+
+        /// <summary>Oil gone up the stack as smoke, in firebox kg/s.</summary>
+        public float SmokedRate { get; private set; }
+
+        /// <summary>Oil drained from the pan to the ground, in firebox kg/s.</summary>
+        public float DrainedRate { get; private set; }
+
+        /// <summary>Vapor the draft cleared, in firebox kg/s.</summary>
+        public float ClearedRate { get; private set; }
+
+        // What is left of a starved fire, 1 to 0; whole again with the
+        // atomizer's steam. Not saved: a load gives it its seconds again.
+        private float starvedLeft = 1f;
+
         /// <summary>The lit waste's time left, in s.</summary>
         public float Torch { get; private set; }
 
@@ -444,6 +468,14 @@ namespace RealisticFiring.Core
             SandBurst = Smoothing.Clamp01(SandBurst + 0.3f * pull + 2f * scoured);
         }
 
+        /// <summary>
+        /// Whose steam the burner's valves take: the shed's line's where it is
+        /// the stronger (pressures absolute, bar; a line of 0 is shut or not
+        /// in). Each step works it out; a multiplayer client, which does not
+        /// step, works out its own from the line it has and the host's boiler.
+        /// </summary>
+        public void SetSteamLine(float line, float boiler) => OnSteamLine = line > boiler;
+
         /// <summary>Steps the fire. Returns the oil drawn from the tender, in firebox kg.</summary>
         public float Step(float dt, OilFireInputs inputs)
         {
@@ -454,7 +486,7 @@ namespace RealisticFiring.Core
 
             // The burner's steam valves take the boiler's steam, or a shed's
             // steam line's where it is stronger.
-            OnSteamLine = inputs.SteamLinePressure > inputs.BoilerPressure;
+            SetSteamLine(inputs.SteamLinePressure, inputs.BoilerPressure);
             var valvePressure = Math.Max(inputs.BoilerPressure, inputs.SteamLinePressure);
             HeatOil(dt, inputs, valvePressure);
 
@@ -511,18 +543,23 @@ namespace RealisticFiring.Core
             else
                 Light(oil);
             Torch = Math.Max(0f, Torch - dt);
-            BlowOut(oil, drowned);
+            BlowOut(dt, oil, drowned, inputs.Exhaust);
 
             var unburned = 0f;
+            var dripped = 0f;
             if (FireOn && oil > 0f)
             {
                 var atomized = Smoothing.Clamp01(Atomizing);
                 var poorlyAtomized = UnatomizedLoss * (1f - atomized) * (1f - atomized);
                 var shortOfAir = Smoothing.Clamp01(1f - ExcessAir);
                 unburned = Smoothing.Clamp01(1f - (1f - poorlyAtomized) * (1f - shortOfAir) * (1f - 0.15f * hot));
-                // Oil too poorly atomized to burn drips into the pan.
+                // Under a flame's atomizing the spray dwindles to nothing.
+                var flame = Smoothing.Clamp01(Atomizing / FlameAtomizing);
+                unburned = 1f - (1f - unburned) * flame;
+                // Oil too poorly atomized to burn drips into the pan, out of what does not burn.
                 if (Atomizing < DripBelow)
-                    PooledOil += oil * (DripBelow - Atomizing) / DripBelow * dt;
+                    dripped = oil * Math.Min(unburned, flame < 1f ? 1f - (1f - poorlyAtomized) * flame : (DripBelow - Atomizing) / DripBelow);
+                PooledOil += dripped * dt;
             }
             else if (oil > 0f)
             {
@@ -541,13 +578,31 @@ namespace RealisticFiring.Core
                 PooledOil -= vaporized;
                 Vapor += vaporized;
             }
-            if (PooledOil > 0f && !FireOn)
-                PooledOil -= PooledOil * Math.Min(1f, dt / PoolDrainTime);
-            if (Vapor > 0f)
-                Vapor -= Vapor * Math.Min(1f, air * dt / BoxAir);
+            var offPan = 0f;
+            if (PooledOil > 0f && BrickTemperature > BrickVaporizes && FireOn)
+            {
+                // Alight, the vapor burns as it comes off, badly, with the air the spray leaves.
+                var flash = Smoothing.Lerp(PoolVaporizeTime, PoolFlashTime, Smoothing.Clamp01((BrickTemperature - BrickVaporizes) / (HotBrick - BrickVaporizes)));
+                offPan = PooledOil * Math.Min(1f, dt / flash) / dt;
+                PooledOil = Math.Max(0f, PooledOil - offPan * dt);
+            }
+            DrainedRate = 0f;
+            if (PooledOil > 0f)
+            {
+                DrainedRate = PooledOil * Math.Min(1f, dt / PoolDrainTime) / dt;
+                PooledOil = Math.Max(0f, PooledOil - DrainedRate * dt);
+            }
+            ClearedRate = Vapor > 0f ? Vapor * Math.Min(1f, air * dt / BoxAir) / dt : 0f;
+            Vapor = Math.Max(0f, Vapor - ClearedRate * dt);
 
             var fed = FireOn ? oil : 0f;
-            burning = fed * (1f - unburned);
+            var sprayBurns = fed * (1f - unburned);
+            var panBurns = Math.Min(PanBurns * offPan, Math.Max(0f, air / FireModel.StoichiometricAirPerCoal - sprayBurns));
+            burning = sprayBurns + panBurns;
+            SmokedRate = Math.Max(0f, fed - dripped + offPan - burning);
+            // The smoke's figures read the share of all the oil that went up unburned.
+            if (offPan > 0f)
+                unburned = Math.Max(unburned, Smoothing.Clamp01(SmokedRate / Math.Max(1e-5f, fed - dripped + offPan)));
             BurnRate = burning;
 
             // The heat: the boiler's share of the oil burned, less what too
@@ -606,15 +661,31 @@ namespace RealisticFiring.Core
         }
 
         // Too light a fire for the brick, too strong a pull, or no atomizing, and the fire goes out.
-        private void BlowOut(float oil, bool drowned)
+        private void BlowOut(float dt, float oil, bool drowned, float exhaust)
         {
             if (!FireOn || drowned)
+            {
+                starvedLeft = 1f;
                 return;
+            }
             var hot = Smoothing.Clamp01((BrickTemperature - ColdBrick) / (HotBrick - ColdBrick));
             var smallest = Smoothing.Lerp(SmallestFireColdBrick, SmallestFireHotBrick, hot) * parameters.MaxCombustionRate;
             var blowOut = Smoothing.Lerp(BlowOutColdBrick, BlowOutHotBrick, hot);
-            if (oil <= 0f || Atomizing < FlameAtomizing || (ExcessAir > blowOut && oil < 3f * smallest) || oil < 0.5f * smallest)
+            if (oil <= 0f || (ExcessAir > blowOut && oil < 3f * smallest) || oil < 0.5f * smallest)
                 FireOn = Torch > 0f && oil > 0f && Atomizing >= FlameAtomizing;
+            if (Atomizing >= FlameAtomizing)
+            {
+                starvedLeft = 1f;
+                return;
+            }
+            // Starved, the pan's oil must light off the brick: it holds while
+            // the brick would, worked and fed, and else lasts seconds.
+            var holds = BrickTemperature > BrickRelights
+                ? Math.Min(Smoothing.Clamp01(exhaust / PanHoldsWork), Smoothing.Clamp01(oil / (PanHoldsFeed * parameters.MaxCombustionRate)))
+                : 0f;
+            starvedLeft -= (1f - holds) * dt / Smoothing.Lerp(StarvedLastsCold, StarvedLastsHot, hot * hot);
+            if (starvedLeft <= 0f)
+                FireOn = false;
         }
 
         // The brick heats toward the fire's heat and cools toward the boiler,
@@ -624,7 +695,7 @@ namespace RealisticFiring.Core
             var share = parameters.MaxCombustionRate > 0f ? Smoothing.Clamp01(burning / parameters.MaxCombustionRate) : 0f;
             if (FireOn && burning > 0f)
             {
-                var target = Smoothing.Lerp(BrickRelights + 50f, HotBrick + 150f, share);
+                var target = Starved ? Smoothing.Lerp(PanFireBrick, BrickRelights, share) : Smoothing.Lerp(BrickRelights + 50f, HotBrick + 150f, share);
                 BrickTemperature += (target - BrickTemperature) * Math.Min(1f, dt / BrickHeatTime);
             }
             else

@@ -27,6 +27,11 @@ roll="$project/Assets/RealisticFiring/Textures/smoke_roll_a.png"
 if [[ ! -f "$roll" || "$repo/fx/textures/make_rolling_steam.py" -nt "$roll" ]]; then
     python3 -I "$repo/fx/textures/make_rolling_steam.py" "$project/Assets/RealisticFiring/Textures"
 fi
+churn="$project/Assets/RealisticFiring/Textures/smoke_churn_a.png"
+if [[ ! -f "$churn" || "$repo/fx/textures/make_rolling_steam.py" -nt "$churn" ]]; then
+    python3 -I "$repo/fx/textures/make_rolling_steam.py" "$project/Assets/RealisticFiring/Textures" --style churn
+fi
+python3 -I "$repo/fx/textures/make_rolling_steam.py" "$project/Assets/RealisticFiring/Textures" --combine
 
 if ! "$unity" -batchmode -nographics -quit -projectPath "$project" \
         -executeMethod RealisticFiringFX.PlumeBuilder.BuildFromCommandLine \

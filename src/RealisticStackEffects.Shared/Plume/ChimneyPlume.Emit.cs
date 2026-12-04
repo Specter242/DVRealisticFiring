@@ -72,6 +72,7 @@ namespace RealisticStackEffects
                 blower = steam > 0.02f ? Mathf.Clamp01(fireNow.BlowerSteam / steam) : 1f;
             }
             steamFlowNow = steam;
+            inputs.ExhaustSteamShare = 1f - blower;
             var flue = steam > 0.02f ? Mathf.Min(MostFlueGas, Mathf.Max(0f, through) / steam) : MostFlueGas;
             var settle = 1f - Mathf.Exp(-dt / SteamSettling);
             flueGas += (flue - flueGas) * settle;
@@ -118,6 +119,21 @@ namespace RealisticStackEffects
                 pendingBeatCount--;
             }
             pendingBeats[pendingBeatCount++] = beat;
+            if (Look.SurgeWave > 0.5f)
+            {
+                var waveSpeed = Mathf.Lerp(14f, 22f, Mathf.Clamp01(beatHard));
+                var waveStrength = Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(beatHard));
+                var wave = PlumeSurge.Begin(waveSpeed, waveStrength, since, Look.SurgeDecay);
+                if (wave.Alive > 0f)
+                {
+                    if (surgeWaveCount == surgeWaves.Length)
+                    {
+                        System.Array.Copy(surgeWaves, 1, surgeWaves, 0, surgeWaveCount - 1);
+                        surgeWaveCount--;
+                    }
+                    surgeWaves[surgeWaveCount++] = wave;
+                }
+            }
 
             // Usually well under one spark a beat: round at random. A stoker's
             // lost fines go out with the beat too.
@@ -158,17 +174,66 @@ namespace RealisticStackEffects
         {
             var puff = beat.Puff;
             var color = ToColor(puff.Color);
-            var speed = ExhaustBlast.Speed(flow, puff.Speed, Mathf.Min(LeastBeatSpeed, puff.Speed));
+            var speedFlow = Look.BlastSpeedPower > 0f && Look.BlastSpeedPower != 1f
+                ? Mathf.Pow(Mathf.Clamp01(flow), Look.BlastSpeedPower)
+                : flow;
+            var speed = ExhaustBlast.Speed(speedFlow, puff.Speed, Mathf.Min(LeastBeatSpeed, puff.Speed));
             var late = Mathf.Min(due, Time.deltaTime);
             // As a cluster, a bigger head with lobes beside it; else each
             // the puff's size up the jet.
-            var cluster = Mathf.Clamp01(Look.BeatCluster);
+            var cluster = Mathf.Clamp01(Mathf.Lerp(Look.LightBeatCluster, Look.BeatCluster, Mathf.Clamp01(beatHard)));
             var head = beat.Out == 0;
+            var surgeWaveOn = Look.SurgeWave > 0.5f;
+            var shearOn = Look.JetShear > 0.5f;
+            var isBlowdownCore = flow > 0.35f && (head || beat.Particles < 12 || beat.Out % 4 != 3);
+            var isCore = shearOn && isBlowdownCore;
             beat.Out++;
-            var size = puff.Size * (head ? Mathf.Lerp(1f, ClusterCore, cluster) : Mathf.Lerp(1f, ClusterLobe, cluster));
-            Emit(smoke, speed, size, color, carVelocity, head ? PuffSpread : Mathf.Lerp(PuffSpread, ClusterSpread, cluster),
+            var maxDisk = 0.60f * boreRadius;
+            var surge = Mathf.Clamp01(speedFlow);
+            float emitSpeed, emitSize, emitSpread, emitRadial;
+            var emitColor = color;
+            if (surgeWaveOn && shearOn)
+            {
+                // Continuous radial distribution across the bore: smooth parabolic
+                // pipe-flow launch instead of a binary fast-ball vs slow-fog split.
+                var u = head ? Random.Range(0f, 0.25f) : Mathf.Sqrt(Random.value);
+                var coreSpeed = Mathf.Lerp(speed, puff.Speed, 0.5f);
+                var edgeSpeed = Mathf.Max(LeastBeatSpeed, speed * Mathf.Clamp(Look.RimSpeed, 0.2f, 1f));
+                emitSpeed = PlumeSurge.PipeSpeed(u, coreSpeed, edgeSpeed);
+                emitSize = puff.Size * Mathf.Lerp(0.95f, ClusterLobe, u);
+                emitSpread = Mathf.Lerp(PuffSpread * 0.65f, ClusterSpread * 0.8f, u * u);
+                emitRadial = u;
+                emitColor.a *= Mathf.Lerp(1f, Mathf.Clamp01(Look.RimOpacity), u * u);
+            }
+            else if (shearOn)
+            {
+                if (isCore)
+                {
+                    // Closely spaced blowdown parcels travel together until the head entrains air.
+                    emitSpeed = Mathf.Lerp(speed, puff.Speed, 0.7f);
+                    emitSize = puff.Size * (head ? 1f : 0.8f);
+                    emitSpread = PuffSpread * 0.6f;
+                    emitRadial = Random.Range(0f, 0.15f);
+                }
+                else
+                {
+                    emitSpeed = Mathf.Max(LeastBeatSpeed, speed * Mathf.Clamp(Look.RimSpeed, 0.2f, 1f));
+                    emitSize = puff.Size * ClusterLobe;
+                    emitSpread = Mathf.Lerp(PuffSpread, ClusterSpread, cluster);
+                    emitRadial = Random.Range(0.8f, 1f);
+                    emitColor.a *= Mathf.Clamp01(Look.RimOpacity);
+                }
+            }
+            else
+            {
+                emitSpeed = speed;
+                emitSize = puff.Size * (head ? Mathf.Lerp(1f, ClusterCore, cluster) : Mathf.Lerp(1f, ClusterLobe, cluster));
+                emitSpread = head ? PuffSpread : Mathf.Lerp(PuffSpread, ClusterSpread, cluster);
+                emitRadial = 0.5f;
+            }
+            Emit(smoke, emitSpeed, emitSize, emitColor, carVelocity, emitSpread,
                 BeatSpeedSlowest, BeatSpeedFastest, Lifetime(smoke, puff.LifetimeScale),
-                Aloft(smoke), puff.SmokeShare, ToColor(puff.SmokeColor), steamCloud, late: late);
+                Aloft(smoke), puff.SmokeShare, ToColor(puff.SmokeColor), steamCloud, late: late, maxDisk: maxDisk, surge: surge, radial: emitRadial);
 
             // The jet's streaks: its smoke, and its white only as far as it
             // has formed in their half second.
@@ -197,9 +262,15 @@ namespace RealisticStackEffects
                 var one = Look.OneExhaust > 0.5f;
                 var soot = new Color(color.r * 0.8f, color.g * 0.8f, color.b * 0.8f, Mathf.Min(1f, color.a + 0.1f));
                 var sootSmoke = new Color(puff.SmokeColor.R * 0.8f, puff.SmokeColor.G * 0.8f, puff.SmokeColor.B * 0.8f, 1f);
+                var sootSpeed = shearOn ? speed * 1.05f : speed * 0.9f;
+                var sootSpread = shearOn ? PuffSpread * 0.6f : PuffSpread;
                 for (; beat.SootOut * beat.Particles < beat.Out * beat.Soot; beat.SootOut++)
-                    Emit(smoke, speed * 0.9f, puff.Size * 0.6f, soot, carVelocity, PuffSpread, BeatSpeedSlowest, BeatSpeedFastest,
-                        SootLifetime(puff.LifetimeScale), Aloft(smoke), one ? puff.SmokeShare : 1f, one ? sootSmoke : soot, steamCloud, late: late);
+                {
+                    var sootRadial = surgeWaveOn && shearOn ? Random.Range(0f, 0.45f) : (shearOn ? 0f : PlumeAloft.NoShearBand);
+                    Emit(smoke, sootSpeed, puff.Size * 0.6f, soot, carVelocity, sootSpread, BeatSpeedSlowest, BeatSpeedFastest,
+                        SootLifetime(puff.LifetimeScale), Aloft(smoke), one ? puff.SmokeShare : 1f, one ? sootSmoke : soot, steamCloud,
+                        late: late, maxDisk: maxDisk, surge: surge, radial: sootRadial);
+                }
             }
         }
 
@@ -208,7 +279,7 @@ namespace RealisticStackEffects
         // cloud's particles beside it.
         private Color JetColor(JetParcel parcel, float age, float height = 0f)
         {
-            var past = airVelocity - stackVelocity;
+            var past = MouthAir - stackVelocity;
             var steam = PlumeRise.SteamLeft(parcel.Thickness, steamCloud, age, new Vector2(past.x, past.z).magnitude, tuning.SteamMixing, tuning.SteamForming,
                 SteamCloud.Sheath(height, 2f * boreRadius, tuning.WhiteByHeight));
             var whole = steam + parcel.Thickness.SmokeDepth;
@@ -223,11 +294,11 @@ namespace RealisticStackEffects
         // through Unity's shape module.
         private static void Emit(ParticleSystem system, float speed, float size, Color color, Vector3 carVelocity,
             float spread, float slowest, float fastest, float lifetime = 0f, PlumeAloft plume = null, float smokeShare = 0f,
-            Color smokeColor = default, SteamCloud cloud = null, uint seed = 0, float late = 0f)
+            Color smokeColor = default, SteamCloud cloud = null, uint seed = 0, float late = 0f, float maxDisk = float.PositiveInfinity, float surge = 1f, float radial = PlumeAloft.NoShearBand)
         {
             var transform = system.transform;
             var up = transform.up;
-            var disk = Random.insideUnitCircle * system.shape.radius;
+            var disk = Random.insideUnitCircle * Mathf.Min(system.shape.radius, maxDisk);
             var start = Emitter(system) + transform.right * disk.x + transform.forward * disk.y;
             var jitter = Random.insideUnitSphere * spread;
             var launch = (up + jitter).normalized * (speed * Random.Range(slowest, fastest));
@@ -253,7 +324,7 @@ namespace RealisticStackEffects
             {
                 // The plume knows the particle by its seed: how much is smoke.
                 emit.randomSeed = (uint)Random.Range(int.MinValue, int.MaxValue);
-                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud);
+                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud, surge, radial);
             }
             system.Emit(emit, 1);
         }

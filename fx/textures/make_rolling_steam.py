@@ -32,7 +32,18 @@ stack, the shader draws it as the plume's own wisp flipbook instead
 art is our own and the output is reproducible. Requires numpy and Pillow;
 about ten minutes on 16 cores.
 
-Usage: make_rolling_steam.py OUTPUT_DIR [--preview PREVIEW.png]
+  smoke_churn_a.png, smoke_churn_b.png
+                    the same, laid out alike, for coal smoke (--style
+                    churn): ragged, lopsided puffs, thin in patches, their
+                    outline churning with the roll, where the steam's
+                    round lobes slid up the plume as discs
+  smoke_puffs_a.png, smoke_puffs_b.png
+                    the two in one sheet each (--combine, from the four
+                    above): 16 x 32 frames, the steam's eight puffs over
+                    the coal smoke's, so the mod picks each particle's
+
+Usage: make_rolling_steam.py OUTPUT_DIR [--style roll|churn] [--preview PREVIEW.png]
+       make_rolling_steam.py OUTPUT_DIR --combine
 """
 
 import argparse
@@ -222,6 +233,85 @@ def density(shape, loop):
     return (rho * border).astype(np.float32)
 
 
+def fractal(noise, p, frequency, octaves, offsets):
+    """Signed fractal noise, about -0.5 to 0.5."""
+    total, amplitude, norm = 0.0, 1.0, 0.0
+    for octave in range(octaves):
+        total = total + amplitude * noise(p * (frequency * 2 ** octave) + offsets[octave])
+        norm += amplitude
+        amplitude *= 0.5
+    return total / norm
+
+
+# Coal smoke's puffs: their body's size (× the steam's), broad swell and lumps (their share of the outline),
+# the lumps' frequency, how firm their fronts are (the density's ramp),
+# thin patches (their floor and bias), and the smoke's extinction.
+CHURN = dict(size=1.2, broad=0.45, lumps=0.7, lump_size=2.4, firm=0.3, patch_floor=0.35, patch_bias=0.2, extinction=12.0,
+             fit=0.45, reach_from=0.62, reach_to=0.76, reach_fade=1.5)
+
+
+def churned(shape, loop):
+    """A puff of coal smoke rather than of steam (a reference video,
+    2026-12-01): no round lobes, whose even scallops slid up the plume as
+    discs, but a soft, lopsided body cut by turbulent noise at a few sizes,
+    so its outline is ragged and it is thin in patches through. All of the
+    noise rides the puff's roll (Hill's vortex, as the lobes do), so its
+    outline churns too: two fields half a loop apart, each faded out as it
+    restarts, so the loop is seamless."""
+    rng = np.random.default_rng(shape["seed"])
+    noise = Noise(rng)
+    offsets = [rng.uniform(0, 32, size=(4, 3)).astype(np.float32) for _ in range(8)]
+    a, squash, stretch, second = shape["a"], shape["squash"], shape["stretch"], shape["second"]
+    c = (np.arange(GRID) + 0.5) / GRID * 2 - 1
+    Z, Y, X = np.meshgrid(c, -c, c, indexing="ij")
+    p = np.stack([X, Y, Z], -1).astype(np.float32)
+    q = p - np.array([0.0, -0.08, 0.0], np.float32)
+    q[..., 0] -= shape["shear"] * q[..., 1]
+    # Lopsided: the body's own shape bent by broad noise, not only its edge.
+    q = q + 0.45 * np.stack([fractal(noise, q, 1.2, 2, offsets[5 + i] + 40.0) for i in range(3)], -1)
+    # Within the frame however lopsided (a body cut at its edge drew straight).
+    grown = min(CHURN["size"], CHURN["fit"] / (a * max(1.0, stretch)))
+    core = grown * a
+    d = np.sqrt((q[..., 0] / stretch) ** 2 + (q[..., 1] / squash) ** 2 + q[..., 2] ** 2) / core
+    if second is not None:
+        middle = np.array(second[:3], np.float32)
+        d2 = np.sqrt(((q - middle) ** 2).sum(-1)) / (second[3] * grown / 0.78)
+        d = -0.12 * np.log(np.exp(-d / 0.12) + np.exp(-d2 / 0.12))
+
+    def field(age, first):
+        # The vortex spans the frame, so the whole body rolls inside it
+        # (outside, its flow swept the noise into straight streaks).
+        at = back_trace(q, age * 0.3, 0.92)
+        # Lumps of many sizes (billowy noise: rounded, but none alike),
+        # on a broad, lopsided swell.
+        edge = (CHURN["broad"] * fractal(noise, at, 1.2, 2, offsets[first])
+                + CHURN["lumps"] * (billows(noise, at, CHURN["lump_size"], 3, offsets[first + 1]) - 0.36))
+        fine = 1 - np.abs(fractal(noise, at, 5.0, 3, offsets[first + 2]))
+        patches = smoothstep(-0.3, 0.3, fractal(noise, at, 2.0, 2, offsets[first] + 11.0) + CHURN["patch_bias"])
+        return edge, (CHURN["patch_floor"] + (1 - CHURN["patch_floor"]) * patches) * (0.75 + 0.25 * fine)
+
+    later = (loop + 0.5) % 1.0
+    wa = 1 - abs(1 - 2 * loop)
+    wb = 1 - wa
+    edge_a, inside_a = field(loop, 0)
+    edge_b, inside_b = field(later, 2)
+    edge = (wa * edge_a + wb * edge_b) / np.sqrt(wa * wa + wb * wb)
+    inside = wa * inside_a + wb * inside_b
+    # Within the circle the shader reads (0.79 of the frame's half-width):
+    # the lumps dwindle toward it rather than being cut, so the outline
+    # stays ragged (cut by the frame's square, a lopsided puff drew a
+    # straight edge and a square corner, and the shader's cut an arc;
+    # Gemini, job 3553, 2026-12-01).
+    r = np.sqrt((p ** 2).sum(-1))
+    reach = CHURN["reach_fade"] * smoothstep(CHURN["reach_from"], CHURN["reach_to"], r)
+    # Firm enough at the lumps' fronts that they shade one another.
+    rho = smoothstep(0.0, CHURN["firm"], 1 - d + edge - reach) * inside
+    # Looser below, where a rising puff trails.
+    rho = rho * (1 - 0.3 * smoothstep(0.0, -0.6, q[..., 1]))
+    border = smoothstep(CHURN["reach_to"] + 0.02, CHURN["reach_to"] - 0.06, r)
+    return (rho * border).astype(np.float32)
+
+
 def through(depth, axis, from_high):
     """The optical depth from each cell out of the grid along an axis, to its high or low end."""
     if from_high:
@@ -256,8 +346,11 @@ def resized(image):
 
 
 def frame(job):
-    variant, step = job
-    opacity, light = lit(density(puff(variant), step / FRAMES))
+    variant, step, style = job
+    if style == "churn":
+        opacity, light = lit(churned(puff(variant), step / FRAMES), extinction=CHURN["extinction"])
+    else:
+        opacity, light = lit(density(puff(variant), step / FRAMES))
     return np.clip(resized(opacity), 0, 1), {key: np.clip(resized(value), 0, 1) for key, value in light.items()}
 
 
@@ -309,13 +402,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("output", type=pathlib.Path)
     parser.add_argument("--preview", type=pathlib.Path)
+    parser.add_argument("--style", choices=("roll", "churn"), default="roll",
+                        help="roll: steam's round lobes (smoke_roll_*); churn: coal smoke's ragged puffs (smoke_churn_*)")
+    parser.add_argument("--combine", action="store_true",
+                        help="stack smoke_roll_* over smoke_churn_* into smoke_puffs_* (no puffs drawn)")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    jobs = [(variant, step) for variant in range(VARIANTS) for step in range(FRAMES)]
+    if args.combine:
+        for side in ("a", "b"):
+            steam = Image.open(args.output / f"smoke_roll_{side}.png")
+            smoke = Image.open(args.output / f"smoke_churn_{side}.png")
+            sheet = Image.new("RGBA", (steam.width, steam.height + smoke.height))
+            sheet.paste(steam, (0, 0))
+            sheet.paste(smoke, (0, steam.height))
+            sheet.save(args.output / f"smoke_puffs_{side}.png")
+        return
+    jobs = [(variant, step, args.style) for variant in range(VARIANTS) for step in range(FRAMES)]
     with multiprocessing.Pool() as pool:
         frames = pool.map(frame, jobs)
-    atlas(frames, ("right", "top", "front", "opacity")).save(args.output / "smoke_roll_a.png")
-    atlas(frames, ("left", "bottom", "back", "thickness")).save(args.output / "smoke_roll_b.png")
+    atlas(frames, ("right", "top", "front", "opacity")).save(args.output / f"smoke_{args.style}_a.png")
+    atlas(frames, ("left", "bottom", "back", "thickness")).save(args.output / f"smoke_{args.style}_b.png")
     if args.preview:
         preview(frames, args.preview)
 

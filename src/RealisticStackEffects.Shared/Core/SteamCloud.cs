@@ -174,12 +174,18 @@ namespace RealisticStackEffects.Core
         /// photos' exhaust is attached to it, white from the lip in damp
         /// air). By its age alone a hard beat's steam, leaving at 18 m/s,
         /// was some metres up before it showed. 0 lengths: by its age only.
+        /// The layer's share of the jet's cross-section, a ring in from the
+        /// rim: 1 - (1 - x)², x its height over the meeting's, so it grows
+        /// fastest at the lip. By its height alone (x) a light beat in cold
+        /// air left the lip a faint grey (opacity 0.09 in its first 0.3 m,
+        /// job 3565), where RGS 20's at Golden is attached and opaque.
         /// </summary>
         public static float Sheath(float height, float bore, float lengths)
         {
             if (!(lengths > 0f) || !(bore > 0f))
                 return 0f;
-            return Math.Min(1f, Math.Max(0f, height) / (lengths * bore));
+            var x = Math.Min(1f, Math.Max(0f, height) / (lengths * bore));
+            return 1f - (1f - x) * (1f - x);
         }
 
         /// <summary>Whether the white has formed and only evaporates from <paramref name="age"/> s on (true when it never forms).</summary>

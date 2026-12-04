@@ -85,7 +85,8 @@ namespace RealisticFiring.Visuals
             var scale = scaler != null ? scaler.endScale : pivot.localScale;
             bed.axisOf = axisOf;
             bed.toPivot = toPivot;
-            var kind = bed.Build(firebox, pivot, scale, coal, filter.sharedMesh, slider);
+            var kind = bed.Build(firebox, pivot, scale, scaler != null ? scaler.startScale : (Vector3?)null, coal, filter.sharedMesh, slider);
+            var floor = bed.FindFloor(fire.transform, car?.carLivery != null ? LocomotiveProfiles.For(car.carLivery.id)?.Cab?.CoalFloor : null);
             // The pile lies on the grate, so its tilt is the grate's slope; a
             // moving loco shakes coal down it.
             var slope = Mathf.Asin(Mathf.Clamp(forward.y, -1f, 1f)) * Mathf.Rad2Deg;
@@ -95,13 +96,16 @@ namespace RealisticFiring.Visuals
                 var box = new Bounds(car.transform.InverseTransformPoint(bed.BedPoint(0f, 0f, 0f)), Vector3.zero);
                 for (var c = 1; c < 8; c++)
                     box.Encapsulate(car.transform.InverseTransformPoint(bed.BedPoint(c & 1, (c >> 1) & 1, (c >> 2) & 1)));
+                // From the maker's grate up, wherever the bed was raised to in
+                // its box: the ashpan's handle and glow go by it.
+                box.Encapsulate(box.min - new Vector3(0f, bed.boxLift, 0f));
                 firebox.SetGrateBox(box);
             }
             return $"zoned coal bed ({kind}) built from '{coal.name}', {bed.bed.size.x * bed.fullScale.x:F2} m wide " +
                    $"and {bed.bed.size.z * bed.fullScale.z:F2} m long, grate sloping {slope:F1}° " +
                    $"(up toward the front when positive), turned {Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg:F1}°" +
                    (slider != null ? ", at the sliding pile's empty place" : "") +
-                   (bed.floorLift > 0f ? $", raised {bed.floorLift * 100f:F0} cm {bed.liftReason}" : "");
+                   (bed.floorLift > 0f ? $", raised {bed.floorLift * 100f:F0} cm {bed.liftReason}" : "") + floor;
         }
 
         // Which of the pivot's axes runs across the car (the bed's x), up (y),
@@ -165,7 +169,7 @@ namespace RealisticFiring.Visuals
             return box;
         }
 
-        private string Build(RealisticFirebox owner, Transform coalPivot, Vector3 scale, Renderer coal, Mesh stockMesh, IndicatorSlider slider)
+        private string Build(RealisticFirebox owner, Transform coalPivot, Vector3 scale, Vector3? emptyScale, Renderer coal, Mesh stockMesh, IndicatorSlider slider)
         {
             firebox = owner;
             ByFirebox[owner] = this;
@@ -199,6 +203,16 @@ namespace RealisticFiring.Visuals
                     bed.Encapsulate(InBed(corner));
                 }
             }
+            // A pile that starts at no height lies empty at its pivot: the CCL
+            // piles are a slab 0.11 to 0.47 m over it. Measured through the
+            // pivot's scale of the moment, the bed stood at the pivot in a cab
+            // built with the box empty and at the full pile's place, up to
+            // 0.42 m higher, in one built with coal in it (Hudson, 2026-12-03).
+            if (slider == null && emptyScale.HasValue)
+            {
+                var (foot, top) = StockPile.Extent(FromPivot(emptyScale.Value).y, bed.min.y, bed.max.y);
+                bed.SetMinMax(new Vector3(bed.min.x, foot, bed.min.z), new Vector3(bed.max.x, top, bed.max.z));
+            }
             var depth = bed.size.y * Mathf.Abs(fullScale.y);
             var flat = depth < FlatPile;
             // The bed stands on a floor laid over the empty pile where there
@@ -230,6 +244,17 @@ namespace RealisticFiring.Visuals
             }
             if (flat && Mathf.Abs(fullScale.y) > 1e-4f)
                 bed.max = new Vector3(bed.max.x, bed.min.y + NominalDepth / Mathf.Abs(fullScale.y), bed.max.z);
+            // A hopper's box is as wide as the bed only some way up it: the
+            // bed stands there, in the depth left (the Hudson's and QJ's).
+            var shape = owner.Car?.carLivery != null ? LocomotiveProfiles.For(owner.Car.carLivery.id)?.Cab?.CoalBed : null;
+            if (shape is (float over, float deep) && Mathf.Abs(fullScale.y) > 1e-4f)
+            {
+                boxLift = over;
+                floorLift += over;
+                liftReason = "to where its box is as wide";
+                rest += up * over;
+                bed.max = new Vector3(bed.max.x, bed.min.y + deep / Mathf.Abs(fullScale.y), bed.max.z);
+            }
             owner.SetGrateArea(Mathf.Max(MinGrateArea, Mathf.Abs(bed.size.x * fullScale.x * bed.size.z * fullScale.z)));
 
             var prefab = PlumeAssets.FireboxPrefab;

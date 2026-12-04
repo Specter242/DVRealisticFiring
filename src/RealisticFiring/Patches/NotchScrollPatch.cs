@@ -18,9 +18,11 @@ namespace RealisticFiring.Patches
             if (action == ScrollAction.Release)
                 return !gate.ContinuousValue;
             var spec = __instance.GetComponent<Rotary>();
-            if (!gate.Take() || spec == null || spec.notches < 2 || __instance.IsGrabbed() || !__instance.InteractionAllowed)
+            if (spec == null || spec.notches < 2 || __instance.IsGrabbed() || !__instance.InteractionAllowed)
                 return false;
-            gate.Turn(__instance, spec, action.IsPositive() ? 1 : -1);
+            var steps = gate.Steps(action.IsPositive() ? 1 : -1);
+            if (steps != 0)
+                gate.Turn(__instance, spec, steps);
             return false;
         }
     }
@@ -66,6 +68,8 @@ namespace RealisticFiring.Patches
         private Rigidbody body;
         private bool wasKinematic;
         private bool turning;
+
+        internal bool Turning => turning;
         private float goalValue;
         private float fromAngle;
         private float goalAngle;
@@ -73,6 +77,13 @@ namespace RealisticFiring.Patches
         private float started;
         private float duration;
         private bool invert;
+
+        // A finely stepped valve: more steps a click as the turning goes on.
+        internal Core.FineScroll Fine;
+
+        /// <summary>The steps a scroll that way moves it, signed; 0 when it is part of the last click.</summary>
+        internal int Steps(int direction) =>
+            Fine != null ? Fine.Take(Time.unscaledTime, direction) : Take() ? direction : 0;
 
         public bool Take()
         {

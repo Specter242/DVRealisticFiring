@@ -255,7 +255,10 @@ namespace RealisticFiring.Visuals
             frame.rotation = Quaternion.LookRotation(into, up.sqrMagnitude > 1e-6f ? up : facing * Vector3.up);
             frame.position = mount.TransformPoint(offset / 100f);
 
-            var engine = flow.TryGetPort(StokerJetControls.Engine.PortId, out var enginePort);
+            // Only an engine fitted with the mod's stoker has it; the lookup logs an error for any other.
+            Port enginePort = null;
+            var engine = flow.OrderedSimComps.Any(c => c != null && c.id == StokerJetControls.Engine.Id)
+                         && flow.TryGetPort(StokerJetControls.Engine.PortId, out enginePort);
             BuildPipes(frame, engine);
             var supply = cabProfile?.StokerSupplyPipeAt is float supplyAt
                 ? BuildSupplyPipe(frame, car, supplyAt)
@@ -288,6 +291,7 @@ namespace RealisticFiring.Visuals
 
             var copied = !engine && cabProfile?.StokerValveCopyPath is string copyPath
                 ? PlaceStokerValveCopy(car, flow, frame, mount, copyPath, anchorPort, sourceControl, sourceLabel, plateFacing)
+                  + RekeyStokerValve(interior, copyPath)
                 : null;
 
             var gauges = StokerGauges.Build(frame, livery.interiorPrefab.transform, car);
@@ -611,6 +615,20 @@ namespace RealisticFiring.Visuals
             return $"a copy of its stoker valve under the manifold{(label ? " with a STOKER plate" : "")} ({supply})";
         }
 
+        // The FEF-3's stoker wheel was made from its blower's and kept the
+        // blower's keys, so they turned both (tracker #160): it answers the
+        // stoker keys of the Hudson, QJ and S484-840 instead.
+        private static string RekeyStokerValve(Transform interior, string path)
+        {
+            var valve = interior.Find(path);
+            var control = valve != null ? valve.GetComponentInChildren<InteractablePortFeeder>(true)?.transform : null;
+            if (control == null || CabKeys.Unbind(interior, control, "BlowerIncremental", "BlowerAbsolute", "BlowerToggle") == 0)
+                return "";
+            return "; the blower's keys taken off its stoker valve, which is " + CabKeys.Bind(interior, control, StokerKeys, flip: false);
+        }
+
+        private const string StokerKeys = "GearAIncrement";
+
         // The supply pipe: from the header straight into the panel to the first
         // surface of the loco behind it, with a flange where it enters. The
         // ray runs in the car body's physics pose, where its colliders are; a
@@ -809,7 +827,7 @@ namespace RealisticFiring.Visuals
         }
     }
 
-    /// <summary>Names a cab control under the cursor while it is hovered.</summary>
+    /// <summary>Names a cab control under the cursor while it is hovered, where the player's setting has it.</summary>
     internal sealed class HoverName : MonoBehaviour, IHoverReaction
     {
         private bool hovered;
@@ -823,11 +841,15 @@ namespace RealisticFiring.Visuals
 
         public void OnUnhovered() => hovered = false;
 
+        /// <summary>What a hovered control shows under <paramref name="settings"/>; null with the text off.</summary>
+        internal static string Shown(Settings settings, System.Func<string> source, string text) =>
+            !settings.ShowValveText ? null : source != null ? source() : text;
+
         private void Update()
         {
             if (!hovered)
                 return;
-            var text = Source != null ? Source() : Text;
+            var text = Shown(Main.Settings, Source, Text);
             if (string.IsNullOrEmpty(text))
                 return;
             var cursorText = SingletonBehaviour<InteractionTextControllerNonVr>.Instance;

@@ -13,7 +13,7 @@ namespace RealisticFiring.Sim
         // to older readers (tag 255, length 65535), so they drop this packet
         // before interpreting any changed struct fields.
         internal const int HeaderSize = 11;
-        private static readonly ulong LayoutHash = HashLayout("sections-v14-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
+        private static readonly ulong LayoutHash = HashLayout("sections-v15-fouling-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
             + Codec<InjectorFlow>.Layout + Codec<FeedPumpFlow>.Layout + Codec<BoosterFlow>.Layout + Codec<OilFireState>.Layout
             + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout + Codec<FiremanState>.Layout);
         internal static string LayoutSignature => LayoutHash.ToString("x16");
@@ -200,6 +200,9 @@ namespace RealisticFiring.Sim
                         w.Write(water.ThermalShock.Stress);
                         w.Write(water.ThermalShock.WarmingTooFast);
                         w.Write(water.TubeLeakRate);
+                        w.Write(water.Fouling.ScaleMass);
+                        w.Write(water.Fouling.SootLoss);
+                        w.Write(water.Plug != null ? water.Plug.CoreTemperature : 0f);
                     });
                 if (booster != null)
                     Section(writer, Booster, w =>
@@ -452,9 +455,12 @@ namespace RealisticFiring.Sim
                     var shockStress = Finite(r);
                     var warmingTooFast = r.ReadBoolean();
                     var tubeLeakRate = Finite(r);
+                    var scale = Finite(r);
+                    var soot = Finite(r);
+                    var plugCore = Finite(r);
                     water.PlugVent = vent;
-                    if (water.Plug != null && water.Plug.Melted != melted)
-                        water.Plug.Restore(melted, water.Plug.CoreTemperature);
+                    water.Plug?.Restore(melted, plugCore);
+                    water.Fouling.Restore(scale, soot);
                     water.Alarm?.Mirror(sounding);
                     water.MirrorGlass(impuritiesActive, hasSurface, trueSurface, foam, foamingPpm, choke, hasColumn ? column : float.NaN, blowAge, blowing);
                     water.MirrorThermalShock(shockWear, shockStress, warmingTooFast, tubeLeakRate, shockActive);

@@ -213,6 +213,7 @@ namespace RealisticFiring.Visuals
                     }
                     // m, softly no taller than the tallest, as a share of the pile's height.
                     up = tallest * (float)System.Math.Tanh(up / tallest) / pileHeight;
+                    up += FloorLiftAt(k, across, along);
                     heaped[k] = up;
                     heapMost = Mathf.Max(heapMost, up);
                     heapFresh[k] = fresh;

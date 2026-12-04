@@ -287,11 +287,25 @@ namespace RealisticFiring
             fireUpCheckTime = Time.time;
             // The step, not its live figures, so a changing count does not
             // repeat it; lit with the lighter, the same step says so again.
-            var advice = FiringAdvice.ForOil(ReadOil(oil));
-            var step = advice.LightingStep > 0 ? $"{advice.LightingStep}{advice.Level}" : null;
+            var reading = ReadOil(oil);
+            var advice = FiringAdvice.ForOil(reading);
+            var step = FireUpStep(reading, advice);
             if (step != null && step != lastFireUpStep)
                 Notify(advice.Text);
             lastFireUpStep = step;
+        }
+
+        /// <summary>
+        /// What the fire-up notices say again only when it changes: a lighting
+        /// step, or a running engine's fire gone out that wants acting on; null
+        /// for neither, such as a fire shut off on purpose.
+        /// </summary>
+        internal static string FireUpStep(OilReading reading, Advice advice)
+        {
+            if (advice.LightingStep > 0)
+                return $"{advice.LightingStep}{advice.Level}";
+            var state = FiringAdvice.Out(reading);
+            return state != OilOut.Lit && state != OilOut.Cold && advice.Level == AdviceLevel.Act ? state.ToString() : null;
         }
 
  internal static string ToggleSteamLine(RealisticOilFirebox oil) =>
@@ -643,6 +657,9 @@ namespace RealisticFiring
                 FlueSoot = fire.FlueSoot,
                 BlowerOn = Blower(oil.Car) > 0.05f,
                 AtomizerOpen = oil.AtomizerValve > 0.01f,
+                FiringValve = oil.Feed != null ? oil.Feed.FiringValve : 0f,
+                FeedRate = fire.FeedRate,
+                Atomizing = fire.Atomizing,
                 DoorOpening = oil.DoorOpening,
                 FiremanActive = oil.Fireman != null && oil.Fireman.Fireman.Mode != FiremanMode.Off,
                 StandNearby = oil.StandReaches,
@@ -699,7 +716,7 @@ namespace RealisticFiring
                 filling += $", direct steam {rig.SteamRate:F2} kg/s (valve {rig.HoseSteam:P0})";
             if (rig.HoseIn && (rig.PlantWaterBilled > 0f || rig.PlantFuelBilled > 0f))
                 filling += $", on the loco's fees {rig.PlantWaterBilled:F0} kg of the plant's water and {rig.PlantFuelBilled:F0} kg of its {rig.PlantFuelName}";
-            var pump = rig.Pump != null ? $"; {Visuals.FeedPumpCab.Hover(rig)}" : "";
+            var pump = rig.Pump != null ? $"; {Visuals.FeedPumpCab.Status(rig)}" : "";
             var water = BoilerWaterRig.TryGet(rig.Car, out var waterRig) ? $"; {DescribeWater(waterRig)}" : "";
             return $"boiler {rig.BoilerPressure:F1} bar, water {rig.WaterLevel:P0}, {injector}{filling}{pump}{water}";
         }

@@ -7,6 +7,11 @@ namespace RealisticStackEffects
 {
  internal sealed partial class PlumeAloft
     {
+        internal const float NoShearBand = -1f;
+
+        private static float SmoothRange(float from, float to, float value)
+            => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, to, value));
+
  public const float Lifetime = 240f;
 
         // A particle this close under its cap is at the roof, m.
@@ -57,6 +62,8 @@ namespace RealisticStackEffects
             public float InversionSpread;
             // When it was last carried aloft, by the game's clock, s (0: not yet).
             public float CarriedAt;
+            // How far it is out of the weather's wind, in a tunnel (TunnelSmoke.Shelter).
+            public float Shelter;
             // Its place across the plume, in the unit ball (PlumeParcels.Roll
             // turns it over), and how far from the plume's middle it has
             // been set by it, m.
@@ -66,6 +73,12 @@ namespace RealisticStackEffects
             // Where it was last to be set, and the velocity it was given to get there.
             public Vector3 Set;
             public Vector3 Outward;
+            // How strongly this particle left on a beat surge (0 between beats while working, 1 beat peak or standing).
+            public float Surge;
+            // Working exhaust ranges from core (0) to rim (1). Other flow uses NoShearBand.
+            public float Radial;
+            // Extra flipbook roll accumulated as chuff surge waves sweep through this parcel.
+            public float SurgeRoll;
         }
 
         /// <summary>
@@ -88,8 +101,12 @@ namespace RealisticStackEffects
             internal int ShadeRound;
             // How hard the beat was that it left on (ChimneyPlume's, for its wisp); NaN until asked.
             internal float Hard;
+            // Last height above the stack lip, m (for ramping silhouette fringe clear of the rim).
+            internal float Height;
             // Its smoke's opacity as it left the lip (its parcel's, which does not change).
             internal float SmokeAtLip;
+            // How much of it is smoke, not steam, as it left (PlumeParcels.Smokiness).
+            internal float Smokiness;
             // Fading out: worked out every pass, so the fade is even.
             internal bool Retiring;
             // The last cycle it was seen in: forgotten when a whole cycle passes without it.
@@ -107,6 +124,8 @@ namespace RealisticStackEffects
             internal float RollFrom;
             internal float RollPace;
             internal float Puff;
+            // Below the share of smoky particles that take coal smoke's puffs, it does.
+            internal float Sooty;
             internal bool Mirrored;
         }
 
@@ -187,6 +206,39 @@ namespace RealisticStackEffects
             /// </summary>
             public float RiseShown;
 
+            /// <summary>
+            /// Share of buoyant rise right at the stack lip (0 to 1), ramping to
+            /// 1 by 12 m up so fast chuffs brake sharply near the stack while
+            /// towering plumes aloft keep full lift.
+            /// </summary>
+            public float NearRise;
+
+            /// <summary>
+            /// Radial jet shear layer (0 off, 1 on): fast low-drag center core
+            /// shooting up through slower, higher-drag, outward-peeling outer rims.
+            /// </summary>
+            public float JetShear;
+
+            // The standing stream and unclassified particles have no shear band.
+            public static float ShearWeight(float height, float radial)
+                => radial < 0f ? 0f : 1f - SmoothRange(2.5f, 7.5f, height);
+            public float CoreDrag;
+            public float RimDrag;
+            public float RimPeel;
+            public float RimVeil;
+
+            /// <summary>
+            /// Propagating chuff surge waves moving up through the near-stack plume:
+            /// accelerates the center of the existing column while rolling the shoulders outward.
+            /// </summary>
+            public float SurgeWave;
+            public float SurgeBoost;
+            public float SurgeBulge;
+            public float SurgeFocus;
+            public float SurgeRoll;
+            public SurgeWave[] Waves;
+            public int WaveCount;
+
             /// <summary>How fast the air's turbulence spreads the plume as it ages, × (<see cref="PlumeTuning.TrailSpread"/>).</summary>
             public float Spread;
 
@@ -242,6 +294,20 @@ namespace RealisticStackEffects
             /// </summary>
             public int Puffs;
             public float RollRate;
+
+            /// <summary>
+            /// The families the puffs come in (the steam's round ones, then
+            /// coal smoke's ragged ones), and the share of smoky particles
+            /// that take coal smoke's (0: none): from none at ChurnFrom of
+            /// smokiness (PlumeParcels.Smokiness) to all at ChurnTo.
+            /// </summary>
+            public int PuffFamilies;
+            public float Churn;
+            public float ChurnFrom;
+            public float ChurnTo;
+
+            /// <summary>A particle drawn with coal smoke's puffs, its quad × this (PlumeLook.ChurnSize).</summary>
+            public float ChurnSize;
             public float RollSlows;
 
             /// <summary>
@@ -258,6 +324,18 @@ namespace RealisticStackEffects
 
             /// <summary>Whether the engine is under a roof now, pushing the bore's air along.</summary>
             public bool InTunnel;
+
+            /// <summary>How far the stack's mouth is out of the weather's wind, in a tunnel (<see cref="TunnelSmoke.Shelter"/>).</summary>
+            public float Shelter;
+
+            /// <summary>The speed of the air past the stack for smoke <paramref name="shelter"/> out of the weather's wind, which is <paramref name="shear"/> × the ground's there, m/s.</summary>
+            public float SpeedPast(float shear, float shelter)
+            {
+                if (shear <= 1f && shelter <= 0f || Wind.sqrMagnitude <= 1e-6f)
+                    return Speed;
+                var past = Still + Wind * (TunnelSmoke.WindShare(shear, shelter) - 1f) - Train;
+                return (past - Up * Vector3.Dot(past, Up)).magnitude;
+            }
 
             /// <summary>Where the plume shows fainter than this its particles fade out (<see cref="SmokeDetail.Faint"/>).</summary>
             public float Faint;
@@ -403,6 +481,7 @@ namespace RealisticStackEffects
                     parcel.SmokeColor.a);
             }
             record.SmokeAtLip = PlumeRise.OpacityOf(parcel.Thickness.SmokeDepth, 0f);
+            record.Smokiness = smokiness;
             record.Parcel = parcel;
             record.Here = 1f;
             record.Shape = Vector4.zero;
@@ -410,6 +489,7 @@ namespace RealisticStackEffects
             record.Shade = 0f;
             record.ShadeRound = -1;
             record.Hard = float.NaN;
+            record.Height = 0f;
             record.Retiring = false;
             record.Cycle = cycle;
             record.Seed = seed;
@@ -419,6 +499,7 @@ namespace RealisticStackEffects
             record.RollFrom = Hash(seed ^ 0x1b56c4e9u);
             record.RollPace = 0.7f + 0.6f * Hash(seed ^ 0x2545f491u);
             record.Puff = Hash(seed ^ 0x68e31da4u);
+            record.Sooty = Hash(seed ^ 0x3c6ef372u);
             record.Mirrored = Hash(seed ^ 0xb5297a4du) < 0.5f;
             records[seed] = record;
             return record;
@@ -525,7 +606,7 @@ namespace RealisticStackEffects
         /// Records what a particle about to be emitted with <paramref name="seed"/>
         /// carries: its steam and smoke, and the color of its smoke.
         /// </summary>
-        public void Expect(uint seed, Color color, float size, float smokeShare, Color smokeColor, SteamCloud cloud)
+        public void Expect(uint seed, Color color, float size, float smokeShare, Color smokeColor, SteamCloud cloud, float surge = 1f, float radial = NoShearBand)
         {
             emitted++;
             // Kept through the next cycle's end, though the engine has yet to show the particle.
@@ -538,6 +619,8 @@ namespace RealisticStackEffects
                 Cloud = cloud,
                 FromStack = true,
                 Rate = emissionRate,
+                Surge = Mathf.Clamp01(surge),
+                Radial = radial,
             }).Cycle = cycle + 1;
         }
 
@@ -566,7 +649,7 @@ namespace RealisticStackEffects
             across.Normalize();
             along = Vector3.Cross(across, frame.Up).normalized;
             eddySpeed = frame.Eddies > 0f
-                ? PlumeTurbulence.EddyStir * PlumeRise.RiseSpeed(frame.Flux, 0f, frame.Speed, frame.RiseShown) * frame.Eddies
+                ? PlumeTurbulence.EddyStir * PlumeRise.RiseSpeed(frame.Flux, 0f, frame.SpeedPast(1f, frame.Shelter), frame.RiseShown) * frame.Eddies
                 : 0f;
             windAcross = Vector3.Dot(frame.Wind, across);
             windAlong = Vector3.Dot(frame.Wind, along);

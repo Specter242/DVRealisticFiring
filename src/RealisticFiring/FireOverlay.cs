@@ -356,18 +356,21 @@ namespace RealisticFiring
             switch (page)
             {
                 case 0:
-                    if (!fire.FireOn)
+                    if (FiringAdvice.Out(reading) == OilOut.Cold)
                     {
                         c.Steps = FiringAdvice.Steps(reading);
                         break;
                     }
                     var valve = oil.Feed != null ? oil.Feed.FiringValve : 0f;
                     c.Rows.Add(new Row { Label = "Firing valve", Value = $"{P0(valve)}{(oil.Stop.In ? $" · stop {P0(oil.Stop.At)}" : "")} · {fire.FeedRate:F2} kg/s" });
-                    c.Rows.Add(new Row { Label = "Atomizer", Value = $"{P0(oil.AtomizerValve)} · {fire.Atomizing:F1}× need", Level = fire.Atomizing < 1f ? AdviceLevel.Act : fire.Atomizing > 2.2f ? AdviceLevel.Watch : AdviceLevel.Ok });
+                    c.Rows.Add(new Row { Label = "Atomizer", Value = $"{P0(oil.AtomizerValve)} · {fire.Atomizing:F1}× need", Level = !fire.FireOn && valve <= 0.01f ? (AdviceLevel?)null : fire.Atomizing < 1f ? AdviceLevel.Act : fire.Atomizing > 2.2f ? AdviceLevel.Watch : AdviceLevel.Ok });
                     c.Rows.Add(new Row { Label = "Oil", Value = $"{fire.OilTemperature:F0} °C · heater {P0(oil.HeaterValve)}", Level = fire.OilTemperature < OilFire.WarmOil || fire.OilTemperature > 80f ? AdviceLevel.Watch : AdviceLevel.Ok });
                     c.Rows.Add(new Row { Label = "Brick", Value = $"{fire.BrickTemperature:F0} °C" });
                     c.Rows.Add(new Row { Label = "Shop steam", Value = fire.OnSteamLine ? "on the shed's line" : oil.SteamLineOpening > 0f ? "open" : "shut" });
-                    c.Rows.Add(new Row { Label = "Flues", Value = $"{P0(fire.FlueSoot)} sooted", Level = fire.FlueSoot > FiringAdvice.SootedFlues ? AdviceLevel.Watch : (AdviceLevel?)null });
+                    var gathered = fire.Vapor + fire.PooledOil;
+                    c.Rows.Add(!fire.FireOn
+                        ? new Row { Label = "Unburned oil", Value = $"{gathered:F1} kg in the box", Level = gathered > OilFire.SafeToLight ? AdviceLevel.Act : (AdviceLevel?)null }
+                        : new Row { Label = "Flues", Value = $"{P0(fire.FlueSoot)} sooted", Level = fire.FlueSoot > FiringAdvice.SootedFlues ? AdviceLevel.Watch : (AdviceLevel?)null });
                     break;
                 case 1:
                     WaterRows(c, rig);

@@ -49,6 +49,23 @@ namespace RealisticFiring.Visuals
             return $"on the {action} keys";
         }
 
+        /// <summary>
+        /// Takes the inputs answering any of <paramref name="actions"/> off
+        /// <paramref name="control"/>, a control copied from another with its
+        /// keys left on; returns how many.
+        /// </summary>
+        public static int Unbind(Transform interior, Transform control, params string[] actions)
+        {
+            var leaving = control.GetComponents<AKeyboardInput>().Where(i => actions.Any(a => Answers(i, a))).ToArray();
+            if (leaving.Length == 0)
+                return 0;
+            foreach (var keys in interior.GetComponentsInChildren<InteractablesKeyboardControl>(true))
+                keys.entries = (keys.entries ?? new AKeyboardInput[0]).Where(k => k != null && !leaving.Contains(k)).ToArray();
+            foreach (var input in leaving)
+                Object.Destroy(input);
+            return leaving.Length;
+        }
+
         // Whether a keyboard input answers the action, in any of its action fields.
         private static bool Answers(AKeyboardInput input, string action) =>
             input.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)

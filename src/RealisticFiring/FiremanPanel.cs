@@ -480,7 +480,9 @@ namespace RealisticFiring
         private static IEnumerable<(AdviceLevel Level, string Text)> Leveled(FiremanNotice notices, bool coal)
         {
             if (notices.HasFlag(FiremanNotice.FireOut))
-                yield return (AdviceLevel.Act, coal && LighterRule.LightsCoal
+                yield return (AdviceLevel.Act, !coal
+                    ? "The burner is out: the next step says how to relight it. He tends it once it burns."
+                    : LighterRule.LightsCoal
                     ? "The fire is out: shovel in some coal and light it with the lighter at the open fire door. He will tend it once it burns."
                     : "The fire is out: start wood with a burning oiled rag, then add coal once the wood burns well. He will tend the established coal fire.");
             if (notices.HasFlag(FiremanNotice.TenderWaterOut))

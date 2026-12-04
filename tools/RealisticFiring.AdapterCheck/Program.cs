@@ -320,6 +320,7 @@ namespace RealisticFiring.AdapterCheck
             ChecklistChecks.Run(Check);
             BoilerAndSuperheaterCareChecks.Run(Check);
             GuestReadoutChecks.Run(gameParams, Check);
+            GuestOilChecks.Run(gameParams, Check);
             GuestFiremanChecks.Run(gameParams, Check);
             CheckNewDefaults();
             CheckOilIgnitionBinding();
@@ -5257,6 +5258,28 @@ namespace RealisticFiring.AdapterCheck
                 .Where(i => i.operand is FieldInfo f).Select(i => ((FieldInfo)i.operand).Name).ToList();
             Check(rotaryRelease.Contains("useSteppedJoint") && rotaryRelease.Contains("jointStartingPos"),
                 "the game's unstepped rotary returns to its start on scroll release (so the patch keeps a VR-held valve's setting)");
+            foreach (var cabNotches in new[] { 11, 21, 37 })
+                foreach (var flipped in new[] { false, true })
+                {
+                    var valve = (DV.CabControls.Spec.Rotary)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.Spec.Rotary));
+                    valve.useLimits = valve.useSteppedJoint = true;
+                    valve.notches = cabNotches; valve.jointLimitMax = 177f; valve.invertDirection = flipped;
+                    var fits = RealisticFiring.Visuals.StokerValveTravel.Fits(valve);
+                    RealisticFiring.Visuals.StokerValveTravel.Regear(valve);
+                    Check(fits && valve.notches == 101 && valve.jointLimitMax - valve.jointLimitMin == 330f && valve.invertDirection == flipped
+                          && valve.jointStartingPos == (flipped ? valve.jointLimitMax : valve.jointLimitMin)
+                          && !RealisticFiring.Visuals.StokerValveTravel.Fits(valve),
+                        $"a {cabNotches}-step stoker wheel{(flipped ? ", inverted," : "")} turns 330 degrees in 100 steps, shut at its start, once");
+                }
+            var twoWay = (DV.CabControls.Spec.Rotary)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.Spec.Rotary));
+            twoWay.useSteppedJoint = true; twoWay.notches = 11; twoWay.jointLimitMax = 177f;
+            Check(!RealisticFiring.Visuals.StokerValveTravel.Fits(twoWay) && !RealisticFiring.Visuals.StokerValveTravel.Fits(null),
+                "a wheel without stops is left as its maker has it");
+            Check(AccessTools.Method(typeof(DV.CabControls.RotaryBase), "Awake") != null && AccessTools.Method(typeof(SteppedJoint), "Start") != null
+                  && AccessTools.Property(typeof(SteppedJoint), "SingleNotchAngle")?.GetSetMethod(true) != null
+                  && PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(SteppedJoint), "Start"))
+                      .Any(i => i.operand is FieldInfo f && f.Name == "notches"),
+                "the game's wheel wakes before its joint is built, and its stepped joint sets its notches as it starts");
             var settled = true;
             for (var v = 0f; v <= 1.0001f; v += 0.01f)
                 settled &= InjectorValves.Position(RealisticFiring.Core.InjectorSpec.SteamNotch(v)) == InjectorValves.Position(v)

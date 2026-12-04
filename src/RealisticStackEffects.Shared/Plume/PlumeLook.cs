@@ -12,6 +12,17 @@ namespace RealisticStackEffects
     {
  public float Light = 1.1f;
 
+        /// <summary>
+        /// Soft-particle depth fade factor (<c>_InvFade</c> in ChimneySmoke.shader):
+        /// 1/m of scene depth behind a billboard before it reaches full opacity.
+        /// At the shader's old 0.6 (1.67 m), the chimney's own back wall (~0.25 m
+        /// behind the stack axis) erased ~85% of the smoke across the mouth,
+        /// making the back rim cut sharply in front of the plume. At 4.5 (~0.22 m),
+        /// smoke fills the chimney opening solidly while staying soft against
+        /// tunnel walls and terrain.
+        /// </summary>
+        public float SoftFade = 4.5f;
+
         /// <summary>The smoke's fraying at its edges, 0 fading evenly.</summary>
         public float Fray = 0.5f;
 
@@ -25,7 +36,7 @@ namespace RealisticStackEffects
         public float Scatter = 0.25f;
 
         public float Flat = 1f;
-        public float Terminator = 0.25f;
+        public float Terminator = 0.65f;
         public float ShadeLight = 0.6f;
         public float SunShadow = 0f;
         public float ShadowDensity = 0.05f;
@@ -61,9 +72,9 @@ namespace RealisticStackEffects
         /// its wisps tens of meters wide drew soft; 0.75 again with 1.13's
         /// wisps and spreading, 2026-10-23).
         /// </summary>
-        public float FillWidth = 0.75f;
+        public float FillWidth = 0.65f;
 
- public float SmokeFillWidth = 0.75f;
+ public float SmokeFillWidth = 0.65f;
 
         /// <summary>How far out a particle drifts from where it left the stack, × the plume's widening (0.3 until 2026-10-21).</summary>
         public float Disperse = 0.4f;
@@ -113,8 +124,14 @@ namespace RealisticStackEffects
         public float ParcelMixedBelow = 0.3f;
         public float ParcelMixedAbove = 1.5f;
 
-        /// <summary>How far a beat's particles leave as one cluster, a core and lobes beside it, 0 (strung up the jet) to 1.</summary>
-        public float BeatCluster = 0.6f;
+        /// <summary>How far a hard beat's particles leave as one cluster, a core and lobes beside it, 0 (strung up the jet) to 1.</summary>
+        public float BeatCluster = 0.85f;
+
+        /// <summary>
+        /// A light beat's, in place of <see cref="BeatCluster"/>, the plume's
+        /// between by the beat's strength.
+        /// </summary>
+        public float LightBeatCluster = 0.6f;
 
         /// <summary>
         /// How far thick steam is drawn as round billows, 0 to 1 (the shader's
@@ -139,17 +156,38 @@ namespace RealisticStackEffects
         /// <summary>How hard the plume's eddies stir it, ×.</summary>
         public float Eddies = 1f;
 
- public float RollRate = 0.5f;
-        public float RollSlows = 3f;
+ public float RollRate = 3.1f;
+        public float RollSlows = 1.1f;
 
-        /// <summary>Rolling steam: how far the plume's far side from the sun shades its puffs, 0 to 1.</summary>
-        public float SixPlume = 0.5f;
+ public float Churn = 0.55f;
+        public float ChurnFrom = 0.1f;
+        public float ChurnTo = 0.5f;
+
+        /// <summary>
+        /// Rolling steam: a particle drawn with coal smoke's puffs, its quad
+        /// × this. Fitted inside the circle the shader reads (2026-12-01),
+        /// they cover 0.48 of their frame's width where the steam's cover
+        /// 0.59 (the share ChimneyPlume.VisibleShare sizes the column by),
+        /// and the coal smoke's column drew a fifth narrow at the lip
+        /// (Gemini, job 3565: 0.9 D at half a diameter up, RGS 20's 1.4).
+        /// </summary>
+        public float ChurnSize = 1.22f;
+
+        /// <summary>
+        /// Rolling steam: how far the plume's far side from the sun shades its
+        /// puffs, 0 to 1. 0.5 until 2026-12-01; see <see cref="RollShade"/>.
+        /// </summary>
+        public float SixPlume = 0.6f;
 
         /// <summary>
         /// Rolling steam: the sun's light a puff scatters into its shade, 0 to
         /// 1 (at 0.6 its lobes hardly showed; 0.35 matched the photos' shade).
+        /// 0.4 until 2026-12-01, then 0.25 with <see cref="SixPlume"/> 0.8;
+        /// eased to 0.36 / 0.6 (with <see cref="Terminator"/> 0.65) so bright
+        /// white oil-fired steam keeps cool shaded folds without a sharp
+        /// straight terminator line down the column.
         /// </summary>
-        public float RollShade = 0.4f;
+        public float RollShade = 0.36f;
 
  public float ThickFloor = 0.05f;
 
@@ -181,6 +219,53 @@ namespace RealisticStackEffects
         public float ShadeSky = 0.3f;
 
  public float RiseShown = 0.7f;
+
+        /// <summary>
+        /// Share of buoyant rise right at the stack lip (0 to 1), ramping back
+        /// to 1 by 12 m up so fast chuffs brake sharply near the stack while
+        /// towering plumes aloft keep full lift.
+        /// </summary>
+        public float NearRise = 0.5f;
+
+        /// <summary>
+        /// Exponent on a beat's blowdown flow when computing launch speed
+        /// (1 linear; 0.4–0.5 nozzle velocity ~ sqrt(delta-p) so the whole blowdown
+        /// pulse launches fast together instead of only its first particle).
+        /// </summary>
+        public float BlastSpeedPower = 0.4f;
+
+        /// <summary>
+        /// While working, the between-beats stream's spread share above the lip
+        /// and opacity share against a chuff beat (0 to 1; 1 = same solid cone as beats).
+        /// </summary>
+        public float StreamWidth = 0.88f;
+        public float StreamOpacity = 0.9f;
+
+        /// <summary>
+        /// Radial jet shear layer (0 off, 1 on): continuous core-to-edge drag
+        /// and width gradient around the near-stack jet.
+        /// </summary>
+        public float JetShear = 1f;
+        public float CoreDrag = 0.78f;
+        public float RimDrag = 1.22f;
+        public float RimSpeed = 0.65f;
+        public float RimPeel = 0.22f;
+        public float RimOpacity = 0.94f;
+        public float RimVeil = 0.88f;
+        public float CoreWidth = 0.85f;
+        public float RimWidth = 1f;
+
+        /// <summary>
+        /// Propagating chuff surge wave through one continuous plume (0 off, 1 on):
+        /// every beat sends a smooth momentum wave up through the existing smoke
+        /// column (fastest in the center, rolling outward on the shoulders).
+        /// </summary>
+        public float SurgeWave = 1f;
+        public float SurgeBoost = 14f;
+        public float SurgeBulge = 1.1f;
+        public float SurgeDecay = 2.8f;
+        public float SurgeFocus = 0.55f;
+        public float SurgeRoll = 3.6f;
 
  public float WispBelow = 0.15f;
         public float WispAbove = 0.6f;
@@ -307,25 +392,64 @@ namespace RealisticStackEffects
         public float FringeRimFrom = 0.3f;
         public float FringeRimTo = 0.55f;
 
+        /// <summary>
+        /// Rolling steam: dark smoke's fringe, in place of <see cref="Fringe"/>,
+        /// <see cref="FringeRimFrom"/>, <see cref="FringeRimTo"/> and
+        /// <see cref="FringeCore"/>, set by each particle's color, steam's
+        /// white to coal smoke's dark (the shader's Smoky). Coal smoke's edge
+        /// is thin and see-through (Cass Shay 6, RGS 20 at Durango), where
+        /// steam's lobes in cold air are crisp: frayed so for all, the
+        /// smoke's edge was the closest to the real and the cold steam's
+        /// lobes blurred (Gemini, jobs 3549 and 3550, 2026-12-01).
+        /// </summary>
+        public float SmokeFringe = 1f;
+        public float SmokeFringeRimFrom = 0.2f;
+        public float SmokeFringeRimTo = 0.45f;
+        public float SmokeFringeCore = 0.8f;
+
  public float ShapeAcross = 1f;
 
  public float ShapeSmoothing = 1f;
 
- public float SootAlbedo = 0.04f;
-
- public float LipWidth = 0.7f;
+ public float SootAlbedo = 0.095f;
 
         /// <summary>
-        /// How far above the lip the smoke is held at least the bore's width,
-        /// in bore diameters: the photos' neck, 1 to 3 diameters before it spreads.
+        /// The smoke's width as it leaves the lip, × the stack's bore.
         /// </summary>
-        public float Neck = 2f;
+        public float LipWidth = 1.1f;
+
+        /// <summary>
+        /// A light beat's width at the lip, × the bore, in place of
+        /// <see cref="LipWidth"/>, the plume's between by the beat's strength,
+        /// as its spread (<see cref="LightSpread"/>).
+        /// </summary>
+        public float LightLipWidth = 1.1f;
+
+ public float Neck = 0f;
 
         /// <summary>
         /// Past the neck, how fast the smoke's least width grows, m of radius
-        /// a metre: the photos' 0.2 to 0.25 (a half-angle of 10 to 15°).
+        /// a metre.
         /// </summary>
-        public float NeckSpread = 0.2f;
+        public float NeckSpread = 0.26f;
+
+        /// <summary>
+        /// A light beat's spread, m of radius a metre, in place of
+        /// <see cref="NeckSpread"/>, which is a hard one's.
+        /// </summary>
+        public float LightSpread = 0.14f;
+
+        /// <summary>
+        /// The particles leaving between beats, × the model's, while working
+        /// (the blower's alone, standing, stays at the model's).
+        /// </summary>
+        public float StreamParticles = 2f;
+
+        /// <summary>
+        /// A light beat's, in place of <see cref="StreamParticles"/>, by the
+        /// beat's strength.
+        /// </summary>
+        public float LightStreamParticles = 2.4f;
 
         /// <summary>The heat shimmer's bend at its strongest, a share of the view (0.006 until 2026-10-17, too faint to see).</summary>
         public float ShimmerStrength = 0.02f;

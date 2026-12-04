@@ -29,6 +29,30 @@ namespace RealisticStackEffects.Core.Tests;
     }
 
     [Fact]
+    public void BetweenBeatsOnlyTheBlowerStreams()
+    {
+        // Working hard on the engine's own steam, none of it streaming: what
+        // leaves between its beats is the fire's slow haze, not the
+        // blower's fast stream; the exhaust's steam leaves in the beats.
+        var none = new PlumeTuning { ExhaustStream = 0f };
+        var working = Working(11f, flow: 0.9f) with { ExhaustSteamShare = 1f };
+        var between = PlumeModel.Between(none, working);
+        var blower = PlumeModel.Between(none, working with { ExhaustSteamShare = 0f });
+        Assert.True(between.Speed < 2f, $"between beats {between.Speed} m/s");
+        Assert.True(between.Rate < blower.Rate / 3f, $"{between.Rate} a second against the blower's {blower.Rate}");
+        Assert.Equal(8f, blower.Speed, 3);
+        // As until 2026-12-01, the exhaust's steam streamed too.
+        var old = new PlumeTuning { ExhaustStream = 1f };
+        Assert.Equal(blower.Speed, PlumeModel.Between(old, working).Speed, 3);
+        // With the blower on beside the exhaust, half its stream.
+        var half = PlumeModel.Between(none, working with { ExhaustSteamShare = 0.5f });
+        Assert.InRange(half.Speed, between.Speed + 1f, blower.Speed - 1f);
+        // As tuned, part of it streams: between none's and all's.
+        var tuned = PlumeModel.Between(Tuning, working);
+        Assert.InRange(tuned.Rate, between.Rate * 1.1f, PlumeModel.Between(old, working).Rate * 0.9f);
+    }
+
+    [Fact]
     public void HardWorkThrowsPuffsHigh()
     {
         var drifting = PlumeModel.ForBeat(Tuning, Working(1f));

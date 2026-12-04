@@ -418,6 +418,8 @@ namespace RealisticFiring
             else
                 GUILayout.Label("Show added controls: desktop only (floating screen labels are not visible in VR).", help);
             GUI.enabled = displayEnabled;
+            s.ShowValveText = Toggle("Valve text by the crosshair", s.ShowValveText,
+                "Name a valve or control, and what it is doing, when you point at it. Prompts for the shovel, rag, and lighter stay. Desktop only.");
             if (HudPolicy.Hidden)
                 GUILayout.Label("This host requires cab instruments. RF's on-screen displays and aiming helpers are hidden; your own preferences are kept.", help);
             GUI.enabled = displayEnabled && !Net.IsClient;

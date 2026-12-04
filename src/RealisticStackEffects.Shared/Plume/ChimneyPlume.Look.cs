@@ -38,6 +38,8 @@ namespace RealisticStackEffects
         private readonly List<Vector4> extraData = new List<Vector4>();
         // The puffs the rolling steam's flipbooks hold (0: not rolling steam).
         private int rollingPuffs;
+        // The families its puffs come in: the steam's, then coal smoke's.
+        private int rollingFamilies = 1;
         private static readonly int PuffAgeScaleId = Shader.PropertyToID("_PuffAgeScale");
 
         // As parcels (PlumeParcels) a puff turns to a wisp only as it
@@ -105,6 +107,8 @@ namespace RealisticStackEffects
                     material.SetFloat("_BillowFrom", Look.BillowFrom);
                     material.SetFloat("_BillowFull", Mathf.Max(Look.BillowFrom + 0.01f, Look.BillowFull));
                 }
+                if (material.HasProperty("_InvFade"))
+                    material.SetFloat("_InvFade", Mathf.Max(0.05f, Look.SoftFade));
                 if (material.HasProperty("_Grey"))
                     material.SetFloat("_Grey", grey);
                 if (material.HasProperty("_SixPlume"))
@@ -141,6 +145,10 @@ namespace RealisticStackEffects
                     material.SetFloat("_FringeRimFrom", Look.FringeRimFrom);
                     material.SetFloat("_FringeRimTo", Mathf.Max(Look.FringeRimFrom + 0.01f, Look.FringeRimTo));
                     material.SetFloat("_FringeCore", Look.FringeCore);
+                    material.SetFloat("_SmokeFringe", Look.SmokeFringe);
+                    material.SetFloat("_SmokeFringeRimFrom", Look.SmokeFringeRimFrom);
+                    material.SetFloat("_SmokeFringeRimTo", Mathf.Max(Look.SmokeFringeRimFrom + 0.01f, Look.SmokeFringeRimTo));
+                    material.SetFloat("_SmokeFringeCore", Look.SmokeFringeCore);
                     material.SetFloat("_SixShade", Look.RollShade);
                     material.SetFloat("_ThickFloor", Look.ThickFloor);
                     material.SetFloat("_DebugAlpha", Look.DebugAlpha);
@@ -171,8 +179,11 @@ namespace RealisticStackEffects
                     puffMaterials[system] = material;
                 // Rolling steam: the puffs its flipbooks hold, a loop of frames each.
                 if (material != null && material.HasProperty("_SixWay") && material.GetFloat("_SixWay") > 0.5f)
+                {
                     rollingPuffs = Mathf.Max(1, Mathf.RoundToInt(material.GetFloat("_SixColumns") * material.GetFloat("_SixRows")
                                                                  / Mathf.Max(1f, material.GetFloat("_SixFrames"))));
+                    rollingFamilies = material.HasProperty("_SixFamilies") ? Mathf.Max(1, Mathf.RoundToInt(material.GetFloat("_SixFamilies"))) : 1;
+                }
             }
             if (heat != null)
             {
@@ -243,7 +254,7 @@ namespace RealisticStackEffects
         // long it lasts, and what makes it so.
         private string SteamLine()
         {
-            var past = airVelocity - stackVelocity;
+            var past = MouthAir - stackVelocity;
             var speed = new Vector2(past.x, past.z).magnitude;
             return $"steam white {steamWhite:F2} formed half by {Seconds(steamCloud.Forming(speed, tuning.SteamMixing, tuning.SteamForming, 0.5f))}, " +
                    $"lasting {steamCloud.Lasting(speed, tuning.SteamMixing, 1f / Mathf.Exp(1f), tuning.SteamForming):F1} s at {speed:F1} m/s " +
@@ -254,7 +265,7 @@ namespace RealisticStackEffects
         /// <summary>The plume in a few lines, for the test bed.</summary>
         public string Readout()
         {
-            var past = airVelocity - stackVelocity;
+            var past = MouthAir - stackVelocity;
             var speed = new Vector2(past.x, past.z).magnitude;
             var half = steamCloud.Forming(speed, tuning.SteamMixing, tuning.SteamForming, 0.5f);
             var third = steamCloud.Lasting(speed, tuning.SteamMixing, 1f / Mathf.Exp(1f), tuning.SteamForming);

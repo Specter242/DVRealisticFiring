@@ -355,12 +355,16 @@ namespace RealisticStackEffects
                                 var rate = Mathf.Clamp(request.ClipRate, 1, 120);
                                 var frames = Mathf.CeilToInt(request.Clip * rate);
                                 Time.captureFramerate = rate;
+                                // The smoke's particles as each frame was taken (ChimneyPlume.SampleSmoke).
+                                var particles = new StringBuilder($"# {plume.StackSize}, {rate} frames a second\nframe,seed,height,out,rise,across,size,opacity,age\n");
                                 for (var frame = 0; frame < frames; frame++)
                                 {
                                     yield return new WaitForEndOfFrame();
                                     File.WriteAllBytes(Path.Combine(clip, $"{frame:0000}.jpg"), Frame(request.ClipWidth));
+                                    plume.SampleSmoke(particles, frame);
                                 }
                                 Time.captureFramerate = 0;
+                                File.WriteAllText(Path.Combine(clip, "particles.csv"), particles.ToString());
                             }
                             else
                             {
@@ -615,6 +619,19 @@ namespace RealisticStackEffects
             var ahead = Vector3.ProjectOnPlane(car.transform.forward, Vector3.up).normalized;
             var right = Vector3.Cross(Vector3.up, ahead);
             var rail = car.transform.position.y;
+            // A place and a point looked at from the stack's top, m (x right,
+            // y up, z ahead, level with the ground): "stack:4,-3,-8:0,2,0",
+            // so a view matching a reference's camera holds on any engine
+            // (tools/PlumeLab).
+            if (view.StartsWith("stack:", StringComparison.Ordinal))
+            {
+                var parts = view.Substring(6).Split(':');
+                if (parts.Length != 2 || !Point(parts[0], out var from) || !Point(parts[1], out var to))
+                    return null;
+                Vector3 At(Vector3 p) => stack + right * p.x + Vector3.up * p.y + ahead * p.z;
+                var eye = At(from);
+                return new Pose(eye, Quaternion.LookRotation(At(to) - eye, Vector3.up));
+            }
             Vector3 at, look;
             switch (view)
             {

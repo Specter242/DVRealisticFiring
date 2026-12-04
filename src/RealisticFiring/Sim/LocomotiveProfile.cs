@@ -246,6 +246,15 @@ namespace RealisticFiring.Sim
         public Vector2? DriftSoundChest { get; set; }
         public BrickArchShape? BrickArch { get; set; }
         public Color? PlainFireboxWallTone { get; set; }
+
+        /// <summary>The coal bed's base over the maker's empty pile, and its depth at an even share of coal, in m.</summary>
+        public (float Base, float Depth)? CoalBed { get; set; }
+
+        /// <summary>
+        /// The firebox's floor over the maker's empty pile, in m, at the door
+        /// and the front, even between, where its mesh can't be read in game.
+        /// </summary>
+        public (float Door, float Front)? CoalFloor { get; set; }
         public float FireboxLightGain { get; set; } = 1f;
         public Vector3? OilBurnerValveSeat { get; set; }
         public IReadOnlyDictionary<string, string> OilBurnerLooseWheels { get; set; }

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.30.0 (2026-12-03)
+
+**Multiplayer: the host and every guest need 1.30.0.**
+
+- **A new stack look:** the smoke leaves the chimney as a full, rolling
+  column that swells with each beat and holds together behind a moving
+  train; coal smoke billows as the steam does.
+- The weather's wind no longer blows smoke or steam about inside tunnels,
+  and smoke no longer rises through a tunnel's roof.
+- The stoker engine's valve turns further, in steps of 1 %.
+- Thin coal shows on the grate; the Hudson's, QJ's and BR95's beds fit their
+  fireboxes; embers have softer edges.
+- The booster has a new exhaust sound.
+- On the FEF-3, the blower keys no longer move the stoker valve, which now
+  has the Hudson's stoker keys.
+- New setting, "Valve text by the crosshair" (On screen; on by default):
+  turn it off to hide the names and readings shown when you point at a
+  valve or control.
+- Shutting an oil engine's atomizer while running no longer puts the fire
+  out at once or brings up the cold-start steps.
+- The shop shelf shows the firing checklists without stray clinometers.
+- Guests see the stoker's coal and jets, and the oil burner's lighting steps.
+
 ## 1.29.0 (2026-12-02)
 
 **Multiplayer: the host and every guest need 1.29.0.**

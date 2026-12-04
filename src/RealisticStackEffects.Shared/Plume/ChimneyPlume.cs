@@ -221,6 +221,9 @@ namespace RealisticStackEffects
 
         private readonly PendingBeat[] pendingBeats = new PendingBeat[MostPendingBeats];
         private int pendingBeatCount;
+        // Active chuff surge waves propagating up through the near-stack plume.
+        private readonly SurgeWave[] surgeWaves = new SurgeWave[8];
+        private int surgeWaveCount;
         private Port crankRotation;
         private Port exhaustPressure;
         private Port totalFlow;
@@ -387,6 +390,12 @@ namespace RealisticStackEffects
 
         // The tunnel roof along the engine's path, in the cloud's space.
         private readonly TunnelRoof roof = new TunnelRoof();
+        // How far the stack's mouth is out of the weather's wind (TunnelSmoke.Shelter).
+        private float mouthShelter;
+        private bool sheltering;
+
+        // The air at the stack's mouth: in a tunnel, without the weather's wind.
+        private Vector3 MouthAir => airVelocity - PlumeWeather.Wind * mouthShelter;
 
         // A particle this close under the roof is at it, m; a cinder that
         // strikes it keeps this share of its speed back down.
@@ -440,6 +449,58 @@ namespace RealisticStackEffects
 
         /// <summary>Where the smoke leaves the stack, in the world.</summary>
         internal Vector3 StackTop => smoke != null ? Emitter(smoke) : car.transform.position;
+
+#if !PUBLIC_RELEASE
+        private ParticleSystem.Particle[] sampled = new ParticleSystem.Particle[0];
+
+        /// <summary>
+        /// The capture's record of the smoke's particles this frame
+        /// (PlumeCapture, a clip's particles.csv), a line each: the frame,
+        /// the particle's seed, its height over the lip and its distance out
+        /// from the stack's axis, its speed up and across, m and m/s in the
+        /// world, its drawn size, m, its opacity, and its age, s. The
+        /// ground truth the video's motion is measured against.
+        /// </summary>
+        internal void SampleSmoke(System.Text.StringBuilder into, int frame)
+        {
+            if (smoke == null)
+                return;
+            var count = smoke.particleCount;
+            if (sampled.Length < count)
+                sampled = new ParticleSystem.Particle[count];
+            count = smoke.GetParticles(sampled, count);
+            var local = smoke.main.simulationSpace == ParticleSystemSimulationSpace.Local;
+            var space = smoke.transform;
+            var axis = space.up;
+            var zone = stackLip.HasValue ? Mathf.Min(Mathf.Max(0f, stackLip.Value) + LipMargin, Look.JetZone) : Look.JetZone;
+            var lip = Emitter(smoke) + axis * zone;
+            var moving = stackVelocity;
+            for (var i = 0; i < count; i++)
+            {
+                var p = sampled[i];
+                // The stock cloud uses the game's floating-origin custom space.
+                var at = WorldPoint(smoke, p.position);
+                var velocity = local ? space.TransformDirection(p.velocity) : p.velocity - moving;
+                var rel = at - lip;
+                var up = Vector3.Dot(rel, Vector3.up);
+                var outward = (rel - Vector3.up * up).magnitude;
+                var rise = Vector3.Dot(velocity, Vector3.up);
+                var across = (velocity - Vector3.up * rise).magnitude;
+                var c = (Color)p.startColor;
+                into.Append(frame).Append(',').Append(p.randomSeed).Append(',')
+                    .Append(up.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(outward.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(rise.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(across.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(p.startSize.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append(c.a.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',')
+                    .Append((p.startLifetime - p.remainingLifetime).ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+            }
+        }
+
+        /// <summary>The stack's bore and outside diameters, m, for the capture's record.</summary>
+        internal string StackSize => $"bore {2f * boreRadius:F3} m, outside {2f * outsideRadius:F3} m";
+#endif
 
  internal static ChimneyPlume Named(string id) =>
             CarPlumes.SelectPrimary(All, p => p != null && p.Active && p.smoke != null && p.car != null && p.car.ID == id, HasVents);
@@ -549,6 +610,10 @@ namespace RealisticStackEffects
 #else
             airVelocity = PlumeWeather.Wind - (testing != null ? car.transform.forward * (testing.Speed / 3.6f) : Vector3.zero);
 #endif
+            // At the mouth, in a tunnel, none of the wind.
+            var mouthInBore = roof.OverStack is TunnelRoof.Sample overMouth && !overMouth.Hall;
+            mouthShelter = sheltering ? TunnelSmoke.Shelter(mouthShelter, mouthInBore, dt) : mouthInBore ? 1f : 0f;
+            sheltering = true;
             if (leader != null && leader.Active)
             {
                 fireNow = leader.fireNow;
@@ -623,7 +688,7 @@ namespace RealisticStackEffects
                     var eye = PlumeCapture.HeldAt ?? (viewer != null ? viewer.transform.position : (Vector3?)null);
 #endif
                     using (StackHost.TimePhase(PlumePhase.Vents))
-                        vents.Step(passed, airVelocity, carVelocity, PlumeWeather.Air, ParticleShare, Look, roof,
+                        vents.Step(passed, airVelocity, PlumeWeather.Wind, carVelocity, PlumeWeather.Air, ParticleShare, Look, roof,
                             Look.MatchSteamOrder > 0.5f ? Aloft(smoke) : null, eye, Emitter(smoke));
                     if (light)
                         volume?.Gather(vents.Drawn, vents.Buffer, vents.Count);
@@ -655,6 +720,15 @@ namespace RealisticStackEffects
             // only since the crank passed it.
             for (var i = 0; i < pendingBeatCount; i++)
                 ExhaustBlast.Step(ref pendingBeats[i].Release, dt, turned);
+            var keptWaves = 0;
+            for (var i = 0; i < surgeWaveCount; i++)
+            {
+                var wave = surgeWaves[i];
+                PlumeSurge.Step(ref wave, dt, Look.SurgeDecay);
+                if (wave.Alive > 0f)
+                    surgeWaves[keptWaves++] = wave;
+            }
+            surgeWaveCount = keptWaves;
             // One exhaust: the beats' puffs and what leaves between them
             // take the mixture of the two (PlumeModel.AsOne), by the
             // crank's pace now, not by the beats counted, which come a
@@ -684,10 +758,39 @@ namespace RealisticStackEffects
             // water; with the engine working, the beats' own steam.
             var hazeCloud = beatsShare > 0f ? steamCloud
                 : PlumeModel.SteamThroughStack(inputs.TotalFlowNormalized) > 0.3f ? streamCloud : waterCloud;
-            hazeDue += haze.Rate * EmitShare * dt;
+            // Working, more of them than the model's, by the beats' strength
+            // (PlumeLook.StreamParticles); the blower's alone as the model's.
+            var streamShare = beatsShare > 0f
+                ? Mathf.Lerp(Look.LightStreamParticles, Look.StreamParticles, Mathf.Clamp01(beatHard))
+                : 1f;
+            var hazeColor = ToColor(haze.Color);
+            if (beatsShare > 0f)
+                hazeColor.a *= Mathf.Clamp01(Look.StreamOpacity);
+            var streamSurge = beatsShare > 0f ? 0f : 1f;
+            var maxDisk = 0.60f * boreRadius;
+            var surgeMode = Look.SurgeWave > 0.5f;
+            // While working, the between-beats stream is the trailing boundary
+            // of the exhaust jet rather than a separate slow blower: couple its
+            // launch speed and cone to the beats' outer flow so a moving train
+            // bends one unified plume instead of splitting into two angles.
+            var workingBlend = Mathf.Clamp01(beatsShare);
+            var workingStreamSpeed = workingBlend > 0f && LastPuff.Speed > 0f
+                ? Mathf.Max(haze.Speed, Mathf.Min(12f, Mathf.Max(LeastBeatSpeed, LastPuff.Speed * Mathf.Clamp(Look.RimSpeed, 0.45f, 0.9f)) * 0.58f))
+                : haze.Speed;
+            var streamSpeed = Mathf.Lerp(haze.Speed, workingStreamSpeed, workingBlend);
+            var streamSpread = Mathf.Lerp(HazeSpread, PuffSpread * 0.9f, workingBlend);
+            hazeDue += haze.Rate * Mathf.Max(0f, streamShare) * EmitShare * dt;
             for (; hazeDue >= 1f; hazeDue -= 1f)
-                Emit(smoke, haze.Speed, 1.2f * tuning.PuffSize, ToColor(haze.Color), carVelocity, HazeSpread, 0.85f, 1.15f,
-                    plume: Aloft(smoke), smokeShare: haze.SmokeShare, smokeColor: ToColor(haze.SmokeColor), cloud: hazeCloud);
+            {
+                var streamRadial = beatsShare <= 0f
+                    ? PlumeAloft.NoShearBand
+                    : surgeMode ? Mathf.Lerp(0.3f, 1f, Mathf.Sqrt(Random.value)) : 0.85f;
+                // Spread stream emissions across the frame so Unity's first-frame
+                // integration step doesn't jump particles past a shallow lip (e.g. S060).
+                Emit(smoke, streamSpeed, 1.2f * tuning.PuffSize, hazeColor, carVelocity, streamSpread, 0.85f, 1.15f,
+                    plume: Aloft(smoke), smokeShare: haze.SmokeShare, smokeColor: ToColor(haze.SmokeColor), cloud: hazeCloud,
+                    late: -Random.Range(0f, dt), maxDisk: maxDisk, surge: streamSurge, radial: streamRadial);
+            }
 
             // The hot gas's shimmer, plainest over a clean fire.
             shimmerNow = PlumeModel.Shimmer(tuning, inputs);
@@ -697,14 +800,14 @@ namespace RealisticStackEffects
                 var shimmerColor = new Color(1f, 1f, 1f, shimmerNow);
                 var shimmerSize = Look.ShimmerSize * 2f * boreRadius / VisibleShare;
                 for (; heatDue >= 1f; heatDue -= 1f)
-                    Emit(heat, Mathf.Max(haze.Speed, ShimmerSpeed), shimmerSize, shimmerColor, carVelocity, HazeSpread, 0.8f, 1.2f);
+                    Emit(heat, Mathf.Max(haze.Speed, ShimmerSpeed), shimmerSize, shimmerColor, carVelocity, HazeSpread, 0.8f, 1.2f, maxDisk: maxDisk);
             }
 
             var vent = fireNow.PlugSteam;
             plugSteamDue = vent > 0f ? Mathf.Min(plugSteamDue + PlugSteamPerKg * vent * EmitShare * dt, MaxBeatsPerFrame * 4f) : 0f;
             for (; plugSteamDue >= 1f; plugSteamDue -= 1f)
                 Emit(smoke, PlugSteamSpeed, 1.2f * tuning.PuffSize, PlugSteamColor, carVelocity, HazeSpread, 0.7f, 1.3f,
-                    plume: Aloft(smoke), smokeShare: 0f, smokeColor: PlugSteamColor, cloud: plugCloud);
+                    plume: Aloft(smoke), smokeShare: 0f, smokeColor: PlugSteamColor, cloud: plugCloud, maxDisk: maxDisk);
         }
 
         // A burst boiler's stack: nothing more leaves it, nor waits to.
@@ -715,6 +818,7 @@ namespace RealisticStackEffects
         private void StopEmitting()
         {
             pendingBeatCount = 0;
+            surgeWaveCount = 0;
             hazeDue = heatDue = plugSteamDue = 0f;
             stokerCinders = shakeCinders = 0f;
             exitSpeed = 0f;

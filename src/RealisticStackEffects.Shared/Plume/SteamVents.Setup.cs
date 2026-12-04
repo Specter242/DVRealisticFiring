@@ -222,8 +222,10 @@ namespace RealisticStackEffects
             if (behind != null)
                 behind.sharedMaterial = material;
             if (material.HasProperty("_SixWay") && material.GetFloat("_SixWay") > 0.5f)
+                // The steam's own puffs: the sheet's first family.
                 puffs = Mathf.Max(1, Mathf.RoundToInt(material.GetFloat("_SixColumns") * material.GetFloat("_SixRows")
-                                                      / Mathf.Max(1f, material.GetFloat("_SixFrames"))));
+                                                      / Mathf.Max(1f, material.GetFloat("_SixFrames"))
+                                                      / (material.HasProperty("_SixFamilies") ? Mathf.Max(1f, material.GetFloat("_SixFamilies")) : 1f)));
         }
 
         /// <summary>

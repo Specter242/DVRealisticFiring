@@ -6,26 +6,62 @@ namespace RealisticStackEffects
 {
     internal sealed partial class ChimneyPlume
     {
-        // The widest a particle is drawn <paramref name="above"/> m from the
-        // lip's middle (below 0, in the stack): its shown disk no wider than
-        // the stack in it, and above it reaching no lower than the lip beside
-        // the stack.
-        private float Widest(float above) =>
-            2f * (above <= 0f ? outsideRadius : Mathf.Sqrt(outsideRadius * outsideRadius + above * above)) / VisibleShare;
+        // The opaque chimney wall sits ~1.26x boreRadius (capped by outsideRadius
+        // so stray adjacent meshes on the S060 can't inflate it). Clamping the
+        // shader's 0.79 puff edge (DrawnEdge = 0.80) against that true barrel
+        // wall BOTH below and above the lip lets the dense puff core (~0.59)
+        // fill the full bore inside the bowl while ensuring no sprite ever
+        // hangs below the lip outside the barrel wall.
+        private const float DrawnEdge = 0.80f;
+
+        private float BarrelRadius => Mathf.Min(outsideRadius, boreRadius * 1.26f);
+
+        private float Widest(float height, float horiz)
+        {
+            var barrel = BarrelRadius;
+            var wall = Mathf.Max(0f, barrel - horiz);
+            var reach = height <= 0f
+                ? Mathf.Max(0.25f * boreRadius, wall)
+                : Mathf.Sqrt(wall * wall + height * height);
+            var clearBack = Mathf.InverseLerp(barrel + 1.5f, barrel + 4.5f, horiz);
+            if (clearBack > 0f)
+                reach = Mathf.Lerp(reach, Mathf.Sqrt(barrel * barrel + horiz * horiz + height * height), clearBack);
+            return 2f * reach / DrawnEdge;
+        }
 
         private const float NeckReach = 10f;
         private const float FarSpread = 0.5f * PlumeRise.WidthPerHeight;
 
-        private float Least(float above) => Spreading(above, Look.LipWidth);
+        // A beat <paramref name="hard"/> (0 to 1, PlumeModel.BeatStrength)
+        // leaves and spreads from a light beat's width and rate to a hard one's;
+        // between beats while working (surge = 0), the column keeps its bore
+        // width at the lip (no pinching off) while spreading less above it so
+        // each beat visibly pulses outward as it shoots up. With JetShear on,
+        // fast center-core puffs stay tighter and outer rim puffs stay lobe-sized
+        // in the near-stack shear layer so the fast core shoots visibly up the
+        // middle while slower billows roll on the edges.
+        private float Least(float above, float hard, float surge, float radial)
+        {
+            var h = Mathf.Clamp01(hard);
+            var spreadScale = Mathf.Lerp(Mathf.Clamp01(Look.StreamWidth), 1f, Mathf.Clamp01(surge));
+            var jetZone = PlumeAloft.Air.ShearWeight(above, radial);
+            var shear = Mathf.Clamp01(Look.JetShear) * jetZone;
+            var radialScale = Mathf.Lerp(1f, Mathf.Lerp(Mathf.Clamp(Look.CoreWidth, 0.2f, 1f), Mathf.Clamp(Look.RimWidth, 0.2f, 1f), Mathf.Clamp01(radial)), shear);
+            return Spreading(above,
+                Mathf.Lerp(Look.LightLipWidth, Look.LipWidth, h),
+                Mathf.Lerp(Look.LightSpread, Look.NeckSpread, h) * spreadScale * radialScale);
+        }
 
         // The width, drawn, of what leaves the lip <paramref name="lip"/> ×
-        // the bore wide and spreads as the exhaust does <paramref name="above"/> m over it.
-        private float Spreading(float above, float lip)
+        // the bore wide and spreads as the exhaust does <paramref name="above"/>
+        // m over it, at <paramref name="spread"/> m of radius a metre past the neck.
+        private float Spreading(float above, float lip, float spread)
         {
-            var neck = Look.Neck * 2f * boreRadius;
+            var mouthRadius = BarrelRadius;
+            var neck = Look.Neck * 2f * mouthRadius;
             var near = Mathf.Clamp(above - neck, 0f, NeckReach);
             var far = Mathf.Max(0f, above - neck - NeckReach);
-            return (lip * 2f * boreRadius + 2f * Look.NeckSpread * near + 2f * FarSpread * far) / VisibleShare;
+            return (lip * 2f * mouthRadius + 2f * spread * near + 2f * FarSpread * far) / VisibleShare;
         }
 
         // Cinders are heavy for their size: light drag toward still air and
@@ -43,10 +79,16 @@ namespace RealisticStackEffects
             var wind = local
                 ? system.transform.InverseTransformDirection(airVelocity - stackVelocity)
                 : airVelocity;
+            // In a tunnel none of the weather's wind, where the roof's samples
+            // are in this system's space each cinder by its own place.
+            var weather = local ? system.transform.InverseTransformDirection(PlumeWeather.Wind) : PlumeWeather.Wind;
+            var bySpot = SameSpace(system, smoke);
+            var open = wind;
             var up = local ? system.transform.InverseTransformDirection(Vector3.up) : Vector3.up;
             var hasCap = RoofLevel(system, up, out var cap);
             for (var i = 0; i < count; i++)
             {
+                wind = open - weather * (bySpot ? roof.InBore(buffer[i].position) ? 1f : 0f : mouthShelter);
                 var velocity = wind + (buffer[i].velocity - wind) * keep + fall;
                 // A cinder that strikes a tunnel's roof falls back off it.
                 var level = Vector3.Dot(buffer[i].position, up);
@@ -173,6 +215,19 @@ namespace RealisticStackEffects
                     Fray = Look.Fray,
                     Eddies = Look.Eddies,
                     RiseShown = Look.RiseShown,
+                    NearRise = Look.NearRise,
+                    JetShear = Look.JetShear,
+                    CoreDrag = Look.CoreDrag,
+                    RimDrag = Look.RimDrag,
+                    RimPeel = Look.RimPeel,
+                    RimVeil = Look.RimVeil,
+                    SurgeWave = Look.SurgeWave,
+                    SurgeBoost = Look.SurgeBoost,
+                    SurgeBulge = Look.SurgeBulge,
+                    SurgeFocus = Look.SurgeFocus,
+                    SurgeRoll = Look.SurgeRoll,
+                    Waves = surgeWaves,
+                    WaveCount = surgeWaveCount,
                     Spread = tuning.TrailSpread,
                     FillWidth = Look.FillWidth,
                     SmokeFillWidth = Look.SmokeFillWidth,
@@ -197,10 +252,16 @@ namespace RealisticStackEffects
                     ShadowDensity = Look.SunShadow > 0f ? Look.ShadowDensity : 0f,
                     BillowAge = Look.BillowAge,
                     Puffs = rollingPuffs,
+                    PuffFamilies = rollingFamilies,
+                    Churn = Look.Churn,
+                    ChurnFrom = Look.ChurnFrom,
+                    ChurnTo = Look.ChurnTo,
+                    ChurnSize = Look.ChurnSize,
                     RollRate = Look.RollRate,
                     RollSlows = Look.RollSlows,
                     Roof = SameSpace(system, smoke) ? roof : null,
                     InTunnel = roof.OverStack is TunnelRoof.Sample bore && !bore.Hall,
+                    Shelter = mouthShelter,
                     Faint = SmokeDetail.Faint(StackHost.Quality),
                     Floor = Vector3.Dot(zoneTop, up),
                     Parcels = Look.Parcels,
@@ -222,6 +283,10 @@ namespace RealisticStackEffects
                 }, emitter, axis, zone, zoneTop, carried);
                 return;
             }
+            // Not the plume aloft (the jet, the hot gas): the air at the mouth.
+            past = MouthAir - stackVelocity;
+            airSpeed = new Vector2(past.x, past.z).magnitude;
+            air = local ? space.InverseTransformDirection(past) : MouthAir;
             var hasCap = RoofLevel(system, up, out var cap);
             var growth = system.sizeOverLifetime.enabled ? system.sizeOverLifetime.size : new ParticleSystem.MinMaxCurve(1f);
             if (!intendedSizes.TryGetValue(system, out var sizes))
@@ -236,17 +301,22 @@ namespace RealisticStackEffects
                 var velocity = streaks ? jetVelocities.Recall(particle.randomSeed, particle.velocity) : particle.velocity;
                 var inZone = InZone(particle.position, emitter, axis, zone);
                 float drawn;
+                var offset = particle.position - zoneTop;
                 if (inZone)
                 {
-                    drawn = Mathf.Min(shown, Widest(0f));
+                    var along = Vector3.Dot(offset, axis);
+                    var horiz = (offset - axis * along).magnitude;
+                    drawn = Mathf.Min(shown, Widest(along, horiz));
                     var upward = Mathf.Max(Vector3.Dot(velocity - carried, axis), MinZoneRise);
                     velocity = carried + axis * upward;
                 }
                 else
                 {
+                    var height = Vector3.Dot(offset, up);
+                    var horiz = (offset - up * height).magnitude;
                     drawn = Mathf.Min(system == heat ? Mathf.Max(shown, HotWidth(particle, zoneTop, up, airSpeed)) : shown,
-                        Widest(Vector3.Distance(particle.position, zoneTop)));
-                    var rise = PlumeRise.RiseSpeed(flux, Vector3.Dot(particle.position - zoneTop, up), airSpeed);
+                        Widest(height, horiz));
+                    var rise = PlumeRise.RiseSpeed(flux, height, airSpeed);
                     var target = air + up * rise;
                     velocity = target + (velocity - target) * keep;
                     // A tunnel's roof stops it.
@@ -314,7 +384,7 @@ namespace RealisticStackEffects
             var height = Mathf.Max(0f, Vector3.Dot(particle.position - zoneTop, up));
             var age = Mathf.Max(0f, particle.startLifetime - particle.remainingLifetime);
             var plume = PlumeRise.PlumeWidth(height, PlumeRise.SpreadWidth(age, airSpeed, tuning.TrailSpread)) * HotPlumeShare;
-            return Look.ShimmerSize * Mathf.Max(Spreading(height, 1f), plume / VisibleShare);
+            return Look.ShimmerSize * Mathf.Max(Spreading(height, 1f, Look.NeckSpread), plume / VisibleShare);
         }
 
         // The hot core's share of the plume's visible width.
@@ -330,6 +400,7 @@ namespace RealisticStackEffects
             var kept = 0;
             if (count > SmokeCounts)
                 StackHost.SmokeInTheAir();
+            var step = Time.deltaTime;
             using (StackHost.TimePhase(PlumePhase.Carry))
             {
                 plume.Begin(air, count);
@@ -338,19 +409,39 @@ namespace RealisticStackEffects
                     // In its place in the buffer: copied out and back, 132
                     // bytes each way for every particle every pass.
                     ref var particle = ref buffer[i];
-                    var inZone = InZone(particle.position, emitter, axis, zone);
+                    // Unity advances particles by velocity * dt after Update()
+                    // and before rendering, while newly emitted moving-train
+                    // particles start behind the stack by -carVelocity * dt.
+                    // Measure barrel/lip clearance at the drawn position so
+                    // moving trains neither pinch at the lip nor poke outside.
+                    var drawnPos = particle.position + particle.velocity * step;
+                    var inZone = InZone(drawnPos, emitter, axis, zone);
                     if (inZone)
                     {
                         var upward = Mathf.Max(Vector3.Dot(particle.velocity - carried, axis), MinZoneRise);
                         particle.velocity = carried + axis * upward;
+                        drawnPos = particle.position + particle.velocity * step;
                     }
                     if (plume.Turn(ref particle, inZone, i))
                     {
-                        // From the lip's middle: below it in the stack, above it out;
-                        // its least width by its height over the lip.
-                        var height = Vector3.Dot(particle.position - zoneTop, air.Up);
-                        var above = inZone ? Vector3.Dot(particle.position - zoneTop, axis) : Vector3.Distance(particle.position, zoneTop);
-                        plume.Work(ref particle, height, Least(inZone ? above : Mathf.Max(0f, height)), Widest(above), inZone, above);
+                        // From the lip's middle at this frame's drawn position:
+                        // below it in the stack, above it out.
+                        var offset = drawnPos - zoneTop;
+                        var height = Vector3.Dot(offset, air.Up);
+                        var along = Vector3.Dot(offset, axis);
+                        var horiz = (offset - axis * along).magnitude;
+                        var above = inZone ? along : offset.magnitude;
+                        plume.Work(ref particle, height, Least(inZone ? along : Mathf.Max(0f, height), plume.HardOf(plume.Last, beatHard), plume.Last.Parcel.Surge, plume.Last.Parcel.Radial), Widest(inZone ? along : height, horiz), inZone, above);
+                        if (!inZone && height < 2f)
+                        {
+                            var nextOffset = particle.position + particle.velocity * step - zoneTop;
+                            var nextHeight = Vector3.Dot(nextOffset, air.Up);
+                            var nextAlong = Vector3.Dot(nextOffset, axis);
+                            var nextHoriz = (nextOffset - axis * nextAlong).magnitude;
+                            var nextWidest = Widest(nextHeight, nextHoriz);
+                            if (particle.startSize > nextWidest)
+                                particle.startSize = nextWidest;
+                        }
                     }
                     // SetParticles drops the dead and moves the last survivors
                     // into their places, but the custom data written after it

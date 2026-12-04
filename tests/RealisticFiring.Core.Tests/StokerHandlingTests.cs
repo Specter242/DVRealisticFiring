@@ -418,4 +418,50 @@ public class StokerHandlingTests
         Assert.All(fine, v => Assert.InRange(v, 0f, 1f));
         Assert.InRange(coarse.Sum() + fine.Sum() + lost, .99999f, 1.00001f);
     }
+
+    // A guest draws the coal from the host's reading alone.
+    [Theory]
+    [InlineData(0.12f)]
+    [InlineData(0.35f)]
+    [InlineData(0.9f)]
+    public void AGuestsShownStokerSpreadsTheCoalAsTheHostsDoes(float jets)
+    {
+        var host = New();
+        var fire = FireTestKit.BurningFire(Box, 20f);
+        var flow = new StokerFlow();
+        var input = Input(jets: jets);
+        input.Controls.RightBack = 0.3f;
+        input.AirFlow = 3f;
+        for (var n = 0; n < 500; n++)
+        {
+            flow = host.Step(0.02f, input, fire);
+            fire.RemoveCoal(flow.Fed);
+        }
+        Assert.True(flow.EjectedRate > 0f);
+
+        var shown = New();
+        shown.Show(flow, 3f, CoalMoisture.Delivered);
+
+        for (var i = 0; i < GrateLayout.ZoneCount; i++)
+        {
+            Assert.Equal(host.LumpShares[i], shown.LumpShares[i], 0.02f);
+            Assert.Equal(host.FineShares[i], shown.FineShares[i], 0.02f);
+        }
+        Assert.Equal(host.LostShare, shown.LostShare, 0.02f);
+        // It is for drawing: it holds no coal and runs no engine.
+        Assert.Equal(0f, shown.TableCoal);
+        Assert.Equal(0f, shown.EngineSpeed);
+    }
+
+    [Fact]
+    public void AShownStokerThrowsNothingWhenTheHostsDoesNot()
+    {
+        var shown = New();
+        shown.Show(new StokerFlow { EjectedRate = 0.5f, ManifoldPressure = 3f, LeftBackPressure = 1f }, 2f, 0.03f);
+        Assert.True(shown.LumpShares.Sum() > 0f);
+        shown.Show(new StokerFlow { ManifoldPressure = 3f, LeftBackPressure = 1f }, 2f, 0.03f);
+        Assert.Equal(0f, shown.LumpShares.Sum() + shown.FineShares.Sum() + shown.LostShare);
+        shown.Show(new StokerFlow { EjectedRate = 0.5f, ManifoldPressure = float.NaN, LeftBackPressure = float.PositiveInfinity }, float.NaN, float.NaN);
+        Assert.All(shown.LumpShares.Concat(shown.FineShares), share => Assert.InRange(share, 0f, 1f));
+    }
 }
