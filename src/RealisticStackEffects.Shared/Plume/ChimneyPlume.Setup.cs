@@ -526,7 +526,7 @@ namespace RealisticStackEffects
             {
                 if (system == null || !system.gameObject.activeInHierarchy)
                     continue;
-                var renderer = system.GetComponent<ParticleSystemRenderer>();
+                var renderer = RendererOf(system);
                 if (renderer != null)
                     renderer.sortingFudge = sortingFudge + stack - Vector3.Distance(eye, renderer.bounds.center) + DrawOrderStep * DrawnBefore(system);
             }

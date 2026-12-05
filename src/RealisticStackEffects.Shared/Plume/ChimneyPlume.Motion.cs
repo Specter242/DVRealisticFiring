@@ -146,7 +146,8 @@ namespace RealisticStackEffects
         // blows back at the train's speed.
         private void Drift(ParticleSystem system, float dt, bool lift)
         {
-            if (system == null)
+            // An empty system (the unused soot core) costs no copy.
+            if (system == null || system.particleCount == 0)
                 return;
             var count = Particles(system);
             if (count == 0)
@@ -280,6 +281,8 @@ namespace RealisticStackEffects
                     ParcelArea = Look.ParcelArea,
                     LightSmoke = Look.ParcelLightSmoke,
                     DenseSmoke = Look.ParcelDenseSmoke,
+                    StreamRetireFrom = Look.StreamRetireFrom,
+                    StreamRetireOver = Look.StreamRetireOver,
                 }, emitter, axis, zone, zoneTop, carried);
                 return;
             }

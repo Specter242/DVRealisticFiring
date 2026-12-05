@@ -34,6 +34,9 @@ namespace RealisticStackEffects.Core
         public static float Shelter(float was, bool underRoof, float dt)
         {
             var to = underRoof ? 1f : 0f;
+            // Settled: most particles, every frame.
+            if (was == to)
+                return to;
             var now = to + (was - to) * (float)Math.Exp(-Math.Max(0f, dt) / PortalEase);
             return Math.Abs(now - to) < 0.01f ? to : now;
         }

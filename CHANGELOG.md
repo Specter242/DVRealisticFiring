@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.30.1 (2026-12-04)
+
+- The stack smoke costs less to draw, for higher frame rates with the same
+  look. Below 4K, Medium and Low draw the smoke at full resolution with
+  fewer particles, which is faster there.
+- Fixed a fast engine's beats sometimes dropping a smoke surge.
+
 ## 1.30.0 (2026-12-03)
 
 **Multiplayer: the host and every guest need 1.30.0.**

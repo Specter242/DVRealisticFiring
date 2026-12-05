@@ -212,6 +212,21 @@ namespace RealisticStackEffects
         public float OffscreenDebug = 0f;
 
         /// <summary>
+        /// Screens of at least this many million pixels draw Medium's and
+        /// Low's smoke at half resolution (<see cref="PlumeOffscreen"/>);
+        /// smaller ones draw it at full resolution with fewer particles, as
+        /// in VR. The half-resolution pass costs its own: a half-size depth
+        /// copy, two targets and a full-screen lay-over. At 1920x1080 that
+        /// outweighed the blending it saved and Medium ran slower than High
+        /// (#162, SpecterMobile: 9.15 against 8.80 ms); at 6400x3600 it saved
+        /// up to 15 ms. The sweep against screen size (#162, SpecterMobile and
+        /// Specdesk) found full resolution faster at 1080p and 1440p, 4K
+        /// even, and half faster at 6400x3600, so halving starts at 4K
+        /// (8.3 million pixels). 0 always halves where it can.
+        /// </summary>
+        public float HalfResolutionFrom = 8f;
+
+        /// <summary>
         /// Rolling steam: the share of the sun's light scattered into a puff's
         /// shade that takes the sky's color rather than the sun's, 0 to 1
         /// (none drew a dawn's whole plume peach; 0.6 tinted a day's plume blue-gray).
@@ -450,6 +465,19 @@ namespace RealisticStackEffects
         /// beat's strength.
         /// </summary>
         public float LightStreamParticles = 2.4f;
+
+        /// <summary>
+        /// Past this far from the stack, m, the stream's particles beyond the
+        /// model's (<see cref="StreamParticles"/>: more, for a full column at
+        /// the lip) retire by their seed over <see cref="StreamRetireOver"/> m,
+        /// those kept drawn as dense as the ones they stand for: above, the
+        /// plume is wide enough without them, and they lived the whole trail
+        /// (reviews of 39613296, 2026-12-04: a fifth of the plume's cost).
+        /// </summary>
+        public float StreamRetireFrom = 10f;
+
+        /// <summary>The distance over which <see cref="StreamRetireFrom"/>'s surplus goes, m; 0 keeps them all.</summary>
+        public float StreamRetireOver = 6f;
 
         /// <summary>The heat shimmer's bend at its strongest, a share of the view (0.006 until 2026-10-17, too faint to see).</summary>
         public float ShimmerStrength = 0.02f;

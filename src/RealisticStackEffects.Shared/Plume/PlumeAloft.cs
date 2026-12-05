@@ -79,6 +79,10 @@ namespace RealisticStackEffects
             public float Radial;
             // Extra flipbook roll accumulated as chuff surge waves sweep through this parcel.
             public float SurgeRoll;
+            // Left between beats while working, as one of StreamParticles × the
+            // model's: the share of those kept past Air.StreamRetireFrom (0 or
+            // 1: none retired).
+            public float StreamKeep;
         }
 
         /// <summary>
@@ -237,6 +241,14 @@ namespace RealisticStackEffects
             public float SurgeFocus;
             public float SurgeRoll;
             public SurgeWave[] Waves;
+            /// <summary>
+            /// Past this far from the stack, m, over <see cref="StreamRetireOver"/> m
+            /// more (0: never), the stream's surplus particles retire by their seed
+            /// and those kept are drawn as dense as those they stand for
+            /// (<see cref="PlumeLook.StreamRetireFrom"/>).
+            /// </summary>
+            public float StreamRetireFrom;
+            public float StreamRetireOver;
             public int WaveCount;
 
             /// <summary>How fast the air's turbulence spreads the plume as it ages, × (<see cref="PlumeTuning.TrailSpread"/>).</summary>
@@ -518,6 +530,7 @@ namespace RealisticStackEffects
         private float eddySpeed;
         private float windAcross;
         private float windAlong;
+        private PlumeTurbulence.MeanderClock meander;
         private float downwashStrength;
 
         // The particle Turn last looked at, for Work.
@@ -606,7 +619,8 @@ namespace RealisticStackEffects
         /// Records what a particle about to be emitted with <paramref name="seed"/>
         /// carries: its steam and smoke, and the color of its smoke.
         /// </summary>
-        public void Expect(uint seed, Color color, float size, float smokeShare, Color smokeColor, SteamCloud cloud, float surge = 1f, float radial = NoShearBand)
+        public void Expect(uint seed, Color color, float size, float smokeShare, Color smokeColor, SteamCloud cloud, float surge = 1f, float radial = NoShearBand,
+            float streamKeep = 1f)
         {
             emitted++;
             // Kept through the next cycle's end, though the engine has yet to show the particle.
@@ -621,6 +635,7 @@ namespace RealisticStackEffects
                 Rate = emissionRate,
                 Surge = Mathf.Clamp01(surge),
                 Radial = radial,
+                StreamKeep = Mathf.Clamp01(streamKeep),
             }).Cycle = cycle + 1;
         }
 
@@ -653,6 +668,7 @@ namespace RealisticStackEffects
                 : 0f;
             windAcross = Vector3.Dot(frame.Wind, across);
             windAlong = Vector3.Dot(frame.Wind, along);
+            meander = PlumeTurbulence.MeanderAt(now, windAcross, windAlong);
             downwashStrength = PlumeRise.DownwashStrength(frame.TrainSpeed, frame.ExitSpeed, frame.Flux);
         }
 

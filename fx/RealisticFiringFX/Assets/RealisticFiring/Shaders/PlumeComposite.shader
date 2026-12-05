@@ -64,6 +64,14 @@ Shader "RealisticFiring/PlumeComposite"
 
             float4 frag(v2f i) : SV_Target
             {
+                // No smoke over this pixel, nothing laid over it: its four
+                // texels' blend (every weight a pixel's middle takes nonzero,
+                // the target premultiplied) clear only if each is, and so is
+                // whichever is taken at an edge. Most of the screen, read
+                // before the five depths.
+                float4 smoke = tex2Dlod(_PlumeLow, float4(i.pos.xy * 0.5 * _PlumeHalf.zw, 0, 0));
+                if (smoke.a <= 0 && _PlumeCompositeDebug < 0.5)
+                    discard;
                 float here = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE_LOD(_CameraDepthTexture, float4(i.pos.xy * _PlumeFull.zw, 0, 0)));
                 if (_PlumeCompositeDebug > 0.5)
                 {
@@ -98,7 +106,7 @@ Shader "RealisticFiring/PlumeComposite"
                     }
                 }
                 if (worst < EDGE * here)
-                    return tex2Dlod(_PlumeLow, float4(at * _PlumeHalf.zw, 0, 0));
+                    return smoke;
                 return tex2Dlod(_PlumeLow, float4(best, 0, 0));
             }
             ENDHLSL

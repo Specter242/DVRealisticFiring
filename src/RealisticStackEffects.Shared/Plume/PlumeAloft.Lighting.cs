@@ -85,7 +85,8 @@ namespace RealisticStackEffects
         public Vector4 ExtraOf(Record record, float age, Vector3 position)
         {
             age = Mathf.Max(0f, age);
-            var onset = air.BillowAge > 0f ? Mathf.SmoothStep(0f, 1f, age / air.BillowAge) : 1f;
+            // Rolling steam's x is its opacity instead (below).
+            var onset = air.Puffs > 0 ? 0f : air.BillowAge > 0f ? Mathf.SmoothStep(0f, 1f, age / air.BillowAge) : 1f;
             var roll = 0f;
             var puff = 0f;
             if (air.Puffs > 0)

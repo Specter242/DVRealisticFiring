@@ -39,6 +39,9 @@ namespace RealisticStackEffects
 
         private static readonly int ColorMask = Shader.PropertyToID("_ColorMask");
         private static readonly int OffscreenOnly = Shader.PropertyToID("_Offscreen");
+        // The materials set for maskedDrawing (Decide).
+        private static readonly HashSet<Material> Masked = new HashSet<Material>();
+        private static bool maskedDrawing;
         private static readonly int OffscreenPass = Shader.PropertyToID("_PlumeOffscreenPass");
         private static readonly int Ready = Shader.PropertyToID("_PlumeOffscreenReady");
         private static readonly int Low = Shader.PropertyToID("_PlumeLow");
@@ -86,15 +89,18 @@ namespace RealisticStackEffects
             decided = Time.frameCount;
             var viewer = Viewer();
             var drawing = StackHost.Settings.HalfResolutionAllowed && SmokeDetail.HalfResolution(StackHost.Quality)
-                          && StackHost.Assets.CompositeMaterial != null && StackHost.Assets.DepthMaterial != null && Fits(viewer);
+                          && StackHost.Assets.CompositeMaterial != null && StackHost.Assets.DepthMaterial != null && Fits(viewer)
+                          && LargeEnough(viewer);
             if (drawing != Drawing)
             {
                 Drawing = drawing;
                 StackHost.Mod.Logger.Log(drawing
                     ? "Chimney smoke drawn at half resolution"
-                    : "Chimney smoke drawn at full resolution" + (SmokeDetail.HalfResolution(StackHost.Quality)
-                        ? $" (half wants a deferred camera outside VR; {Describe(viewer)})"
-                        : ""));
+                    : "Chimney smoke drawn at full resolution" + (!SmokeDetail.HalfResolution(StackHost.Quality)
+                        ? ""
+                        : Fits(viewer) && !LargeEnough(viewer)
+                            ? $" with fewer particles (half pays from {PlumeCurrent.Look.HalfResolutionFrom:0.#} million pixels; {Describe(viewer)} {viewer.pixelWidth}x{viewer.pixelHeight})"
+                            : $" (half wants a deferred camera outside VR; {Describe(viewer)})"));
                 described = false;
                 if (!drawing)
                     DetachAll();
@@ -115,10 +121,17 @@ namespace RealisticStackEffects
             var plumes = ChimneyPlume.Plumes;
             for (var i = 0; i < plumes.Count; i++)
                 plumes[i].AddOffscreen(Renderers);
+            // Each material set once for the way the smoke is drawn, not
+            // every frame: nothing else sets these.
+            if (drawing != maskedDrawing || Masked.Count > 256)
+            {
+                Masked.Clear();
+                maskedDrawing = drawing;
+            }
             foreach (var renderer in Renderers)
             {
                 var material = renderer.sharedMaterial;
-                if (material != null && material.HasProperty(ColorMask) && material.HasProperty(OffscreenOnly))
+                if (material != null && Masked.Add(material) && material.HasProperty(ColorMask) && material.HasProperty(OffscreenOnly))
                 {
                     material.SetFloat(ColorMask, drawing ? AllChannels : ColorChannels);
                     material.SetFloat(OffscreenOnly, drawing ? 1f : 0f);
@@ -139,6 +152,10 @@ namespace RealisticStackEffects
         private static bool Fits(Camera camera) =>
             camera != null && camera.cameraType == CameraType.Game && camera.targetTexture == null
             && !camera.stereoEnabled && camera.actualRenderingPath == RenderingPath.DeferredShading;
+
+        // A screen big enough for half resolution to pay for its own passes.
+        private static bool LargeEnough(Camera camera) =>
+            camera != null && (float)camera.pixelWidth * camera.pixelHeight >= PlumeCurrent.Look.HalfResolutionFrom * 1e6f;
 
         private static string Describe(Camera camera) =>
             camera == null ? "no camera" : $"{camera.name}: {camera.actualRenderingPath}" +

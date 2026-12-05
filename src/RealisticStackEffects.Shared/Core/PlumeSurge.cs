@@ -79,34 +79,72 @@ namespace RealisticStackEffects.Core
         /// vortex-ring outward/wake shoulder velocity factor <paramref name="radialBulge"/>.
         /// </summary>
         public static void Sample(SurgeWave wave, float height, float radial, float coreFocus,
-            out float upBoost, out float radialBulge)
-        {
-            upBoost = 0f;
-            radialBulge = 0f;
-            if (wave.Alive <= 0f || height < 0f)
-                return;
-            var u = Clamp01(radial);
-            var sigma = 0.65f + 0.14f * wave.Height;
-            var dh = height - wave.Height;
-            var axial = (float)Math.Exp(-(dh * dh) / (2f * sigma * sigma));
-            if (axial < 1e-3f)
-                return;
+            out float upBoost, out float radialBulge) =>
+            Sample(wave, height, Across(radial, coreFocus), out upBoost, out radialBulge);
 
-            var amp = wave.Strength * wave.Alive * axial;
+        /// <summary>
+        /// A particle's place across the jet, the same for every wave
+        /// (<see cref="Across(float, float)"/>): its core profile and its
+        /// vortex-ring shoulder.
+        /// </summary>
+        public readonly struct Place
+        {
+            public readonly float Core;
+            public readonly float Shoulder;
+
+            public Place(float core, float shoulder)
+            {
+                Core = core;
+                Shoulder = shoulder;
+            }
+        }
+
+        /// <summary>
+        /// The radial terms of <see cref="Sample(SurgeWave, float, Place, out float, out float)"/>
+        /// at radial fraction <paramref name="radial"/> (0 center to 1 edge): worked out once
+        /// for all of a particle's waves.
+        /// </summary>
+        public static Place Across(float radial, float coreFocus)
+        {
+            var u = Clamp01(radial);
             var focus = Math.Max(0.2f, coreFocus);
             var coreProfile = (float)Math.Exp(-(u * u) / (focus * focus));
-            upBoost = amp * coreProfile;
-
             // Vortex-ring shoulder roll: zero on the centerline, strongest on the
             // mid-to-outer shoulders; pushes outward ahead of/at the crest and
             // gently entrains inward behind it.
             var du = u - 0.68f;
             var shoulder = u * (float)Math.Exp(-(du * du) / 0.25f);
+            return new Place(coreProfile, shoulder);
+        }
+
+        /// <summary>
+        /// <see cref="Sample(SurgeWave, float, float, float, out float, out float)"/> with
+        /// the particle's radial terms (<see cref="Across(float, float)"/>) given.
+        /// </summary>
+        public static void Sample(SurgeWave wave, float height, Place place, out float upBoost, out float radialBulge)
+        {
+            upBoost = 0f;
+            radialBulge = 0f;
+            if (wave.Alive <= 0f || height < 0f)
+                return;
+            var sigma = 0.65f + 0.14f * wave.Height;
+            var dh = height - wave.Height;
+            // Too far from the crest for its axial weight to reach 1e-3
+            // (ln 1000 = 6.908, with room for rounding): no exponential.
+            if (dh * dh > 13.83f * sigma * sigma)
+                return;
+            var axial = (float)Math.Exp(-(dh * dh) / (2f * sigma * sigma));
+            if (axial < 1e-3f)
+                return;
+
+            var amp = wave.Strength * wave.Alive * axial;
+            upBoost = amp * place.Core;
+            // Pushes outward ahead of/at the crest, entrains inward behind it.
             var phase = (dh + 0.2f * sigma) / sigma;
             var curl = (float)Math.Tanh(phase * 1.4f);
             if (curl < 0f)
                 curl *= 0.3f;
-            radialBulge = amp * shoulder * curl;
+            radialBulge = amp * place.Shoulder * curl;
         }
 
         private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;

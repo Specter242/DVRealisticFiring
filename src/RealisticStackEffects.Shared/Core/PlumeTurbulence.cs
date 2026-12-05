@@ -170,7 +170,59 @@ namespace RealisticStackEffects.Core
         /// the stack lip, independent of horizontal position so its 3D
         /// divergence is zero.
         /// </summary>
-        public static void Meander(float time, float height, float windX, float windZ, out float mx, out float mz)
+        public static void Meander(float time, float height, float windX, float windZ, out float mx, out float mz) =>
+            Meander(MeanderAt(time, windX, windZ), height, out mx, out mz);
+
+        /// <summary>
+        /// <see cref="Meander(float, float, float, float, out float, out float)"/>'s
+        /// terms that do not depend on height: worked out once a frame
+        /// (<see cref="MeanderAt"/>) for all of a plume's particles.
+        /// </summary>
+        public readonly struct MeanderClock
+        {
+            public readonly double Time;
+            public readonly double SlowX;
+            public readonly double SlowZ;
+            public readonly float WindSpeed;
+            public readonly float CrossX;
+            public readonly float CrossZ;
+            public readonly float CrossAmp;
+            public readonly float Blend;
+
+            public MeanderClock(double time, double slowX, double slowZ, float windSpeed, float crossX, float crossZ, float crossAmp, float blend)
+            {
+                Time = time;
+                SlowX = slowX;
+                SlowZ = slowZ;
+                WindSpeed = windSpeed;
+                CrossX = crossX;
+                CrossZ = crossZ;
+                CrossAmp = crossAmp;
+                Blend = blend;
+            }
+        }
+
+        /// <summary>The meander's terms at <paramref name="time"/> s for horizontal wind (<paramref name="windX"/>, <paramref name="windZ"/>) m/s.</summary>
+        public static MeanderClock MeanderAt(float time, float windX, float windZ)
+        {
+            var t = (double)time;
+            var windSpeed = (float)Math.Sqrt(windX * windX + windZ * windZ);
+            var windy = windSpeed > 1e-4f;
+            return new MeanderClock(t,
+                0.35 * Math.Sin(t * 0.047 + 2.3),
+                0.35 * Math.Sin(t * 0.061 + 4.1),
+                windSpeed,
+                windy ? -windZ / windSpeed : 0f,
+                windy ? windX / windSpeed : 0f,
+                CalmMeander + WindMeanderShare * Math.Min(windSpeed, MaxMeanderWind),
+                SmoothStep(0.1f, 0.8f, windSpeed));
+        }
+
+        /// <summary>
+        /// <see cref="Meander(float, float, float, float, out float, out float)"/> at
+        /// <paramref name="height"/> m, from the frame's <paramref name="clock"/>.
+        /// </summary>
+        public static void Meander(in MeanderClock clock, float height, out float mx, out float mz)
         {
             if (!(height > 0f))
             {
@@ -179,17 +231,16 @@ namespace RealisticStackEffects.Core
                 return;
             }
             var ramp = SmoothStep(0f, MeanderRampHeight, height);
-            var t = (double)time;
+            var t = clock.Time;
             var h = (double)height;
 
             // Gentle 2D wander when calm (periods ~57 s, ~134 s and ~65 s, ~103 s).
-            var wanderX = 0.65 * Math.Sin(t * 0.11 + h * 0.012) + 0.35 * Math.Sin(t * 0.047 + 2.3);
-            var wanderZ = 0.65 * Math.Cos(t * 0.097 - h * 0.011 + 0.7) + 0.35 * Math.Sin(t * 0.061 + 4.1);
+            var wanderX = 0.65 * Math.Sin(t * 0.11 + h * 0.012) + clock.SlowX;
+            var wanderZ = 0.65 * Math.Cos(t * 0.097 - h * 0.011 + 0.7) + clock.SlowZ;
             var calmX = CalmMeander * ramp * (float)wanderX;
             var calmZ = CalmMeander * ramp * (float)wanderZ;
 
-            var windSpeed = (float)Math.Sqrt(windX * windX + windZ * windZ);
-            if (!(windSpeed > 1e-4f))
+            if (!(clock.WindSpeed > 1e-4f))
             {
                 mx = calmX;
                 mz = calmZ;
@@ -198,13 +249,11 @@ namespace RealisticStackEffects.Core
 
             // Crosswind serpentine weave (periods ~48 s and ~110 s).
             var crossWave = 0.65 * Math.Sin(t * 0.13 + h * 0.015) + 0.35 * Math.Sin(t * 0.057 - h * 0.008 + 1.9);
-            var cx = -windZ / windSpeed;
-            var cz = windX / windSpeed;
-            var crossAmp = (CalmMeander + WindMeanderShare * Math.Min(windSpeed, MaxMeanderWind)) * ramp;
-            var windMx = cx * (crossAmp * (float)crossWave);
-            var windMz = cz * (crossAmp * (float)crossWave);
+            var crossAmp = clock.CrossAmp * ramp;
+            var windMx = clock.CrossX * (crossAmp * (float)crossWave);
+            var windMz = clock.CrossZ * (crossAmp * (float)crossWave);
 
-            var blend = SmoothStep(0.1f, 0.8f, windSpeed);
+            var blend = clock.Blend;
             mx = calmX + (windMx - calmX) * blend;
             mz = calmZ + (windMz - calmZ) * blend;
         }

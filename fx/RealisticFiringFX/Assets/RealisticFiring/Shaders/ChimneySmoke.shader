@@ -306,6 +306,13 @@ Shader "RealisticFiring/ChimneySmoke"
                 // z: how far it fringes, on the plume's silhouette (the
                 // mod's); w: its wisp's reach.
                 float4 local : TEXCOORD10;
+                // Each the same over the particle, so worked out a vertex,
+                // not a pixel: where in the plume's volume (this frame's,
+                // xyz, and the last's: affine in the world's place, so
+                // exact interpolated), and lit six ways the puff's depth
+                // share (this.w) and its wisp's opacity at full (prev.w).
+                float4 volumeAt : TEXCOORD11;
+                float4 volumePrevAt : TEXCOORD12;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -344,6 +351,16 @@ Shader "RealisticFiring/ChimneySmoke"
                                                   smoothstep(wispFrom, wispTo, v.texcoord1.y)) : 0;
                 float stretch = upright ? max(fringed, thinning) : 0;
                 float grow = lerp(1, _Grow, stretch);
+                // A puff with no wisp or fringe to draw is read no further
+                // than 0.79 of its half-width (the fragment's readPuff), so
+                // its quad cropped to just past that circle: its UV and
+                // place scale together, every pixel left drawn the same, and
+                // the clear corners (more than a third of it) never drawn.
+                // Below 0.004 neither reaches the fragment's 0.005 to read
+                // a wisp (its fringe at most fringeMost).
+                half fringeMost = lerp(_Fringe, _SmokeFringe, smoky) * fringed;
+                if (upright && thinning <= 0.004 && fringeMost <= 0.004)
+                    grow = 0.795;
                 float reach = _WispReach;
                 float3 uprightRight = float3(1, 0, 0), uprightUp = float3(0, 1, 0), uprightToward = float3(0, 0, 1);
                 if (upright)
@@ -404,6 +421,21 @@ Shader "RealisticFiring/ChimneySmoke"
                 }
                 o.wispUV = 0;
                 o.world = float4(mul(unity_ObjectToWorld, objPos).xyz, 0);
+                o.volumeAt = 0;
+                o.volumePrevAt = 0;
+                if (_Volume > 0)
+                {
+                    o.volumeAt.xyz = mul(_VolumeMap, float4(o.world.xyz, 1)).xyz;
+                    o.volumePrevAt.xyz = mul(_VolumePrevMap, float4(o.world.xyz, 1)).xyz;
+                }
+                if (_SixWay > 0.5)
+                {
+                    // The fragment's: thinning, the steam through it thins
+                    // (its depth's share), and the wisp's opacity at full.
+                    float share = pow(v.color.a, 1 - 0.5 * _Fray);
+                    o.volumeAt.w = -0.189 * log(1 - 0.995 * share);
+                    o.volumePrevAt.w = pow(v.color.a, 1 - _Fray);
+                }
 
                 // The particle faces the viewer; its texture's right is its
                 // tangent (turned with it), up the binormal. Without the
@@ -511,6 +543,11 @@ Shader "RealisticFiring/ChimneySmoke"
                 // so no pixel is drawn.
                 if (_Offscreen > 0.5 && _PlumeOffscreenPass < 0.5)
                     o.vertex = float4(2, 2, 2, 1);
+                // Lit six ways, a particle faded to nothing draws nothing
+                // (its puff's share and its wisp both 0, its opacity under
+                // _LeastOpacity, every pixel dropped): none rasterized.
+                if (_SixWay > 0.5 && v.color.a <= 0 && _LeastOpacity > 0 && _Fray < 1)
+                    o.vertex = float4(2, 2, 2, 1);
                 return o;
             }
 
@@ -577,6 +614,15 @@ Shader "RealisticFiring/ChimneySmoke"
                     // plume's particles are each faint (they share it), and
                     // by theirs dense black smoke turned to wisps; and by its
                     // age (the vertex's).
+                    // Nearer than _NearFadeFrom it draws nothing: dropped
+                    // first (its alpha 0 left the target as it was).
+                    half nearFade = 1;
+                    if (_NearFadeTo > _NearFadeFrom)
+                    {
+                        nearFade = saturate((distance(i.world.xyz, _WorldSpaceCameraPos) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
+                        if (nearFade <= 0 && _DebugAlpha == 0)
+                            discard;
+                    }
                     half wispy = i.shape.w;
                     float level = MipLevel(ddx(i.texcoord.xy), ddy(i.texcoord.xy), _LightB_TexelSize.zw);
                     float wispLevel = MipLevel(ddx(i.wispUV.xy), ddy(i.wispUV.xy), _MainTex_TexelSize.zw);
@@ -638,7 +684,7 @@ Shader "RealisticFiring/ChimneySmoke"
                     // The wisp as the plume drew it: as the particle thins,
                     // its thin parts go first and its dense strands stay.
                     half cut = _Fray * (1 - i.color.a);
-                    half wispOpacity = saturate((bw.a - cut) / max(1 - cut, 0.05)) * pow(i.color.a, 1 - _Fray);
+                    half wispOpacity = saturate((bw.a - cut) / max(1 - cut, 0.05)) * i.volumePrevAt.w;
                     half seenWisp = -log(max(1 - wispOpacity, 1e-3));
                     // Thinning, the steam through it thins: its thin edges
                     // clear first and stay soft, its lobes' middles last,
@@ -651,8 +697,7 @@ Shader "RealisticFiring/ChimneySmoke"
                     // none: the compression's error there, magnified by the
                     // thinning and stacked over many particles, drew a faint
                     // streaky fringe half the plume's width.
-                    half share = pow(i.color.a, 1 - 0.5 * _Fray);
-                    half depthShare = -0.189 * log(1 - 0.995 * share);
+                    half depthShare = i.volumeAt.w;
                     // The fringe's strands add their own smoke to the puff's.
                     half seenAs = lerp(depthShare * depthPuff, seenWisp, wispy);
                     half seenFringe = -log(max(1 - wispOpacity * _FringeShare, 1e-3)) * fringe;
@@ -677,9 +722,10 @@ Shader "RealisticFiring/ChimneySmoke"
                     half4 volume = half4(0.5, 0.5, 0.5, 0);
                     if (_Volume > 0)
                     {
-                        float4 at = float4(i.world.xyz, 1);
-                        volume = lerp(tex3D(_VolumePrev, mul(_VolumePrevMap, at).xyz),
-                                      tex3D(_VolumeTex, mul(_VolumeMap, at).xyz), _VolumeBlend);
+                        // Settled on this frame's, the last's not read.
+                        volume = tex3D(_VolumeTex, i.volumeAt.xyz);
+                        if (_VolumeBlend < 1)
+                            volume = lerp(tex3D(_VolumePrev, i.volumePrevAt.xyz), volume, _VolumeBlend);
                     }
                     half3 outward = mul((float3x3)_VolumeToWorld, volume.rgb * 2 - 1);
                     half outwardSize = length(outward);
@@ -721,9 +767,11 @@ Shader "RealisticFiring/ChimneySmoke"
                         half3 wispX = i.tangent.xyz * turn.x + i.binormal.xyz * turn.y;
                         half3 wispY = i.binormal.xyz * turn.x - i.tangent.xyz * turn.y;
                         half2 across = half2(dot(i.local.xy, turn), dot(i.local.xy, half2(-turn.y, turn.x))) / i.local.w;
-                        half3 wispLight = SurfaceLight(bw, across, wispX, wispY, i.normal.xyz, 0, i.color.a, 1,
-                                                       _WispRelief, _WispBulge, 0, _WispScatter, _WispSunStrength);
-                        if (_WispBaked > 0.5)
+                        half3 wispLight;
+                        if (_WispBaked < 0.5)
+                            wispLight = SurfaceLight(bw, across, wispX, wispY, i.normal.xyz, 0, i.color.a, 1,
+                                                     _WispRelief, _WispBulge, 0, _WispScatter, _WispSunStrength);
+                        else
                         {
                             if (_WispPuffLit > 0.5)
                             {
@@ -759,8 +807,7 @@ Shader "RealisticFiring/ChimneySmoke"
                     float puffZ = LinearEyeDepth(SAMPLE_DEPTH_TEXTURE_PROJ(_CameraDepthTexture, UNITY_PROJ_COORD(i.projPos)));
                     puffColor.a *= saturate(_InvFade * (puffZ - i.projPos.z));
                     #endif
-                    if (_NearFadeTo > _NearFadeFrom)
-                        puffColor.a *= saturate((distance(i.world.xyz, _WorldSpaceCameraPos) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
+                    puffColor.a *= nearFade;
                     // Development: the opacity, magnified, in red, to find faint
                     // coverage; below 0, the wisp's way on the screen (red right,
                     // green up, blue left or down).
@@ -798,9 +845,10 @@ Shader "RealisticFiring/ChimneySmoke"
                     half4 volume = half4(0.5, 0.5, 0.5, 0);
                     if (_Volume > 0)
                     {
-                        float4 at = float4(i.world.xyz, 1);
-                        volume = lerp(tex3D(_VolumePrev, mul(_VolumePrevMap, at).xyz),
-                                      tex3D(_VolumeTex, mul(_VolumeMap, at).xyz), _VolumeBlend);
+                        // Settled on this frame's, the last's not read.
+                        volume = tex3D(_VolumeTex, i.volumeAt.xyz);
+                        if (_VolumeBlend < 1)
+                            volume = lerp(tex3D(_VolumePrev, i.volumePrevAt.xyz), volume, _VolumeBlend);
                     }
                     half3 outward = mul((float3x3)_VolumeToWorld, volume.rgb * 2 - 1) * (_Volume * _VolumeShape);
                     // And where it sits in the plume: out from the plume's

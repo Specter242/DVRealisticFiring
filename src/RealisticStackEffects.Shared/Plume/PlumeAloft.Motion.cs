@@ -84,7 +84,8 @@ namespace RealisticStackEffects
             var jetShear = Mathf.Clamp01(air.JetShear) * jetZone * nearStack;
             var dragScale = Mathf.Lerp(1f, Mathf.Lerp(Mathf.Max(0.1f, air.CoreDrag), Mathf.Max(0.1f, air.RimDrag), jetBand), jetShear);
             var keepHoriz = Mathf.Exp(-air.Drag * since);
-            var keep = Mathf.Exp(-air.Drag * dragScale * since);
+            // Off the jet's shear, the same drag (×1 exact): one exponential.
+            var keep = dragScale == 1f ? keepHoriz : Mathf.Exp(-air.Drag * dragScale * since);
 
             var grown = parcel.Size * growth.Evaluate(nominalLife > 0f ? Mathf.Clamp01(age / nominalLife) : 1f);
             var shown = 1f;
@@ -190,9 +191,10 @@ namespace RealisticStackEffects
                 var waveBulge = 0f;
                 if (nearStack > 1e-3f && air.SurgeWave > 0.5f && air.WaveCount > 0 && air.Waves != null && parcel.Radial >= 0f && height > 0f)
                 {
+                    var place = PlumeSurge.Across(jetBand, air.SurgeFocus);
                     for (var w = 0; w < air.WaveCount; w++)
                     {
-                        PlumeSurge.Sample(air.Waves[w], height, jetBand, air.SurgeFocus, out var upB, out var radB);
+                        PlumeSurge.Sample(air.Waves[w], height, place, out var upB, out var radB);
                         waveUp += upB;
                         waveBulge += radB;
                     }
@@ -310,6 +312,16 @@ namespace RealisticStackEffects
                 // projected veil only above the bore, where it can hide the next beat.
                 var exposed = jetShear * Mathf.InverseLerp(air.Bore * 0.5f, air.Bore * 2f, height);
                 shown *= Mathf.Lerp(1f, Mathf.Clamp(air.RimVeil, 0.2f, 1f), exposed * rimMask);
+                // The stream's surplus past StreamRetireFrom: a share kept by
+                // seed (retired below), each drawn with the opacity of the
+                // 1 / keep it stands for, so the plume's depth through them holds.
+                var streamKeep = 1f;
+                if (parcel.StreamKeep > 0f && parcel.StreamKeep < 1f && air.StreamRetireOver > 0f)
+                {
+                    streamKeep = Mathf.Lerp(1f, parcel.StreamKeep, SmoothRange(air.StreamRetireFrom, air.StreamRetireFrom + air.StreamRetireOver, away));
+                    if (streamKeep < 1f)
+                        shown = 1f - Mathf.Pow(1f - Mathf.Min(shown, 0.999f), 1f / streamKeep);
+                }
                 if (under && !roof.Hall)
                     size = Mathf.Min(size, TunnelSmoke.WidestParticle);
                 else
@@ -368,7 +380,8 @@ namespace RealisticStackEffects
                 var formedAll = faint && (parcel.Thickness.SteamDepth < 1e-3f || cloud == null
                                           || cloud.PastThickest(age, mouthSpeed, air.Mixing, air.Forming));
                 leaving = parcel.Retirement.Fade(now,
-                    PlumeRetirement.ShouldRetire(age, FadeIn, plumeShown, air.Faint, formedAll, Hash(seed) <= survival), FadeOut);
+                    PlumeRetirement.ShouldRetire(age, FadeIn, plumeShown, air.Faint, formedAll,
+                        Hash(seed) <= survival && (streamKeep >= 1f || Hash(seed ^ 0xd1b54a32u) <= streamKeep)), FadeOut);
                 parcel.CarriedAt = now;
                 if (leaving < 1f)
                     record.Retiring = true;
@@ -518,7 +531,7 @@ namespace RealisticStackEffects
             }
             if (!under)
             {
-                PlumeTurbulence.Meander(now, height, windAcross, windAlong, out var mx, out var mz);
+                PlumeTurbulence.Meander(meander, height, out var mx, out var mz);
                 eddy += (across * mx + along * mz) * air.Eddies;
             }
             return eddy;

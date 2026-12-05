@@ -294,7 +294,8 @@ namespace RealisticStackEffects
         // through Unity's shape module.
         private static void Emit(ParticleSystem system, float speed, float size, Color color, Vector3 carVelocity,
             float spread, float slowest, float fastest, float lifetime = 0f, PlumeAloft plume = null, float smokeShare = 0f,
-            Color smokeColor = default, SteamCloud cloud = null, uint seed = 0, float late = 0f, float maxDisk = float.PositiveInfinity, float surge = 1f, float radial = PlumeAloft.NoShearBand)
+            Color smokeColor = default, SteamCloud cloud = null, uint seed = 0, float late = 0f, float maxDisk = float.PositiveInfinity, float surge = 1f, float radial = PlumeAloft.NoShearBand,
+            float streamKeep = 1f)
         {
             var transform = system.transform;
             var up = transform.up;
@@ -324,7 +325,7 @@ namespace RealisticStackEffects
             {
                 // The plume knows the particle by its seed: how much is smoke.
                 emit.randomSeed = (uint)Random.Range(int.MinValue, int.MaxValue);
-                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud, surge, radial);
+                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud, surge, radial, streamKeep);
             }
             system.Emit(emit, 1);
         }

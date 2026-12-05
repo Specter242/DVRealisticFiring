@@ -1,8 +1,8 @@
 // The scene's depth at half resolution, for the chimney's smoke drawn so
 // (the mod's PlumeOffscreen; PlumeComposite lays it over the scene): the
-// farthest of each two by two, pass 0 in the smoke's own depth buffer, for
-// its particles to be hidden by what stands in front of them, pass 1 as a
-// value for PlumeComposite to read (a depth buffer read as a texture gave
+// farthest of each two by two, pass 1 as a value for PlumeComposite to read,
+// and pass 0 (copied from pass 1's, drawn first) in the smoke's own depth
+// buffer, for its particles to be hidden by what stands in front of them (a depth buffer read as a texture gave
 // nothing, and one bound beside another target took no depth).
 Shader "RealisticFiring/PlumeDepth"
 {
@@ -63,9 +63,13 @@ Shader "RealisticFiring/PlumeDepth"
             #pragma fragment frag
             #pragma target 3.5
 
+            // Pass 1's, drawn first: one read, not the scene's four.
+            sampler2D_float _PlumeLowDepth;
+            float4 _PlumeHalf;
+
             float frag(v2f i) : SV_Depth
             {
-                return Farthest(i.pos.xy);
+                return tex2Dlod(_PlumeLowDepth, float4(i.pos.xy * _PlumeHalf.zw, 0, 0)).r;
             }
             ENDHLSL
         }

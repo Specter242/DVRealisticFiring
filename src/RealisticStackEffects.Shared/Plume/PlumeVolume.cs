@@ -146,21 +146,50 @@ namespace RealisticStackEffects
             var worldToSpace = space != null ? space.worldToLocalMatrix : Matrix4x4.identity;
             var spaceToWorld = space != null ? space.localToWorldMatrix : Matrix4x4.identity;
             var blend = Mathf.Clamp01((Time.time - shownAt) / UpdateEvery);
+            // Its textures and strength change at most ten times a second:
+            // set when they do (or the materials do). Its place moves with
+            // the engine, and its blend, every frame.
+            var changed = materials != setMaterials || on != setOn || strength != setStrength || shown != setShown || before != setBefore;
+            if (changed)
+            {
+                setMaterials = materials;
+                setOn = on;
+                setStrength = strength;
+                setShown = shown;
+                setBefore = before;
+            }
+            var blendChanged = changed || blend != setBlend;
+            setBlend = blend;
+            var shownToSpace = on ? shownMap * worldToSpace : default;
+            var beforeToSpace = on ? beforeMap * worldToSpace : default;
             foreach (var material in materials)
             {
                 if (material == null || !material.HasProperty(VolumeId))
                     continue;
-                material.SetFloat(VolumeId, on ? strength : 0f);
+                if (changed)
+                    material.SetFloat(VolumeId, on ? strength : 0f);
                 if (!on)
                     continue;
-                material.SetTexture(VolumeTexId, shown);
-                material.SetTexture(VolumePrevId, before);
-                material.SetMatrix(VolumeMapId, shownMap * worldToSpace);
-                material.SetMatrix(VolumePrevMapId, beforeMap * worldToSpace);
+                if (changed)
+                {
+                    material.SetTexture(VolumeTexId, shown);
+                    material.SetTexture(VolumePrevId, before);
+                }
+                material.SetMatrix(VolumeMapId, shownToSpace);
+                material.SetMatrix(VolumePrevMapId, beforeToSpace);
                 material.SetMatrix(VolumeToWorldId, spaceToWorld);
-                material.SetFloat(VolumeBlendId, blend);
+                if (blendChanged)
+                    material.SetFloat(VolumeBlendId, blend);
             }
         }
+
+        // What End last set the materials to.
+        private Material[] setMaterials;
+        private bool setOn;
+        private float setStrength = float.NaN;
+        private float setBlend = float.NaN;
+        private Texture3D setShown;
+        private Texture3D setBefore;
 
         public void Destroy()
         {
@@ -235,6 +264,9 @@ namespace RealisticStackEffects
             try
             {
                 Build();
+                // Only a whole grid is shown: after a failed build the
+                // texels are half written (shown since 1.4.0).
+                finished = true;
             }
             catch (Exception e)
             {
@@ -242,7 +274,6 @@ namespace RealisticStackEffects
             }
             finally
             {
-                finished = true;
                 busy = false;
             }
         }

@@ -221,8 +221,11 @@ namespace RealisticStackEffects
 
         private readonly PendingBeat[] pendingBeats = new PendingBeat[MostPendingBeats];
         private int pendingBeatCount;
-        // Active chuff surge waves propagating up through the near-stack plume.
-        private readonly SurgeWave[] surgeWaves = new SurgeWave[8];
+        // Active chuff surge waves propagating up through the near-stack
+        // plume. A wave lives about a second to its 8 m, and a fast engine
+        // beats over 20 times a second (4 a turn at 5.5 turns): with room
+        // for 8, the oldest went at 10 to 38 % of its strength.
+        private readonly SurgeWave[] surgeWaves = new SurgeWave[24];
         private int surgeWaveCount;
         private Port crankRotation;
         private Port exhaustPressure;
@@ -342,11 +345,26 @@ namespace RealisticStackEffects
             AddRenderer(vents?.Drawn, into);
         }
 
-        private static void AddRenderer(ParticleSystem system, List<ParticleSystemRenderer> into)
+        private void AddRenderer(ParticleSystem system, List<ParticleSystemRenderer> into)
         {
-            var renderer = system != null ? system.GetComponent<ParticleSystemRenderer>() : null;
+            var renderer = RendererOf(system);
             if (renderer != null)
                 into.Add(renderer);
+        }
+
+        // Each system's renderer, looked up once: asked for every frame (by
+        // PlumeOffscreen and each camera's sorting), GetComponent's cost added up.
+        private readonly Dictionary<ParticleSystem, ParticleSystemRenderer> rendererOf = new Dictionary<ParticleSystem, ParticleSystemRenderer>();
+
+        private ParticleSystemRenderer RendererOf(ParticleSystem system)
+        {
+            if (system == null)
+                return null;
+            if (rendererOf.TryGetValue(system, out var renderer) && renderer != null)
+                return renderer;
+            renderer = system.GetComponent<ParticleSystemRenderer>();
+            rendererOf[system] = renderer;
+            return renderer;
         }
 
         private ParticleSystem.Particle[] buffer = new ParticleSystem.Particle[0];
@@ -789,7 +807,8 @@ namespace RealisticStackEffects
                 // integration step doesn't jump particles past a shallow lip (e.g. S060).
                 Emit(smoke, streamSpeed, 1.2f * tuning.PuffSize, hazeColor, carVelocity, streamSpread, 0.85f, 1.15f,
                     plume: Aloft(smoke), smokeShare: haze.SmokeShare, smokeColor: ToColor(haze.SmokeColor), cloud: hazeCloud,
-                    late: -Random.Range(0f, dt), maxDisk: maxDisk, surge: streamSurge, radial: streamRadial);
+                    late: -Random.Range(0f, dt), maxDisk: maxDisk, surge: streamSurge, radial: streamRadial,
+                    streamKeep: streamShare > 1f ? 1f / streamShare : 1f);
             }
 
             // The hot gas's shimmer, plainest over a clean fire.

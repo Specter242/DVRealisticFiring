@@ -487,7 +487,16 @@ namespace RealisticStackEffects
             if (parcel.Age > LongestLife)
                 return false;
             // In a tunnel no weather's wind blows, changing over at a portal.
-            parcel.Shelter = TunnelSmoke.Shelter(parcel.Shelter, roof != null && roof.InBore(parcel.Position), dt);
+            // The roof over it looked up once, for the shelter and the bore's air below.
+            var found = false;
+            var foundRoof = default(TunnelRoof.Sample);
+            var inBore = false;
+            if (roof != null)
+            {
+                found = roof.TryFind(parcel.Position, out foundRoof);
+                inBore = found ? !foundRoof.Hall : roof.RunsOver(parcel.Position);
+            }
+            parcel.Shelter = TunnelSmoke.Shelter(parcel.Shelter, inBore, dt);
             wind -= weather * parcel.Shelter;
             var airSpeed = new Vector2(wind.x, wind.z).magnitude;
             // Mixed as the jet's axis is at its age; gone its own share of the way.
@@ -536,7 +545,7 @@ namespace RealisticStackEffects
 
             // Under a tunnel's roof the air is the bore's: along it only, and
             // pushed along by a train in it.
-            var under = Roofed(roof, parcel.Position, out var tunnel);
+            var under = Roofed(roof, parcel.Position, found, foundRoof, out var tunnel);
             if (under)
             {
                 var along = tunnel.Along * Vector3.Dot(wind, tunnel.Along);
@@ -606,12 +615,12 @@ namespace RealisticStackEffects
 
         // The roof over a parcel: its own spot's, or the stack's for one
         // beside the engine where no sample was left.
-        private static bool Roofed(TunnelRoof roof, Vector3 position, out TunnelRoof.Sample over)
+        private static bool Roofed(TunnelRoof roof, Vector3 position, bool found, TunnelRoof.Sample foundRoof, out TunnelRoof.Sample over)
         {
-            over = default;
+            over = foundRoof;
             if (roof == null)
                 return false;
-            if (roof.TryFind(position, out over))
+            if (found)
                 return true;
             if (!(roof.OverStack is TunnelRoof.Sample stack) || stack.Hall)
                 return false;

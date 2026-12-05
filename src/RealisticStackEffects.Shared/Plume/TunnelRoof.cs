@@ -191,7 +191,10 @@ namespace RealisticStackEffects
                 var there = Find(roof, 0.5f * Spacing);
                 if (there >= 0)
                 {
-                    ring[there].Time = now;
+                    // Kept: moved to the newest end, so the ring stays in
+                    // time order (refreshed in place, it held back the
+                    // forgetting of the stale ones behind it).
+                    Renew(there, now);
                     continue;
                 }
                 Add(new Sample { Point = roof, Along = way, Across = Vector3.Cross(Vector3.up, way), Height = height, Time = now });
@@ -378,20 +381,43 @@ namespace RealisticStackEffects
 
         private void Drop()
         {
-            var x = Mathf.FloorToInt(ring[oldest].Point.x / Cell);
-            var z = Mathf.FloorToInt(ring[oldest].Point.z / Cell);
+            Unfile(oldest);
+            oldest = (oldest + 1) % MostSamples;
+            count--;
+        }
+
+        // A sample seen again at now: the newest already, its time set;
+        // otherwise its slot left empty (no longer found, forgotten as the
+        // oldest) and it is added again as the newest.
+        private void Renew(int index, float now)
+        {
+            if (index == (oldest + count - 1) % MostSamples)
+            {
+                ring[index].Time = now;
+                return;
+            }
+            var sample = ring[index];
+            Unfile(index);
+            ring[index].Time = float.NegativeInfinity;
+            sample.Time = now;
+            Add(sample);
+        }
+
+        // A slot no longer found by its place.
+        private void Unfile(int index)
+        {
+            var x = Mathf.FloorToInt(ring[index].Point.x / Cell);
+            var z = Mathf.FloorToInt(ring[index].Point.z / Cell);
             for (var dx = -1; dx <= 1; dx++)
             for (var dz = -1; dz <= 1; dz++)
             {
                 var key = Key(x + dx, z + dz);
                 if (!cells.TryGetValue(key, out var list))
                     continue;
-                list.Remove(oldest);
+                list.Remove(index);
                 if (list.Count == 0)
                     cells.Remove(key);
             }
-            oldest = (oldest + 1) % MostSamples;
-            count--;
         }
 
         private static long KeyOf(Vector3 point) => Key(Mathf.FloorToInt(point.x / Cell), Mathf.FloorToInt(point.z / Cell));
