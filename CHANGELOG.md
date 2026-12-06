@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.31.1 (2026-12-06)
+
+- Aiming the shovel at the keypad: the open fire door no longer blocks the
+  zone you're looking at (Hudson, FEF-3, BR95 and others).
+
 ## 1.31.0 (2026-12-06)
 
 **Multiplayer: with "Hot water at every stand" on, every guest needs
