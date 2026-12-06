@@ -74,6 +74,8 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds the lever in a loaded cab. Returns a sentence for the log, or null when not wanted.</summary>
         public static string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             // An S282 converted to oil has no grate to drop (S282OilCab).
             if (car == null || interior == null || interior.Find(RootName) != null || S282OilCab.IsConverted(car) || !FireboxRegistry.TryGet(car, out var firebox))
                 return null;

@@ -200,12 +200,10 @@ namespace RealisticFiring.Visuals
         private static Material FloorMaterial(TrainCar car, Vector3 floor)
         {
             var up = car.transform.up;
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(floor + up * 0.1f, -up, 0.3f, ~0, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, floor + up * 0.1f, -up, 0.3f))
             {
-                if (TrainCar.Resolve(hit.collider.gameObject) != car)
-                    continue;
-                var own = hit.collider.GetComponent<MeshRenderer>();
+                var own = hit.Collider.GetComponent<MeshRenderer>();
                 if (own != null && own.sharedMaterial != null)
                     return own.sharedMaterial;
                 break;

@@ -32,6 +32,7 @@ namespace RealisticFiring.Patches
             if (___cutoff == 0f || turns == 0f)
             {
                 ___admissionPressure = chest;
+                cylinders.BeatAdmission = chest;
                 return false;
             }
             var available = stored ? path.AdmissionMass : ___steamChestSteamMass;
@@ -42,6 +43,7 @@ namespace RealisticFiring.Patches
                 ? Core.SteamCylinders.StockAdmission(___cutoff, ___steamChestSteamMass, __instance.steamChestVolume, ___cylinderVolume)
                 : admission.Mass;
             ___admissionPressure = admission.Pressure;
+            cylinders.BeatAdmission = cylinders.BeatAdmissionFor(model, admission.Pressure, chest, ___cylinderVolume, turns);
             cylinders.Admitted = admission.Mass;
             cylinders.Condensed = admission.Condensed;
             return false;
@@ -136,10 +138,12 @@ namespace RealisticFiring.Patches
             if (!EngineCylinders.Works(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
                 return;
             // The pressure acting on the pistons, after the cocks' and a crack's leaks, as the stock works it out.
-            var gauge = Mathf.Max(0f, ___admissionPressure - 1f);
-            var leaks = Mathf.Lerp(0f, 0.1f, __instance.cylinderCockControl.Value) * gauge
-                        + (__instance.isCylinderCrackedReadOut.Value > 0f ? 0.5f * gauge : 0f);
-            cylinders.Chest = Mathf.Max(1f, ___admissionPressure - leaks);
+            var leaking = Mathf.Lerp(0f, 0.1f, __instance.cylinderCockControl.Value)
+                          + (__instance.isCylinderCrackedReadOut.Value > 0f ? 0.5f : 0f);
+            cylinders.Chest = Mathf.Max(1f, ___admissionPressure - leaking * Mathf.Max(0f, ___admissionPressure - 1f));
+            // The beat's, from a chest of at least SteamCylinders.BeatChestCylinders cylinders (#175): the chuffs'.
+            var beat = Mathf.Max(___admissionPressure, cylinders.BeatAdmission);
+            cylinders.BeatChest = Mathf.Max(1f, beat - leaking * Mathf.Max(0f, beat - 1f));
             var cycle = cylinders.Model.Cycle(cylinders.Chest);
             cylinders.Cycle = cycle;
             __instance.exhaustPressureReadOut.Value = cycle.ReleasePressure;

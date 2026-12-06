@@ -24,6 +24,28 @@ namespace RealisticFiring.Visuals
         private static S282InjectorData data;
         private static bool attempted;
 
+        // A stock material by its name, or its instance ("LocoS282A_Body (Instance)").
+        internal static bool Named(string material, string name) =>
+            material == name || material.StartsWith(name + " (", StringComparison.Ordinal);
+
+        // The same material in another of the S282's paints: the game swaps
+        // "LocoS282A_Body" for "LocoS282ADVRTNew_Body", "LocoS282AMuseumNew_Body",
+        // "LocoS282APrimer_Body" and the rest, so a demonstrator kept the old
+        // injector (Bellhead1995, tracker #170).
+        internal static bool Painted(string material, string name)
+        {
+            var cut = name.IndexOf('_');
+            if (cut <= 0)
+                return false;
+            var loco = name.Substring(0, cut);
+            var part = name.Substring(cut);
+            var bare = material.Split(new[] { " (" }, StringSplitOptions.None)[0];
+            if (bare.Length < loco.Length + part.Length || !bare.StartsWith(loco, StringComparison.Ordinal) || !bare.EndsWith(part, StringComparison.Ordinal))
+                return false;
+            // The paint's name between, one word: not "LocoS282B_Body", not "LocoS282A_Interior_Labels".
+            return bare.Substring(loco.Length, bare.Length - loco.Length - part.Length).IndexOf('_') < 0;
+        }
+
         internal static bool TryAttach(TrainCar car, Transform interior, InjectorRig rig, out string note)
         {
             note = null;
@@ -57,10 +79,16 @@ namespace RealisticFiring.Visuals
                 var steamSource = prefab.Find("Right/Sand/C_Sand");
                 if (stock == null || waterSource?.GetComponent<Rotary>() == null || steamSource?.GetComponent<Lever>() == null)
                     throw new InvalidDataException("Stock blower/sander control template changed");
-                var materials = car.GetComponentsInChildren<MeshRenderer>(true).SelectMany(r => r.sharedMaterials)
+                // The cab's own paint first (the one the player sees round the injector), then the car's: its paint
+                // before the default, which a painted S282 still wears on some part (job 4077: a demonstrator's
+                // injector came out in the default body's paint).
+                var inCab = interior.GetComponentsInChildren<MeshRenderer>(true).SelectMany(r => r.sharedMaterials)
+                    .Where(m => m != null).Distinct().ToList();
+                var onCar = car.GetComponentsInChildren<MeshRenderer>(true).SelectMany(r => r.sharedMaterials)
                     .Where(m => m != null).Distinct().ToList();
                 var chosen = data.Meshes.Select(p => p.Material).Distinct().ToDictionary(name => name,
-                    name => materials.FirstOrDefault(m => m.name == name || m.name.StartsWith(name + " (", StringComparison.Ordinal)));
+                    name => inCab.FirstOrDefault(m => Named(m.name, name) || Painted(m.name, name))
+                            ?? onCar.FirstOrDefault(m => Painted(m.name, name)) ?? onCar.FirstOrDefault(m => Named(m.name, name)));
                 if (chosen.Values.Any(m => m == null)) throw new InvalidDataException("Missing stock S282 materials");
                 // Everything is prepared inactive. A failed fit never disables the old controls.
                 root = new GameObject(InjectorSteamCab.RootName);

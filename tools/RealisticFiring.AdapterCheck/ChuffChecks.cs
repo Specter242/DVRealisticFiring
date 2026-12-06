@@ -2,12 +2,12 @@ using System;
 using System.Runtime.CompilerServices;
 using DV.ModularAudioCar;
 using HarmonyLib;
-using RealisticFiring.Visuals;
+using RealisticChuffs;
 
 namespace RealisticFiring.AdapterCheck
 {
     /// <summary>
-    /// The chuffs (Visuals/ChuffPlayer.cs) read the game's chuff reader's
+    /// The chuffs (RealisticChuffs.Shared/Chuffs/ChuffPlayer.cs) read the game's chuff reader's
     /// private ports, its loops' active flag, and its loop update; a game
     /// update that renames one fails only when the first engine loads, so
     /// they are looked for here.

@@ -2,7 +2,7 @@ using System;
 using System.Diagnostics;
 using System.Threading;
 
-namespace RealisticFiring.Core
+namespace RealisticChuffs.Core
 {
     /// <summary>The engine as the game last saw it. Its crank in turns and the time on the audio clock it was read.</summary>
     public struct ExhaustDrive

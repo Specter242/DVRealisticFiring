@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 using UnityEngine;
 

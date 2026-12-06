@@ -565,6 +565,8 @@ namespace RealisticFiring
         internal static Row BoosterRow(RealisticBooster booster)
         {
             var flow = booster.Flow;
+            if (booster.IdleReason is string idle)
+                return new Row { Label = "Booster", Value = idle };
             return new Row
             {
                 Label = "Booster",

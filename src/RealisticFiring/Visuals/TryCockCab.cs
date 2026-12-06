@@ -27,6 +27,8 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds the try cocks in a newly loaded cab. Returns a line for the log, or null.</summary>
         public static string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (car == null || interior == null || interior.Find(RootName) != null || !TryCockRig.TryGet(car, out var rig))
                 return null;
             if (!Globals.G.Types.TryGetLivery(StokerCab.SourceLivery, out var livery) || livery.interiorPrefab == null)

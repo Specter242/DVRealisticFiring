@@ -11,6 +11,11 @@
     <Compile Include="../RealisticStackEffects.Shared/Core/*.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- The chuffs' synthesizer and voice, shared with Realistic Chuffs. -->
+  <ItemGroup>
+    <Compile Include="../RealisticChuffs.Shared/Core/*.cs" Link="Shared/Chuffs/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="Audio/FeedPump.bin" LogicalName="RealisticFiring.Core.FeedPump.bin" />
   </ItemGroup>

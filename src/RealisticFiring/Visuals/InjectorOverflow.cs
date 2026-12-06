@@ -76,6 +76,8 @@ namespace RealisticFiring.Visuals
         /// </summary>
         public static string Attach(TrainCar car, InjectorRig rig, IEnumerable<Transform> roots)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (PlumeAssets.OverflowPrefab == null)
                 return null;
             roots = roots.ToList();
@@ -183,13 +185,13 @@ namespace RealisticFiring.Visuals
             height = 0f;
             what = null;
             var down = -car.transform.up;
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(from, down, DeckSearch, layers, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, from, down, DeckSearch, layers))
             {
-                if (Vector3.Dot(hit.normal, car.transform.up) < 0.7f || TrainCar.Resolve(hit.collider.gameObject) != car)
+                if (Vector3.Dot(hit.Normal, car.transform.up) < 0.7f)
                     continue;
-                height = car.transform.InverseTransformPoint(hit.point).y;
-                what = $"'{hit.collider.name}' on layer {LayerMask.LayerToName(hit.collider.gameObject.layer)} under the lever";
+                height = car.transform.InverseTransformPoint(hit.Point).y;
+                what = $"'{hit.Collider.name}' on layer {LayerMask.LayerToName(hit.Collider.gameObject.layer)} under the lever";
                 return true;
             }
             return false;

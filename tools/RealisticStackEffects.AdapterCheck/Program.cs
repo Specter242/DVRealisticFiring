@@ -38,8 +38,19 @@ namespace RealisticStackEffects.AdapterCheck
             CheckBurstBoiler();
             CheckMatchSortingExclusions();
             CheckSettings();
+            CheckShrunkHolder();
             Console.WriteLine(failures == 0 ? "All stack effects adapter checks passed" : $"{failures} stack effects adapter checks failed");
             return failures == 0 ? 0 : 1;
+        }
+
+        // A maker's smoke under an object scaled to nothing (the BR95's reader, tracker #169): the custom effects go
+        // above it, where a scale is left; a plain scale, flipped or not, keeps them where the stock smoke is.
+        private static void CheckShrunkHolder()
+        {
+            Check(SmokeHolder.Shrunk(UnityEngine.Vector3.zero) && SmokeHolder.Shrunk(new UnityEngine.Vector3(1f, 0f, 1f)),
+                "a holder scaled to nothing, in any axis, is passed over for the custom effects");
+            Check(!SmokeHolder.Shrunk(UnityEngine.Vector3.one) && !SmokeHolder.Shrunk(new UnityEngine.Vector3(-1f, 1f, 0.5f)),
+                "a holder at a usable scale keeps the custom effects beside the stock smoke");
         }
 
         // The stock smoke reader's methods the mod patches, each found once.

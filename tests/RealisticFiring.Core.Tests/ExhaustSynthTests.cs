@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 
 namespace RealisticFiring.Core.Tests;

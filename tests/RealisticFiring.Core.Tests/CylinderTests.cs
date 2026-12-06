@@ -1,3 +1,4 @@
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 
 namespace RealisticFiring.Core.Tests;
@@ -172,6 +173,23 @@ public class CylinderTests
         var shared = filled / (filled + ChestVolume) * (ChestVolume / SteamVolume(14f));
         var timed = cutoff / turns / 2f * MaxFlow;
         return Math.Min(14f, SteamPressure(filled / Math.Min(shared, timed)));
+    }
+
+    // MNI's S440NCF-400 (#175): a 25 L chest against 87 L cylinders, in full gear at about one turn a second.
+    [Fact]
+    public void TheBeatIsHeardFromAChestOfAtLeastFourCylinders()
+    {
+        const float small = 25f, cylinder = 87.13f, chest = 9f;
+        var cylinders = new SteamCylinders(new CylinderSpec(), 0.43f, 0.6f, 3f);
+        cylinders.Set(0.85f, 0f, chest, SteamCylinders.SaturationTemperature(chest));
+        var maker = cylinders.Admit(chest, small / SteamVolume(chest), small, cylinder, 1f, SteamVolume, SteamPressure).Pressure;
+        var volume = SteamCylinders.BeatChestVolume(small, cylinder);
+        var beat = cylinders.Admit(chest, volume / SteamVolume(chest), volume, cylinder, 1f, SteamVolume, SteamPressure).Pressure;
+
+        Assert.Equal(4f * cylinder, volume, 3);
+        Assert.True(maker < 3f, $"the maker's chest admits {maker} bar");
+        Assert.True(beat > 6f, $"the beat's chest admits {beat} bar");
+        Assert.Equal(ChestVolume, SteamCylinders.BeatChestVolume(ChestVolume, CylinderVolume));
     }
 
     [Fact]

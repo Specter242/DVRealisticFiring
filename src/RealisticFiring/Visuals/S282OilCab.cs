@@ -28,6 +28,10 @@ namespace RealisticFiring.Visuals
         // The peephole's cover swings this far open, toward the fireman, degrees; it stays where it is put, and a
         // click of the wheel swings it 10 degrees.
         private const float CoverOpens = 110f;
+        // The cover's damping: the firing valve's 30 held it against a VR hand, pulling at its knob a third of the
+        // firing valve's reach from the hinge (NotSpringPizza, tracker #93: too much force to open). It need not
+        // stop dead on a wheel click, as the valve must.
+        private const float CoverDamper = 8f;
 
         private const float WheelGripRadius = 0.033f;
 
@@ -553,6 +557,7 @@ namespace RealisticFiring.Visuals
             box.size = new Vector3(0.06f, top + shape.Tail, 0.06f);
             spec.colliderGameObjects = new[] { grab };
             spec.interactionPoint = null;
+            S282InjectorCab.StripHandGuides(control.gameObject);
 
             // Shut toward the backhead (+x tips the top forward), wide open back toward the fireman.
             spec.jointAxis = Vector3.right;
@@ -647,6 +652,9 @@ namespace RealisticFiring.Visuals
             box.size = new Vector3(Mathf.Abs(middle.x) + shape.CoverRadius + 0.02f, 2f * shape.CoverRadius, 0.05f);
             spec.colliderGameObjects = new[] { grab };
             spec.interactionPoint = null;
+            // The copied lever's hand guide held a VR hand where its own handle was, over the peephole (NotSpringPizza,
+            // tracker #93, as AdensWorld's steam lever); without it the hand stays on the cover where it took hold.
+            S282InjectorCab.StripHandGuides(control.gameObject);
 
             // Shut at 0 degrees, open swung toward the fireman (about the cab's y, its free edge coming back).
             spec.jointAxis = Vector3.up;
@@ -658,7 +666,7 @@ namespace RealisticFiring.Visuals
             spec.useSteppedJoint = false;
             spec.steppedValueUpdate = false;
             spec.scrollWheelHoverScroll = 10f;
-            spec.jointDamper = LeverDamper;
+            spec.jointDamper = CoverDamper;
             spec.notch = null;
             control.gameObject.AddComponent<HoldsWhereLeft>();
 

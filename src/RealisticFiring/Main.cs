@@ -201,6 +201,7 @@ namespace RealisticFiring
             // The clinker tuning, and the upgrade rules noted so a later change refits.
             Settings.OnChange();
             Visuals.FiringStackHost.Install();
+            Visuals.FiringChuffHost.Install();
 #if !PUBLIC_RELEASE
             // The test bed's tuning only on a development setup (its key bound).
             if (Settings.PlumeTestBedEnabled)

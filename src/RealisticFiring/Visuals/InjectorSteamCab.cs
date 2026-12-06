@@ -68,18 +68,20 @@ namespace RealisticFiring.Visuals
         /// <summary>Rebuilds every loaded cab's steam levers, as the seating bench moves them.</summary>
         public static void RebuildLoaded()
         {
-            foreach (var rig in InjectorRig.All)
-            {
-                var car = rig.Car;
-                var interior = car != null && car.loadedInterior != null ? car.loadedInterior.transform : null;
-                var old = interior != null ? interior.Find(RootName) : null;
-                if (old == null)
-                    continue;
-                Object.DestroyImmediate(old.gameObject);
-                var result = Attach(car, interior);
-                if (result != null)
-                    Main.Mod.Logger.Log($"{car.LogName()}: {result}");
-            }
+            foreach (var rig in InjectorRig.All.ToList())
+                Rebuild(rig.Car);
+        }
+
+ public static void Rebuild(TrainCar car)
+        {
+            var interior = car != null && car.loadedInterior != null ? car.loadedInterior.transform : null;
+            var old = interior != null ? interior.Find(RootName) : null;
+            if (old == null)
+                return;
+            Object.DestroyImmediate(old.gameObject);
+            var result = Attach(car, interior);
+            if (result != null)
+                Main.Mod.Logger.Log($"{car.LogName()}: {result}");
         }
 
         /// <summary>Whether <paramref name="livery"/>'s lever sits on the side of its handle's fitting, where the bench's x runs along the fitting.</summary>
@@ -89,6 +91,8 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds the steam levers in a newly loaded cab interior. Returns a line for the log, or null.</summary>
         public static string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (car == null || interior == null || interior.Find(RootName) != null || !InjectorRig.TryGet(car, out var rig))
                 return null;
             if (!rig.Circuits.Any(c => c.Added != null))
@@ -537,23 +541,19 @@ namespace RealisticFiring.Visuals
             point = from;
             normal = -forward;
             surface = "none";
-            Physics.SyncTransforms();
-            // Cast where the physics has the car, as CabRay does, and bring the hit
-            // back to where it is drawn: a moving car's two differ along the track.
-            var body = car.rb;
-            var bodyPosition = body != null ? body.position : car.transform.position;
-            var bodyRotation = body != null ? body.rotation : car.transform.rotation;
-            var start = bodyPosition + bodyRotation * car.transform.InverseTransformPoint(from);
-            var way = bodyRotation * car.transform.InverseTransformDirection(forward);
-            foreach (var hit in Physics.RaycastAll(start, way, BackheadSearch, ~0, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // In each collider's own physics pose, the hit back where it is
+            // drawn (CabRay): a moving car's body, transform and interior
+            // are in three places.
+            foreach (var hit in CabRay.CastAll(car, from, forward, BackheadSearch))
             {
-                if (TrainCar.Resolve(hit.collider.gameObject) != car || Vector3.Dot(hit.normal, -way) < 0.7f
-                    || hit.collider.GetComponentInParent<ControlImplBase>() != null || hit.collider.GetComponentInParent<InteractablePortFeeder>() != null
-                    || Ours(hit.collider.transform) || hit.collider.GetComponentInParent<SimControlBinder>() != null)
+                var collider = hit.Collider;
+                if (Vector3.Dot(hit.Normal, -forward) < 0.7f
+                    || collider.GetComponentInParent<ControlImplBase>() != null || collider.GetComponentInParent<InteractablePortFeeder>() != null
+                    || Ours(collider.transform) || collider.GetComponentInParent<SimControlBinder>() != null)
                     continue;
-                point = car.transform.TransformPoint(Quaternion.Inverse(bodyRotation) * (hit.point - bodyPosition));
-                normal = car.transform.TransformDirection(Quaternion.Inverse(bodyRotation) * hit.normal);
-                surface = hit.collider.name;
+                point = hit.Point;
+                normal = hit.Normal;
+                surface = collider.name;
                 return true;
             }
             return false;

@@ -124,6 +124,8 @@ namespace RealisticFiring.Visuals
         /// </summary>
         public static string AttachOnBackhead(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             var note = BuildOnBackhead(car, interior);
             if (note == null)
                 return null;
@@ -460,13 +462,13 @@ namespace RealisticFiring.Visuals
         {
             point = from;
             normal = -outward;
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(from, outward, WallSearch, ~0, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, from, outward, WallSearch))
             {
-                if (TrainCar.Resolve(hit.collider.gameObject) != car || Vector3.Dot(hit.normal, -outward) < 0.7f)
+                if (Vector3.Dot(hit.Normal, -outward) < 0.7f)
                     continue;
-                point = hit.point;
-                normal = hit.normal;
+                point = hit.Point;
+                normal = hit.Normal;
                 return true;
             }
             return false;

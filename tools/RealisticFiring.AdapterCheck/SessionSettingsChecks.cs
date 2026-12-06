@@ -85,7 +85,7 @@ namespace RealisticFiring.AdapterCheck
                     return ms.ToArray();
                 }
             }
-            var badSessionBit = !Deserialize(Raw((ushort)(1 << 13), 0, 6f, 1)).Valid;
+            var badSessionBit = !Deserialize(Raw((ushort)(1 << 14), 0, 6f, 1)).Valid;
             var badLiveBit = !Deserialize(Raw(0, (byte)(1 << 4), 6f, 1)).Valid;
             var badNaN = !Deserialize(Raw(0, 0, float.NaN, 1)).Valid;
             var badInf = !Deserialize(Raw(0, 0, float.PositiveInfinity, 1)).Valid;
@@ -93,6 +93,11 @@ namespace RealisticFiring.AdapterCheck
             var badHigh = !Deserialize(Raw(0, 0, 9.0f, 1)).Valid;
             check(badSessionBit && badLiveBit && badNaN && badInf && badLow && badHigh,
                 "SessionSettingsPacket rejects unknown flag bits, non-finite values, and out-of-range shovelful");
+            var plain = new Settings();
+            var hot = new Settings { HotWaterAtEveryStand = true };
+            check(!plain.HotWaterAtEveryStand && !Session.From(plain).HotWaterStands
+                && (Session.From(hot).ToFlags() & SessionFlags.HotWaterStands) != 0,
+                "hot water at every stand is off as it comes, and a player's choice of it goes to guests as a session flag (tracker #182)");
         }
 
         private static void CheckGuestOverrideAndRestore(Action<bool, string> check)
@@ -156,6 +161,7 @@ namespace RealisticFiring.AdapterCheck
                     && Main.Session.FitFeedPumps
                     && Main.Session.RealisticOilBurners
                     && Main.Session.UnlistedEngines
+                    && Main.Session.HotWaterStands
                     && Main.Session.RealisticSmoke
                     && Main.Session.CustomSmokeEffects
                     && Main.ReplacementEnabled
@@ -170,6 +176,7 @@ namespace RealisticFiring.AdapterCheck
                     && StartingSupplies.SuppliesEnabled;
 
                 var savedUntouched = !guest.ReplaceStockFireboxes
+                    && !guest.HotWaterAtEveryStand
                     && !guest.RealisticInjectors
                     && !guest.RealisticCylinders
                     && !guest.CabooseStove

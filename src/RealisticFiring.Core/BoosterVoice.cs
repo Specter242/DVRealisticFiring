@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using RealisticChuffs.Core;
 
 namespace RealisticFiring.Core
 {

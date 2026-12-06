@@ -4,14 +4,12 @@ using System.Linq;
 using DV.ModularAudioCar;
 using HarmonyLib;
 using LocoSim.Implementations;
-using RealisticFiring.Core;
-using RealisticFiring.Patches;
-using RealisticFiring.Sim;
+using RealisticChuffs.Core;
 using UnityEngine;
 using Random = UnityEngine.Random;
-using Voice = RealisticFiring.Core.ChuffVoice;
+using Voice = RealisticChuffs.Core.ChuffVoice;
 
-namespace RealisticFiring.Visuals
+namespace RealisticChuffs
 {
  internal sealed class ChuffPlayer
     {
@@ -55,16 +53,16 @@ namespace RealisticFiring.Visuals
             character = Voice.Character(Seed(car), Math.Max(1, engine.numCylinders * 2));
         }
 
-        private static bool On => Main.Settings != null && Main.Settings.RealisticChuffs;
+        private static bool On => ChuffHost.On;
 
-        /// <summary>Takes over <paramref name="reader"/>'s beats where the mod works its engine; a line for the log, or null.</summary>
+        /// <summary>Takes over <paramref name="reader"/>'s beats where its host takes the engine; a line for the log, or null.</summary>
         internal static string Attach(ChuffClipsSimReader reader, TrainCar car, SimulationFlow flow)
         {
             if (reader == null || car == null || flow == null || ExhaustPort(reader) == null || AshPort(reader) == null)
                 return null;
             var id = ComponentOf(reader.chuffEventPortId);
             var engine = flow.OrderedSimComps.OfType<ReciprocatingSteamEngine>().FirstOrDefault(e => e.id == id);
-            if (engine == null || !EngineCylinders.Works(engine))
+            if (engine == null || ChuffHost.Current == null || !ChuffHost.Current.Takes(car, engine))
                 return null;
             Detach(reader);
             var config = reader.regularChuffConfig;
@@ -105,7 +103,7 @@ namespace RealisticFiring.Visuals
             return true;
         }
 
-        private static float Volume => Main.Settings != null ? Mathf.Clamp(Main.Settings.ChuffVolume, 0f, 200f) / 100f : 1f;
+        private static float Volume => ChuffHost.Volume;
 
         internal static bool TryLoop(ChuffClipsSimReader.ChuffLoop loop, float volumeInput, float beatsPerSecond, out bool active)
         {
@@ -172,15 +170,8 @@ namespace RealisticFiring.Visuals
             WaterAndAsh(beats);
         }
 
-        // The panting of a drifting engine: as hard as its cylinders pump (the drifting drag's mean pressure).
-        private float Breath()
-        {
-            var state = EngineDrift.Read(car, engine);
-            if (!state.Drifting)
-                return 0f;
-            var mep = Drifting.Mep(state, EngineDrift.Cutoff(engine), Drifting.PistonSpeed(engine.pistonStroke, engine.crankRpm.Value / 60f));
-            return Voice.Breath(mep, state.SniftingOpen);
-        }
+        // The panting of a drifting engine, as its host has it: as hard as its cylinders pump.
+        private float Breath() => ChuffHost.Current != null ? ChuffHost.Current.Breath(car, engine) : 0f;
 
         private static AudioClip Clip(ChuffClipsSimReader.OrderedChuffClips[] sets, int index)
         {
@@ -237,8 +228,11 @@ namespace RealisticFiring.Visuals
     {
         [HarmonyPatch(nameof(ChuffClipsSimReader.Init))]
         [HarmonyPostfix]
-        private static void AfterInit(ChuffClipsSimReader __instance, TrainCar car, SimulationFlow simFlow) =>
-            SetupGuard.Logged(car, "chuffs", () => ChuffPlayer.Attach(__instance, car, simFlow));
+        private static void AfterInit(ChuffClipsSimReader __instance, TrainCar car, SimulationFlow simFlow)
+        {
+            if (ChuffHost.Current != null)
+                ChuffHost.Current.SetUp(car, "chuffs", () => ChuffPlayer.Attach(__instance, car, simFlow));
+        }
 
         [HarmonyPatch(nameof(ChuffClipsSimReader.Deinit))]
         [HarmonyPrefix]
@@ -254,7 +248,7 @@ namespace RealisticFiring.Visuals
             }
             catch (Exception e)
             {
-                Faults.Report("the chuffs", null, e);
+                ChuffHost.Fault("the chuffs", null, e);
                 return true;
             }
         }
@@ -274,7 +268,7 @@ namespace RealisticFiring.Visuals
             }
             catch (Exception e)
             {
-                Faults.Report("the chuffs' loops", null, e);
+                ChuffHost.Fault("the chuffs' loops", null, e);
                 return true;
             }
         }

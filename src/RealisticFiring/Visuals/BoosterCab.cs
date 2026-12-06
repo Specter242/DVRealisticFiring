@@ -4,6 +4,7 @@ using DV;
 using DV.CabControls;
 using DV.Simulation.Ports;
 using LocoSim.Implementations;
+using RealisticChuffs;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
@@ -71,6 +72,8 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds the controls in a newly loaded cab. Returns a line for the log, or null.</summary>
         public static string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (car == null || interior == null || interior.Find(RootName) != null
                 || !RealisticBooster.TryGet(car, out var booster))
                 return null;
@@ -310,7 +313,7 @@ namespace RealisticFiring.Visuals
             }
             feeder.portId = BoosterFit.Latch.PortId;
             control.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
-            control.gameObject.AddComponent<HoverName>().Source = () => $"{BoosterFit.Latch.Label}: {Describe(booster.Flow, port.Value > 0.5f)}";
+            control.gameObject.AddComponent<HoverName>().Source = () => $"{BoosterFit.Latch.Label}: {booster.IdleReason ?? Describe(booster.Flow, port.Value > 0.5f)}";
             return control;
         }
 

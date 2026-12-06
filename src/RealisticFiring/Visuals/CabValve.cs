@@ -278,6 +278,8 @@ namespace RealisticFiring.Visuals
         /// <summary>Builds the valve in a loaded cab while its fitting is fitted. Returns a sentence for the log, or null.</summary>
         public string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (car == null || interior == null || interior.Find(RootName) != null || !FireboxRegistry.TryGet(car, out _))
                 return null;
             TrackInterior(car, interior);

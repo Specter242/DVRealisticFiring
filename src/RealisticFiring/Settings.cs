@@ -210,6 +210,11 @@ namespace RealisticFiring
             "an alarm.")]
         public bool FusiblePlugs = true;
 
+        [Draw("Hot water at every stand (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Every shed water stand gives hot water and the plant's steam, as the repair\n" +
+            "stall's does, so a cold engine can be filled hot and steamed at any shed.")]
+        public bool HotWaterAtEveryStand;
+
         [Draw("Boiler thermal shock", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Forcing a cold boiler hard stresses tubes and stays, causing slow leaks and\n" +
             "efficiency loss until repaired at a service station. Off by default.")]

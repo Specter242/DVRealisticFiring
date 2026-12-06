@@ -35,7 +35,7 @@ namespace RealisticFiring.Core.Tests
         public void Wire_validation_rejects_unknown_bits_and_bad_shovelful()
         {
             Assert.True(HostGameplaySettings.IsValidWire((ushort)SessionFlags.AllMask, (byte)LiveSettingsFlags.AllMask, 6f));
-            Assert.False(HostGameplaySettings.IsValidWire((ushort)(1 << 13), 0, 6f));
+            Assert.False(HostGameplaySettings.IsValidWire((ushort)(1 << 14), 0, 6f));
             Assert.False(HostGameplaySettings.IsValidWire(0, (byte)(1 << 4), 6f));
             Assert.False(HostGameplaySettings.IsValidWire(0, 0, 0.5f));
             Assert.False(HostGameplaySettings.IsValidWire(0, 0, 9.0f));

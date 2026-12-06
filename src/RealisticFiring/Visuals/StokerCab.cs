@@ -197,6 +197,8 @@ namespace RealisticFiring.Visuals
         /// </summary>
         public static string Attach(TrainCar car, Transform interior)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             // An S282 converted to oil fires through its burner, not a stoker (S282OilCab).
             if (car == null || interior == null || interior.Find(RootName) != null || !Main.Settings.ShowStokerJetValves || S282OilCab.IsConverted(car))
                 return null;
@@ -519,12 +521,12 @@ namespace RealisticFiring.Visuals
         {
             floor = from;
             var down = -car.transform.up;
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(from, down, FloorSearch, ~0, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, from, down, FloorSearch))
             {
-                if (Vector3.Dot(hit.normal, car.transform.up) < 0.7f || TrainCar.Resolve(hit.collider.gameObject) != car)
+                if (Vector3.Dot(hit.Normal, car.transform.up) < 0.7f)
                     continue;
-                floor = hit.point;
+                floor = hit.Point;
                 return true;
             }
             return false;

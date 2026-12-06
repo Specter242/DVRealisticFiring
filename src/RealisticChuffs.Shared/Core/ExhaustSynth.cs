@@ -1,6 +1,6 @@
 using System;
 
-namespace RealisticFiring.Core
+namespace RealisticChuffs.Core
 {
  public sealed class ExhaustSpec
     {

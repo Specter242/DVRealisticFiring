@@ -231,6 +231,9 @@ namespace RealisticFiring
             var plugs = Toggle("Fusible plugs & low-water alarm", hostLocked ? Main.Session.FusiblePlugs : s.FusiblePlugs,
                 "Fit the prototype's protection. A melted plug drowns the fire; the Hudson uses an alarm.", restart: true);
             if (!hostLocked) s.FusiblePlugs = plugs;
+            var hot = Toggle("Hot water at every stand", hostLocked ? Main.Session.HotWaterStands : s.HotWaterAtEveryStand,
+                "Every shed water stand gives hot water and the plant's steam, as the repair stall's does, so a cold engine can be filled hot and steamed at any shed.", restart: true);
+            if (!hostLocked) s.HotWaterAtEveryStand = hot;
             GUI.enabled = prev;
             if (!hostLocked)
             {

@@ -19,6 +19,11 @@
     <Compile Include="../RealisticStackEffects.Shared/Plume/*.cs" Link="Shared/%(Filename)%(Extension)" />
   </ItemGroup>
 
+  <!-- The chuffs, shared with Realistic Chuffs. -->
+  <ItemGroup>
+    <Compile Include="../RealisticChuffs.Shared/Chuffs/*.cs" Link="Shared/Chuffs/%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- Game and loader assemblies are referenced in place and never copied. -->
   <ItemGroup>
     <Reference Include="0Harmony" HintPath="$(DvModManagerDir)/0Harmony.dll" Private="false" />

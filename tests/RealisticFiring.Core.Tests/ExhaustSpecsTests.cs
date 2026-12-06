@@ -1,4 +1,5 @@
 using System;
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 using Xunit;
 

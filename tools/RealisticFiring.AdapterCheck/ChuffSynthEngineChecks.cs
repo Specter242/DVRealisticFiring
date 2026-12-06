@@ -4,6 +4,8 @@ using System.Reflection;
 using HarmonyLib;
 using LocoSim.Definitions;
 using LocoSim.Implementations;
+using RealisticChuffs;
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
@@ -19,6 +21,10 @@ namespace RealisticFiring.AdapterCheck
     {
         internal static void Run(Action<bool, string> check)
         {
+            // The chuffs' code is shared with Realistic Chuffs; this mod hosts it as on load.
+            FiringChuffHost.Install();
+            CheckSharedTable(check);
+
             check(ChuffSynth.Voices("LocoS282A") && ChuffSynth.Voices("LocoS060"),
                 "the chuff synthesizer is heard on the S282 and the S060");
             check(ChuffSynth.Voices("Jk3A") && ChuffSynth.Voices("FEF-3") && ChuffSynth.Voices("S484-840A")
@@ -57,20 +63,21 @@ namespace RealisticFiring.AdapterCheck
             var cylinders = EngineCylinders.Of(engine);
             engine.steamChestPressureReadOut.Value = 12f;
 
-            var hostUninit = ChuffSynth.ChestFor(engine, cylinders, isClient: false);
-            var guestClosed = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
+            var hostUninit = FiringChuffHost.ChestFor(engine, cylinders, isClient: false);
+            var guestClosed = FiringChuffHost.ChestFor(engine, cylinders, isClient: true);
             cocks.ExternalValueUpdate(1f);
-            var guestCocksOpen = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
+            var guestCocksOpen = FiringChuffHost.ChestFor(engine, cylinders, isClient: true);
             engine.isCylinderCrackedReadOut.Value = 1f;
-            var guestCracked = ChuffSynth.ChestFor(engine, cylinders, isClient: true);
-            cylinders.Chest = 9.5f;
-            var hostTicked = ChuffSynth.ChestFor(engine, cylinders, isClient: false);
+            var guestCracked = FiringChuffHost.ChestFor(engine, cylinders, isClient: true);
+            cylinders.Chest = 2.1f;
+            cylinders.BeatChest = 9.5f;
+            var hostTicked = FiringChuffHost.ChestFor(engine, cylinders, isClient: false);
 
             check(hostUninit == 0f && Math.Abs(hostTicked - 9.5f) < 1e-4f,
-                $"host chuff synth keeps reading EngineCylinders.Chest ({hostTicked:F1} bar)");
+                $"host chuff synth reads EngineCylinders.BeatChest, not the working Chest ({hostTicked:F1} bar; #175)");
             check(Math.Abs(guestClosed - 12f) < 1e-4f && Math.Abs(guestCocksOpen - 10.9f) < 1e-3f && Math.Abs(guestCracked - 5.4f) < 1e-3f,
                 $"guest chuff synth reads replicated steam chest pressure with cock/crack leaks ({guestClosed:F1} -> {guestCocksOpen:F1} -> {guestCracked:F1} bar)");
-            check(ChuffSynth.ChestFor(null, null, isClient: true) == 1f && ChuffSynth.ChestFor(engine, null, isClient: false) == 12f,
+            check(FiringChuffHost.ChestFor(null, null, isClient: true) == 1f && FiringChuffHost.ChestFor(engine, null, isClient: false) == 12f,
                 "chuff synth chest lookup tolerates null engine or cylinders");
 
             // Host-only wheelslip: guest local crankRpm stays at 120 rpm (2 turns/s) while host chuffFrequencyReadOut is 16 beats/s (4 turns/s).
@@ -114,6 +121,34 @@ namespace RealisticFiring.AdapterCheck
                 Main.Settings = savedSettings;
             }
         }
+
+        // Realistic Chuffs voices the engines this mod does, with the same figures (ChuffEngines): its table against this
+        // mod's profiles, with no maker fits loaded (those are this mod's alone).
+        private static void CheckSharedTable(Action<bool, string> check)
+        {
+            var host = new FiringChuffHost();
+            var liveries = FireboxRegistry.SupportedLiveries.Concat(LocomotiveProfiles.ListedLiveries).Concat(ChuffEngines.Liveries)
+                .Concat(new[] { "S040F", "S484-841A", "LocoDE2", "LocoDH4" }).Distinct().OrderBy(l => l, StringComparer.Ordinal).ToList();
+            var differ = liveries.Where(l => host.Voices(l) != ChuffEngines.Voices(l)).ToList();
+            check(differ.Count == 0 && ChuffEngines.Liveries.Count > 10,
+                $"Realistic Chuffs voices the engines this mod voices, {ChuffEngines.Liveries.Count} liveries" +
+                (differ.Count > 0 ? $"; they differ on {string.Join(", ", differ)}" : ""));
+            var figures = ChuffEngines.Liveries.Where(l =>
+            {
+                ChuffEngines.TryGet(l, out var theirs);
+                var mine = host.Figures(l);
+                return !mine.Equals(theirs) || !SameSpec(ChuffSynth.Spec(l, 2, 0.5f, 0.7f), ExhaustSpecs.For(theirs.Figures(2, 0.5f, 0.7f, 1)));
+            }).ToList();
+            check(figures.Count == 0,
+                "and with this mod's figures for each: the prototype's cylinders, its superheat, and its safety valves' lift" +
+                (figures.Count > 0 ? $"; they differ on {string.Join(", ", figures)}" : ""));
+            check(!ChuffEngines.Voices("S484-841A") && !ChuffEngines.Voices("S040F") && !ChuffEngines.Voices("LocoS282A", "S484-841A"),
+                "Realistic Chuffs never voices the GS-4 or the C-16");
+        }
+
+        private static bool SameSpec(ExhaustSpec a, ExhaustSpec b) =>
+            ChuffSynth.Describe(a) == ChuffSynth.Describe(b) && a.Bore == b.Bore && a.Stroke == b.Stroke
+            && a.SteamTemperature == b.SteamTemperature && a.Superheated == b.Superheated && a.NozzleDiameter == b.NozzleDiameter;
 
         // A slip on the host alone: its crank spins 5 turns a second, the guest's wheels roll at 2.
         private static void CheckHostOnlySlip(Action<bool, string> check, ReciprocatingSteamEngine engine, Port rpm)
@@ -237,7 +272,7 @@ namespace RealisticFiring.AdapterCheck
                         usualMean += Math.Abs(g.Cycle.MeanEffectivePressure - h.Cycle.MeanEffectivePressure);
                         // The steam chest's port alone, before the valves, as the chuffs had it.
                         upstream += Math.Abs(ExhaustVoice.EffectiveChest(guest.Engine.steamChestPressureReadOut.Value, guest.Cocks.Value, false) - h.Chest) / h.Chest;
-                        same &= ChuffSynth.ChestFor(guest.Engine, g, isClient: true) == g.Chest && ChuffSynth.ChestFor(host.Engine, h, isClient: false) == h.Chest;
+                        same &= FiringChuffHost.ChestFor(guest.Engine, g, isClient: true) == g.Chest && FiringChuffHost.ChestFor(host.Engine, h, isClient: false) == h.Chest;
                         mean = Math.Max(mean, Math.Abs(g.Cycle.MeanEffectivePressure - h.Cycle.MeanEffectivePressure));
                         admitted = Math.Max(admitted, Math.Abs(g.Admitted - h.Admitted) / Math.Max(0.01f, h.Admitted));
                         wet = Math.Max(wet, Math.Abs(g.Condensed / g.Admitted - h.Condensed / h.Admitted));
@@ -259,7 +294,7 @@ namespace RealisticFiring.AdapterCheck
                 odd.Engine.steamChestPressureReadOut.Value = 10f;
                 odd.Engine.chuffFrequencyReadOut.Value = 8f;
                 var before = EngineCylinders.Of(odd.Engine);
-                var unstepped = ChuffSynth.ChestFor(odd.Engine, before, isClient: true);
+                var unstepped = FiringChuffHost.ChestFor(odd.Engine, before, isClient: true);
                 odd.Engine.Tick(0.02f);
                 var stepped = before.Chest;
                 odd.Engine.exhaustFlowReadOut.Value = float.NaN;
@@ -272,7 +307,7 @@ namespace RealisticFiring.AdapterCheck
                     $"a guest's chuffs use its replicated chest until its cylinders are worked out ({unstepped:F1}, then {stepped:F2} bar), a port that is no number keeps the last, and an empty chest admits nothing");
                 Main.Settings.RealisticCylinders = false;
                 odd.Engine.steamChestPressureReadOut.Value = 9f;
-                check(ChuffSynth.ChestFor(odd.Engine, before, isClient: true) == 9f, "with the realistic cylinders off a guest's chuffs use its replicated chest");
+                check(FiringChuffHost.ChestFor(odd.Engine, before, isClient: true) == 9f, "with the realistic cylinders off a guest's chuffs use its replicated chest");
             }
             finally
             {

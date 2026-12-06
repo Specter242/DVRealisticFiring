@@ -90,11 +90,10 @@ namespace RealisticFiring.Visuals
             var deck = car.cabTeleportDestination != null
                 ? cab.InverseTransformPoint(car.cabTeleportDestination.transform.position).y : 1.985f;
             var at = cab.TransformPoint(new Vector3(1.15f, deck, -0.7f) + move);
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(at + cab.up * 0.15f, -cab.up, 0.3f,
-                         LayerMask.GetMask("Train_Walkable"), QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
-                if (TrainCar.Resolve(hit.collider.gameObject) == car && Vector3.Dot(hit.normal, cab.up) > 0.9f)
-                    return hit.point;
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, at + cab.up * 0.15f, -cab.up, 0.3f, LayerMask.GetMask("Train_Walkable")))
+                if (Vector3.Dot(hit.Normal, cab.up) > 0.9f)
+                    return hit.Point;
             return at + cab.up * 0.009f;
         }
 
@@ -282,7 +281,7 @@ namespace RealisticFiring.Visuals
             if (car.carLivery.id != Livery) return;
             // The steam lever follows the overhead water wheel, including
             // when a settings change restores the unmodified native bank.
-            InjectorSteamCab.RebuildLoaded();
+            InjectorSteamCab.Rebuild(car);
             if (Sim.InjectorRig.TryGet(car, out var rig))
                 InjectorOverflow.Attach(car, rig, new[] { interior });
         }

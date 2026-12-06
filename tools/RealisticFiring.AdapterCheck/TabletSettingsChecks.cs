@@ -32,7 +32,7 @@ namespace RealisticFiring.AdapterCheck
         {
             "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency", "CabooseStove",
             "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
-            "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "BoilerThermalShock", "SuperheaterCare",
+            "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "HotWaterAtEveryStand", "BoilerThermalShock", "SuperheaterCare",
             "RealisticCylinders", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams",
             "UpgradeScope",
         }.Concat(UpgradeRules).ToArray();
@@ -46,7 +46,7 @@ namespace RealisticFiring.AdapterCheck
             ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency" }),
             ("Shovel & grate", new[] { "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
             ("Boiler", new[] { "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
-                "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "BoilerThermalShock", "SuperheaterCare" }),
+                "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "HotWaterAtEveryStand", "BoilerThermalShock", "SuperheaterCare" }),
             ("Engine", new[] { "RealisticCylinders", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams" }),
             ("Stoker cab", new[] { "ShowStokerJetValves" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),

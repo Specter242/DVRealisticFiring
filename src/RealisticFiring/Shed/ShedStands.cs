@@ -139,9 +139,13 @@ namespace RealisticFiring.Shed
         /// </summary>
         internal static bool IsAshDisposalTrack(DV.Logic.Job.TrackID track)
         {
-            if (track == null || track.IsGeneric())
+            if (track == null)
                 return false;
             var id = track.FullID;
+            // A service station's track is often an unnamed one (Iron Mine
+            // West's is "#Y-#S-129-#T", job 4087): only that list takes it.
+            if (track.IsGeneric())
+                return ServiceTracks().Contains(id);
             if (id.EndsWith("-P", StringComparison.Ordinal) || id.EndsWith("-D", StringComparison.Ordinal))
                 return true;
             foreach (var shop in Shops)
@@ -150,7 +154,74 @@ namespace RealisticFiring.Shed
             foreach (var house in Roundhouses)
                 if (id.StartsWith(house.StallPrefix, StringComparison.Ordinal))
                     return true;
-            return false;
+            return ServiceTracks().Contains(id);
+        }
+
+        // The tracks through the game's service stations: each whose line
+        // passes under a pit stop, where the game services a loco. Iron
+        // Mine West's service track is an unnamed one and charged the ash
+        // fee there (Bellhead1995, tracker #171). The game keeps every pit
+        // stop inactive until it is needed (all 47 in job 4081), and its
+        // trigger is a thin panel across the track at the stand, so the
+        // stand's own place is used: on the line, within StandOnTrack of
+        // it (job 4087: Iron Mine West's three stands 0.4 to 1.1 m from its
+        // service track; the nearest other track 6 m away). Looked for again
+        // while none is found, and when the stations change.
+        /// <summary>The tracks through the game's service stations, by full ID; the adapter check stands in its own, away from the game.</summary>
+        internal static Func<ICollection<string>> ServiceTracks = PitStopTracks;
+
+        private static HashSet<string> pitStopTracks = new HashSet<string>();
+        private static int pitStopsSeen = -1;
+        private static float pitStopsLookedAt = float.NegativeInfinity;
+        private const float PitStopLookEvery = 30f;
+        private const float TrackSampleStep = 2f;
+        private const float StandOnTrack = 2f;
+        private const float StandOverTrack = 3f;
+
+        private static ICollection<string> PitStopTracks()
+        {
+            if (Time.unscaledTime < pitStopsLookedAt + PitStopLookEvery)
+                return pitStopTracks;
+            pitStopsLookedAt = Time.unscaledTime;
+            var stands = Resources.FindObjectsOfTypeAll<PitStop>()
+                .Where(stop => stop != null && stop.gameObject.scene.IsValid())
+                .Select(stop => stop.transform.position).ToList();
+            if (stands.Count == pitStopsSeen && pitStopTracks.Count > 0)
+                return pitStopTracks;
+            pitStopsSeen = stands.Count;
+            var found = new HashSet<string>();
+            foreach (var track in RailTrackRegistryBase.RailTracks)
+            {
+                var id = track != null && track.curve != null ? track.LogicTrack()?.ID : null;
+                if (id == null)
+                    continue;
+                var steps = Mathf.Max(2, Mathf.CeilToInt(track.curve.length / TrackSampleStep));
+                var last = track.curve.GetPointAt(0f);
+                for (var i = 1; i <= steps && !found.Contains(id.FullID); i++)
+                {
+                    var next = track.curve.GetPointAt(i / (float)steps);
+                    if (stands.Any(stand => UnderStand(last, next, stand)))
+                        found.Add(id.FullID);
+                    last = next;
+                }
+            }
+            if (found.Count > 0 && !found.SetEquals(pitStopTracks))
+                Main.Mod.Logger.Log($"Service tracks by the game's service stations (no ash fee there): {string.Join(", ", found.OrderBy(t => t))}");
+            pitStopTracks = found;
+            return pitStopTracks;
+        }
+
+        // Whether a stand is on the stretch of line from a to b: across the
+        // ground within StandOnTrack of it, and about level with it.
+        internal static bool UnderStand(Vector3 a, Vector3 b, Vector3 stand)
+        {
+            var run = new Vector2(b.x - a.x, b.z - a.z);
+            var off = new Vector2(stand.x - a.x, stand.z - a.z);
+            var along = run.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(off, run) / run.sqrMagnitude) : 0f;
+            var near = new Vector2(a.x + run.x * along, a.z + run.y * along);
+            var height = a.y + (b.y - a.y) * along;
+            return (new Vector2(stand.x, stand.z) - near).sqrMagnitude <= StandOnTrack * StandOnTrack
+                && Mathf.Abs(stand.y - height) <= StandOverTrack;
         }
 
         // The ashpan is at the firebox end, by the rear bogie. Checking that
@@ -618,7 +689,8 @@ namespace RealisticFiring.Shed
                     foreach (var kind in HoseKind.All)
                     {
                         var stand = BuildStand(kind, roundhouse.Turntable, stall, DeckCentre(controller), roundhouse, out var line);
-                        if (stand != null && kind == HoseKind.Water && (stall.LogicTrack()?.ID?.FullID ?? stall.name) == roundhouse.RepairStall)
+                        if (stand != null && kind == HoseKind.Water
+                            && (Main.Session.HotWaterStands || (stall.LogicTrack()?.ID?.FullID ?? stall.name) == roundhouse.RepairStall))
                             line += MakeRepairStand(stand, stall.LogicTrack()?.ID?.FullID ?? stall.name);
                         Keep(stand, kind, built);
                         lines.Add(line);
@@ -638,6 +710,9 @@ namespace RealisticFiring.Shed
                 foreach (var kind in HoseKind.All)
                 {
                     var stand = BuildStandAt(kind, shop.Key, shop.Id, rail, forward, shop.Aside, shop.Turn, $"{shop.Along:F1} m along", out var line);
+                    // A shop has no repair stall: its water stand gives hot water only with every stand's on (#182).
+                    if (stand != null && kind == HoseKind.Water && Main.Session.HotWaterStands)
+                        line += MakeRepairStand(stand, shop.Id);
                     Keep(stand, kind, built);
                     lines.Add(line);
                 }

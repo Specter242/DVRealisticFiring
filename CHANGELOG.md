@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.31.0 (2026-12-06)
+
+**Multiplayer: with "Hot water at every stand" on, every guest needs
+1.31.0.**
+
+- New setting, "Hot water at every stand" (Boiler; off by default): every
+  shed water stand gives hot water and steam, as the repair stand does.
+- The chuffs are heard again on My Name Is BorING's S440NCF-400, where
+  they were all but silent after the first beat.
+- Fixed the stack smoke not showing on some custom locomotives, such as
+  the BR95.
+- Fixed the Hudson's injector steam lever moving into the boiler or out
+  toward the crew when a QJ came near while it was running. The ashpan
+  lever and other added cab parts also stay in place when a cab loads on
+  the move.
+- The demonstrator S282 and other painted S282s get the new injector.
+- No ash fee on the service tracks at the game's service stations, such
+  as Iron Mine West's.
+- Fixed the readout showing NaN mean pressure and 0 % cut-off on a
+  Rearranged S060.
+- The booster's readout and latch now say when it is off because
+  Rearranged S282 changed the wheel arrangement.
+- VR: the oil S282's peephole cover is easier to take hold of and open.
+
 ## 1.30.1 (2026-12-04)
 
 - The stack smoke costs less to draw, for higher frame rates with the same

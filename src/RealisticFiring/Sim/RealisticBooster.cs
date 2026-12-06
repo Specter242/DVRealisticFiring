@@ -237,6 +237,14 @@ namespace RealisticFiring.Sim
             }
         }
 
+        /// <summary>
+        /// Why the latch won't stay up, in a player's words, or null while it
+        /// can: on a wheel arrangement the booster wasn't built for, it stays
+        /// idle, and the cab says so (Kacper310510 and whydidimake on
+        /// Rearranged's 2-8-8-2, tracker #174).
+        /// </summary>
+        public string IdleReason => Fitted && !ArrangementSuits ? "off: not on this wheel arrangement" : null;
+
         private readonly TrailerAxle trailerAxle = new TrailerAxle();
         private bool suitedLast = true;
 

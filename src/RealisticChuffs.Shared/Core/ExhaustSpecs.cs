@@ -1,6 +1,6 @@
 using System;
 
-namespace RealisticFiring.Core
+namespace RealisticChuffs.Core
 {
     /// <summary>
     /// An engine's own figures, as the synthesizer builds its exhaust from them
@@ -85,7 +85,7 @@ namespace RealisticFiring.Core
                 Superheated = superheated,
                 // The steam at the regulator: saturated at working pressure plus the superheater's full superheat.
                 SteamTemperature = superheated
-                    ? SteamCylinders.SaturationTemperature(figures.WorkingPressure > 1f ? figures.WorkingPressure : 15f) + figures.FullSuperheat
+                    ? Saturation.Temperature(figures.WorkingPressure > 1f ? figures.WorkingPressure : 15f) + figures.FullSuperheat
                     : 0f,
                 // The mod's one long-lap gear (CylinderSpec, the 1920s' practice), sized by the bore: the same events on
                 // every engine, as its cylinders take them.

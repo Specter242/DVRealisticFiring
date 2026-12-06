@@ -174,6 +174,8 @@ namespace RealisticFiring.Visuals
 
         private string Build(Transform root)
         {
+            // The interior where the car is, before anything is read from it (CabRay).
+            CabRay.Settle(car);
             if (!Globals.G.Types.TryGetLivery(StokerCab.SourceLivery, out var livery) || livery.interiorPrefab == null)
                 return $"no {StokerCab.SourceLivery} cab to take the ashpan plate from";
             if (!Globals.G.Types.TryGetLivery(SourceHandleLivery, out var tender) || tender.externalInteractablesPrefab == null)
@@ -309,12 +311,10 @@ namespace RealisticFiring.Visuals
             side = 0f;
             var frame = car.transform;
             var from = frame.TransformPoint(new Vector3(fromX, y, z));
-            Physics.SyncTransforms();
-            foreach (var hit in Physics.RaycastAll(from, frame.right, -fromX, ~0, QueryTriggerInteraction.Ignore).OrderBy(h => h.distance))
+            // Each collider in its own body's pose, the hits where drawn (CabRay).
+            foreach (var hit in CabRay.CastAll(car, from, frame.right, -fromX))
             {
-                if (TrainCar.Resolve(hit.collider.gameObject) != car)
-                    continue;
-                side = frame.InverseTransformPoint(hit.point).x;
+                side = frame.InverseTransformPoint(hit.Point).x;
                 return true;
             }
             return false;

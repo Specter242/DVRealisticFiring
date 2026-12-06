@@ -1,6 +1,6 @@
 using System;
 
-namespace RealisticFiring.Core
+namespace RealisticChuffs.Core
 {
     /// <summary>One beat's character: how much louder, later, and higher it sounds than the engine's plain beat.</summary>
     public struct BeatCharacter
@@ -15,7 +15,7 @@ namespace RealisticFiring.Core
         public float Pitch;
     }
 
- public static class ChuffVoice
+ public static partial class ChuffVoice
     {
         /// <summary>Beats a second below which the single beats play in full, and above which the loops take over by <see cref="BeatsGone"/>.</summary>
         public const float BeatsFull = 3f;
@@ -138,18 +138,6 @@ namespace RealisticFiring.Core
                 };
             }
             return beats;
-        }
-
-        /// <summary>
-        /// A drifting engine's panting, 0 to about <see cref="BreathLoudness"/>
-        /// × 1.5: as loud as its cylinders pump (<paramref name="pumpingMep"/>,
-        /// bar, the drifting drag's mean pressure, against the drag hooked up),
-        /// a little louder while the snifting valves draw in air.
-        /// </summary>
-        public static float Breath(float pumpingMep, bool sniftingOpen)
-        {
-            var share = Math.Min(1.5f, Math.Abs(pumpingMep) / Drifting.DragHookedUp);
-            return BreathLoudness * share * (sniftingOpen ? 1.3f : 1f);
         }
 
         /// <summary>The time, s, an echo off a wall <paramref name="distance"/> m from the chimney comes after the beat, heard by the engine.</summary>

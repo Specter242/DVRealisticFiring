@@ -1,10 +1,9 @@
 using System.Collections.Generic;
 using DV.ModularAudioCar;
-using RealisticStackEffects;
 using UnityEngine;
-using Voice = RealisticFiring.Core.ChuffVoice;
+using Voice = RealisticChuffs.Core.ChuffVoice;
 
-namespace RealisticFiring.Visuals
+namespace RealisticChuffs
 {
  internal sealed class ChuffSpace : MonoBehaviour
     {
@@ -165,7 +164,7 @@ namespace RealisticFiring.Visuals
         {
             if (car == null)
                 return;
-            var on = Main.Settings != null && Main.Settings.RealisticChuffs;
+            var on = ChuffHost.On;
             var now = Time.time;
             for (var i = pending.Count - 1; i >= 0; i--)
             {
@@ -220,8 +219,8 @@ namespace RealisticFiring.Visuals
 
         private void FilterLoops()
         {
-            var air = PlumeWeather.Air;
-            carry = Voice.Carry(PlumeWeather.Wind.magnitude, air.Humidity);
+            var host = ChuffHost.Current;
+            carry = host != null ? Voice.Carry(host.WindSpeed, host.Humidity) : carry;
             var cutoff = Voice.HeardCutoff(ListenerDistance(transform.position), carry);
             foreach (var low in loopLows)
             {

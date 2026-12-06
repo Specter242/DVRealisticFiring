@@ -4,17 +4,14 @@ using System.Linq;
 using DV.ModularAudioCar;
 using DV.Wheels;
 using LocoSim.Implementations;
-using RealisticFiring.Core;
-using RealisticFiring.Sim;
+using RealisticChuffs.Core;
 using UnityEngine;
 
-namespace RealisticFiring.Visuals
+namespace RealisticChuffs
 {
  [DisallowMultipleComponent]
     internal sealed class ChuffSynth : MonoBehaviour
     {
-        private const string SantaFe2901 = "A.T.&S.F. 2901-A";
-
         /// <summary>Whether it is heard in place of the recordings; the game check turns it off to compare them.</summary>
         internal static bool Heard = true;
 
@@ -29,7 +26,6 @@ namespace RealisticFiring.Visuals
 
         private TrainCar car;
         private ReciprocatingSteamEngine engine;
-        private EngineCylinders cylinders;
         private AudioSource source;
         private ExhaustVoice voice;
         private WheelslipController wheelslip;
@@ -46,9 +42,9 @@ namespace RealisticFiring.Visuals
         private CrankClock crankClock;
         private volatile Exception failure;
 
-        /// <summary>Whether the synthesizer is heard on <paramref name="livery"/>.</summary>
+        /// <summary>Whether the synthesizer is heard on <paramref name="livery"/>: as its host says.</summary>
         internal static bool Voices(string livery) =>
-            livery != null && !LeftStock.IsExcluded(livery, null) && (FireboxRegistry.IsSupported(livery) || livery == SantaFe2901);
+            livery != null && ChuffHost.Current != null && ChuffHost.Current.Voices(livery);
 
         /// <summary>The voice for <paramref name="car"/> if it is one of the engines it is heard on; null otherwise.</summary>
         internal static ChuffSynth For(ChuffSpace space, TrainCar car, ReciprocatingSteamEngine engine,
@@ -70,7 +66,7 @@ namespace RealisticFiring.Visuals
                     ? Spec(car.carLivery.id, engine.numCylinders, engine.cylinderBore, engine.pistonStroke, stacks)
                     : Spec(car.carLivery.id, 2, 0f, 0f, stacks);
                 synth.voice = new ExhaustVoice(spec, new ExhaustTuning(), AudioSettings.outputSampleRate, Seed(car));
-                Main.Mod?.Logger.Log($"{car.ID}: chuff synth from its own figures: {Describe(spec)}");
+                ChuffHost.Mod?.Logger.Log($"{car.ID}: chuff synth from its own figures: {Describe(spec)}");
                 All.Add(synth);
             }
             space.Carry(synth.source, config);
@@ -82,8 +78,6 @@ namespace RealisticFiring.Visuals
             synth.engine = engine;
             synth.wheelslip = car.GetComponentInChildren<WheelslipController>(true);
             synth.metresPerTurn = 0f;
-            // The reader is set up before the engine's first tick, so its cylinders may not exist yet.
-            synth.cylinders = EngineCylinders.Of(engine);
             synth.reach = config.maxDistance;
             synth.crankClock.Reset();
             synth.awake = true;
@@ -99,30 +93,22 @@ namespace RealisticFiring.Visuals
             voice.Open = 0f;
         }
 
-        // The engine's own exhaust: its prototype's cylinders where its profile has them, else the game's definition's;
-        // its steam from the mod's profile.
+        // The engine's own exhaust: its prototype's cylinders where its host has them, else the game's definition's;
+        // its steam as its host has it.
         internal static ExhaustSpec Spec(string livery, int cylinders, float bore, float stroke, int stacks = 1)
         {
-            var saturated = EngineSuperheater.IsExempt(livery);
-            var prototype = LocomotiveProfiles.For(livery)?.PrototypeCylinders;
-            return ExhaustSpecs.For(new ExhaustFigures
-            {
-                Cylinders = cylinders,
-                Bore = prototype?.Bore ?? bore,
-                Stroke = prototype?.Stroke ?? stroke,
-                Saturated = saturated,
-                FullSuperheat = saturated ? 0f : EngineSuperheater.SpecFor(livery).FullSuperheat,
-                WorkingPressure = SafetyValveFit.TryGetFit(livery, out var valve) ? valve.Lift : 0f,
-                Stacks = stacks,
-            });
+            var figures = ChuffHost.Current != null ? ChuffHost.Current.Figures(livery) : default;
+            return ExhaustSpecs.For(figures.Figures(cylinders, bore, stroke, stacks));
         }
 
-        // The engine's stacks: a maker fit's count, else its smoke systems grouped by where they emit (StackLayout).
+        // The engine's stacks: as its host gives them (a maker fit's count), else its smoke systems grouped by where they
+        // emit (StackLayout).
         internal static int StackCount(TrainCar car)
         {
             if (car == null || car.carLivery == null)
                 return 1;
-            if (Sim.MakerFitRegistry.TryGetStackCount(car.carLivery.id, out var given))
+            var given = ChuffHost.Current != null ? ChuffHost.Current.GivenStacks(car.carLivery.id) : 0;
+            if (given > 0)
                 return given;
             var points = car.GetComponentsInChildren<DV.Simulation.Controllers.SteamSmokeParticlePortReader>(true)
                 .Where(r => r != null && r.smokeParticlesParent != null)
@@ -168,7 +154,7 @@ namespace RealisticFiring.Visuals
         {
             if (failure != null)
             {
-                Faults.Report("the chuff synth", car, failure);
+                ChuffHost.Fault("the chuff synth", car, failure);
                 failure = null;
                 awake = false;
             }
@@ -177,7 +163,7 @@ namespace RealisticFiring.Visuals
                 voice.Open = 0f;
                 return;
             }
-            var turns = TurnsFor(engine, Net.IsClient);
+            var turns = TurnsFor(engine, ChuffHost.IsClient);
             if (float.IsNaN(turns) || float.IsInfinity(turns))
                 turns = 0f;
             var crank = engine.crankRotationReadOut != null ? engine.crankRotationReadOut.Value : 0f;
@@ -187,16 +173,16 @@ namespace RealisticFiring.Visuals
             {
                 Crank = crank,
                 TurnsPerSecond = turns,
-                Cutoff = EngineDrift.Cutoff(engine),
+                Cutoff = ChuffHost.Current != null ? ChuffHost.Current.Cutoff(engine) : StockCutoff(engine),
                 Chest = Chest(),
                 Time = crankClock.Stamp(crank, turns, AudioSettings.dspTime),
             });
             var listener = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera.transform : null;
             var near = listener == null || (listener.position - transform.position).sqrMagnitude < reach * reach;
-            voice.Open = near && Heard && Main.Settings != null && Main.Settings.RealisticChuffs ? 1f : 0f;
+            voice.Open = near && Heard && ChuffHost.On ? 1f : 0f;
             voice.InCab = (ForceInCab ?? PlayerManager.Car == car) ? 1f : 0f;
             // The player's "Chuff volume, %", at once.
-            var volume = Main.Settings != null ? Mathf.Clamp(Main.Settings.ChuffVolume, 0f, 200f) / 100f : 1f;
+            var volume = ChuffHost.Volume;
             Merge();
             voice.LinesideGain = LinesideGain * volume * mergeLineside;
             voice.CabGain = CabGain * volume * mergeCab;
@@ -204,6 +190,12 @@ namespace RealisticFiring.Visuals
                 source.Play();
             Tell(turns);
         }
+
+        /// <summary>The engine's cut-off in its reverser's notch, as the game takes it.</summary>
+        internal static float StockCutoff(ReciprocatingSteamEngine engine) =>
+            engine != null && engine.reverserControl != null
+                ? Mathf.Lerp(engine.minCutoff, engine.maxCutoff, Mathf.Abs(engine.reverserControl.Value))
+                : 1f;
 
         /// <summary>
         /// The crank's speed here, turns a second: on a guest, its own wheels', which a slip on the host alone doesn't spin.
@@ -235,20 +227,20 @@ namespace RealisticFiring.Visuals
             return sign * magnitude;
         }
 
-        // The pressure on the pistons, bar absolute. The mod's cylinders work it out on the stock engine each tick: on the
-        // host in CylinderExhaustPatch, on a multiplayer guest, whose engine doesn't tick, from the host's ports
-        // (EngineCylinders.FollowHost). Modded engine subclasses with their own Tick (such as RearrangedS060's
-        // S060EngineSlot) never run the stock Tick: there, and on a guest before its first step, the engine's
-        // steamChestPressureReadOut port, with the cylinder-cock and crack leak deductions on guests.
-        private float Chest() => ChestFor(engine, cylinders, Net.IsClient);
+        // The pressure on the pistons, bar absolute, as the host works it out.
+        private float Chest() => ChuffHost.Current != null ? ChuffHost.Current.Chest(engine) : PortChest(engine, ChuffHost.IsClient);
 
-        internal static float ChestFor(ReciprocatingSteamEngine engine, EngineCylinders cylinders, bool isClient)
+        /// <summary>
+        /// The pressure on the pistons from the engine's own steamChestPressureReadOut port, bar absolute: on a
+        /// multiplayer guest the host's, sent, less what the cylinder cocks and a cracked cylinder let go, as the
+        /// game's engine deducts them where the guest's doesn't tick. Realistic Firing reads it where its cylinders
+        /// don't work the engine (a modded engine with its own Tick, a guest before its first step); Realistic Chuffs
+        /// always.
+        /// </summary>
+        internal static float PortChest(ReciprocatingSteamEngine engine, bool isClient)
         {
             if (engine == null)
                 return 1f;
-            if (cylinders != null && engine.GetType() == typeof(ReciprocatingSteamEngine)
-                && (!isClient || cylinders.FollowsHost && EngineCylinders.Works(engine)))
-                return cylinders.Chest;
             var pressure = engine.steamChestPressureReadOut != null ? engine.steamChestPressureReadOut.Value : 1f;
             if (!isClient)
                 return Mathf.Max(1f, pressure);
@@ -308,9 +300,9 @@ namespace RealisticFiring.Visuals
                        $"open {voice.Open:0}, loudest {loudest:0.000} over 3 s before distance, lift {voice.Lift:0.0}, {Vector3.Distance(listener, transform.position):0} m from the listener, " +
                        $"volume {source.volume:0.00}, mixer {(source.outputAudioMixerGroup != null ? source.outputAudioMixerGroup.name : "none")}";
             if (quiet)
-                Main.Mod.Logger.Warning(line);
+                ChuffHost.Mod?.Logger.Warning(line);
             else
-                Main.Mod.Logger.Log(line);
+                ChuffHost.Mod?.Logger.Log(line);
         }
 
         private void OnAudioFilterRead(float[] data, int channels)

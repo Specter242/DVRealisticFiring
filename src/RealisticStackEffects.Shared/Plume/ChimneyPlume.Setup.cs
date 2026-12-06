@@ -546,11 +546,19 @@ namespace RealisticStackEffects
         private bool UseCustomEffect(ParticleSystem[] stockSystems, TrainCar car, Vector3? at)
         {
             var stockSmoke = stockSystems.OrderByDescending(s => s.main.maxParticles).First();
-            var fx = Instantiate(StackHost.Assets.PlumePrefab, stockSmoke.transform.parent, false);
+            var holder = SmokeHolder.Unshrunk(stockSmoke.transform.parent);
+            if (holder == null)
+                return false;
+            var fx = Instantiate(StackHost.Assets.PlumePrefab, holder, false);
             effectsRoot = fx;
             fx.name = PlumeEffectsName;
-            fx.transform.localPosition = stockSmoke.transform.localPosition;
-            fx.transform.localRotation = stockSmoke.transform.localRotation;
+            if (holder == stockSmoke.transform.parent)
+            {
+                fx.transform.localPosition = stockSmoke.transform.localPosition;
+                fx.transform.localRotation = stockSmoke.transform.localRotation;
+            }
+            else
+                fx.transform.SetPositionAndRotation(stockSmoke.transform.position, stockSmoke.transform.rotation);
             // A stack the maker places: its emitter moved there, the stock smoke's offset kept.
             if (at.HasValue && car != null)
                 fx.transform.position += car.transform.TransformPoint(at.Value) - Emitter(stockSmoke);

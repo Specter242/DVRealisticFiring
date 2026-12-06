@@ -1,7 +1,12 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using LocoSim.Implementations;
+using RealisticChuffs;
+using RealisticChuffs.Core;
 using RealisticFiring.Core;
 using UnityEngine;
 
@@ -75,11 +80,33 @@ namespace RealisticFiring.Sim
             model = new SteamCylinders(Spec, bore, stroke, maxFlow);
         }
 
+        private CylinderCycle cycle;
+
         /// <summary>This tick's indicator diagram at the pressure acting on the pistons.</summary>
-        public CylinderCycle Cycle { get; internal set; }
+        public CylinderCycle Cycle
+        {
+            get => cycle;
+            internal set
+            {
+                cycle = value;
+                Worked = true;
+            }
+        }
+
+        /// <summary>Whether the model has worked a diagram for this engine yet; before, <see cref="Cycle"/> is empty.</summary>
+        public bool Worked { get; private set; }
 
         /// <summary>The pressure acting on the pistons this tick, after the cocks' and a crack's leaks, bar absolute.</summary>
         public float Chest { get; internal set; }
+
+        /// <summary>
+        /// The admission pressure the exhaust's beat is heard from this tick, bar absolute: <see cref="Chest"/>'s
+        /// before the leaks, from a chest of at least <see cref="SteamCylinders.BeatChestCylinders"/> cylinders (#175).
+        /// </summary>
+        public float BeatAdmission { get; internal set; }
+
+        /// <summary>The pressure the exhaust's beat is heard from, after the leaks, bar absolute: the chuffs'.</summary>
+        public float BeatChest { get; internal set; }
 
         /// <summary>Steam admitted a stroke this tick, in kg.</summary>
         public float Admitted { get; internal set; }
@@ -107,7 +134,7 @@ namespace RealisticFiring.Sim
         internal void FollowHost()
         {
             var cutoff = EngineDrift.Cutoff(engine);
-            var turns = Mathf.Abs(Visuals.ChuffSynth.TurnsFor(engine, isClient: true));
+            var turns = Mathf.Abs(ChuffSynth.TurnsFor(engine, isClient: true));
             var chest = Mathf.Max(1f, engine.steamChestPressureReadOut.Value);
             var intake = engine.intakePressure.Value;
             var stored = EngineSteamPath.TryGet(engine, out var path) && path.Active;
@@ -126,7 +153,11 @@ namespace RealisticFiring.Sim
                 Admitted = admission.Mass;
                 Condensed = admission.Condensed;
             }
+            var beat = pressure;
+            if (cutoff != 0f && turns != 0f)
+                beat = BeatAdmissionFor(model, pressure, chest, CylinderVolume(engine), turns);
             Chest = ExhaustVoice.EffectiveChest(pressure, engine.cylinderCockControl.Value, engine.isCylinderCrackedReadOut.Value > 0f);
+            BeatChest = ExhaustVoice.EffectiveChest(beat, engine.cylinderCockControl.Value, engine.isCylinderCrackedReadOut.Value > 0f);
             Cycle = model.Cycle(Chest);
             FollowsHost = true;
         }
@@ -135,6 +166,17 @@ namespace RealisticFiring.Sim
         // mass is the same chest's). The path's own mass comes four times a second, at whatever moment between strokes,
         // and only near a player: 2.5 to 3.5 % off on the pistons, against under 1 % for this (adapter check, 2026-12-02).
         // At the atmosphere it may be all but empty: the game reads one bar of any less, and drifting draws it down.
+        // The admission the beat is heard from (BeatAdmission): this stroke's, or, from a maker's chest smaller than
+        // SteamCylinders.BeatChestCylinders cylinders, the stroke a chest that size would admit at the same pressure.
+        internal float BeatAdmissionFor(SteamCylinders model, float admission, float chest, float cylinderVolume, float turns)
+        {
+            var volume = SteamCylinders.BeatChestVolume(engine.steamChestVolume, cylinderVolume);
+            if (!(volume > engine.steamChestVolume))
+                return admission;
+            var steam = chest > 1f ? volume / SteamVolume(chest) : 0f;
+            return Math.Max(admission, model.Admit(chest, steam, volume, cylinderVolume, turns, SteamVolume, SteamPressure).Pressure);
+        }
+
         private float ChestMassAt(float pressure) => pressure > 1f ? engine.steamChestVolume / SteamVolume(pressure) : 0f;
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
@@ -153,8 +195,37 @@ namespace RealisticFiring.Sim
         {
             cylinders = null;
             var flow = car != null && car.SimController != null ? car.SimController.SimulationFlow : null;
-            engine = flow != null ? flow.OrderedSimComps.OfType<ReciprocatingSteamEngine>().FirstOrDefault() : null;
-            return Works(engine) && TryGet(engine, out cylinders);
+            engine = Working(flow != null ? flow.OrderedSimComps.OfType<ReciprocatingSteamEngine>().FirstOrDefault() : null);
+            if (Works(engine) && TryGet(engine, out cylinders) && cylinders.Worked)
+                return true;
+            cylinders = null;
+            return false;
+        }
+
+        private static readonly Dictionary<Type, PropertyInfo> Wrapped = new Dictionary<Type, PropertyInfo>();
+
+ internal static ReciprocatingSteamEngine Working(ReciprocatingSteamEngine engine)
+        {
+            if (engine == null || engine.GetType() == typeof(ReciprocatingSteamEngine))
+                return engine;
+            var type = engine.GetType();
+            if (!Wrapped.TryGetValue(type, out var selected))
+            {
+                selected = type.GetProperty("Selected", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (selected != null && (!typeof(ReciprocatingSteamEngine).IsAssignableFrom(selected.PropertyType) || selected.GetIndexParameters().Length > 0))
+                    selected = null;
+                Wrapped[type] = selected;
+            }
+            if (selected == null)
+                return engine;
+            try
+            {
+                return selected.GetValue(engine) as ReciprocatingSteamEngine ?? engine;
+            }
+            catch (TargetInvocationException)
+            {
+                return engine;
+            }
         }
 
         // The game's steam table, as its steam chest uses it: L/kg from absolute bar, and back.

@@ -38,6 +38,13 @@ namespace RealisticFiring
         /// </summary>
         public bool S282OilBurner { get; private set; }
 
+        /// <summary>
+        /// Whether every shed water stand is a repair stand, with hot water and
+        /// the plant's steam, not only each roundhouse's repair stall's (tracker
+        /// #182). Shared from the host, so every player's stands are the same.
+        /// </summary>
+        public bool HotWaterStands { get; private set; }
+
         public SessionFlags ToFlags()
         {
             var flags = SessionFlags.None;
@@ -54,6 +61,7 @@ namespace RealisticFiring
             if (FitFeedPumps) flags |= SessionFlags.FitFeedPumps;
             if (RealisticOilBurners) flags |= SessionFlags.RealisticOilBurners;
             if (UnlistedEngines) flags |= SessionFlags.UnlistedEngines;
+            if (HotWaterStands) flags |= SessionFlags.HotWaterStands;
             return HostGameplaySettings.NormalizeSession(flags);
         }
 
@@ -86,6 +94,7 @@ namespace RealisticFiring
             S282Booster = host.S282Booster,
             UnlistedEngines = host.UnlistedEngines,
             S282OilBurner = host.S282OilBurner,
+            HotWaterStands = host.HotWaterStands,
         };
 
         public static Session From(Settings settings) => new Session
@@ -106,6 +115,7 @@ namespace RealisticFiring
             S282FeedPump = settings.RealisticInjectors && settings.S282FeedPump != Upgrades.UpgradeRule.NeverFitted,
             UnlistedEngines = settings.UnlistedLocomotives,
             S282OilBurner = settings.RealisticOilBurners && settings.S282OilBurner != Upgrades.UpgradeRule.NeverFitted,
+            HotWaterStands = settings.HotWaterAtEveryStand,
         };
     }
 }

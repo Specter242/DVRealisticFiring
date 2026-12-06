@@ -26,7 +26,8 @@ namespace RealisticFiring.Core
         FitFeedPumps = 1 << 10,
         RealisticOilBurners = 1 << 11,
         UnlistedEngines = 1 << 12,
-        AllMask = (1 << 13) - 1,
+        HotWaterStands = 1 << 13,
+        AllMask = (1 << 14) - 1,
     }
 
     /// <summary>Live gameplay toggles shared from the host to guests for the session.</summary>
@@ -78,6 +79,7 @@ namespace RealisticFiring.Core
         public bool FitFeedPumps => (Session & SessionFlags.FitFeedPumps) != 0;
         public bool RealisticOilBurners => (Session & SessionFlags.RealisticOilBurners) != 0;
         public bool UnlistedEngines => (Session & SessionFlags.UnlistedEngines) != 0;
+        public bool HotWaterStands => (Session & SessionFlags.HotWaterStands) != 0;
 
         public bool RealisticCylinders => (Live & LiveSettingsFlags.RealisticCylinders) != 0;
         public bool CabooseStove => (Live & LiveSettingsFlags.CabooseStove) != 0;
@@ -131,6 +133,7 @@ namespace RealisticFiring.Core
             CheckBool(diffs, "feed pumps", local.FitFeedPumps, FitFeedPumps);
             CheckBool(diffs, "oil burners", local.RealisticOilBurners, RealisticOilBurners);
             CheckBool(diffs, "unlisted engines", local.UnlistedEngines, UnlistedEngines);
+            CheckBool(diffs, "hot water at every stand", local.HotWaterStands, HotWaterStands);
             CheckBool(diffs, "realistic cylinders", local.RealisticCylinders, RealisticCylinders);
             CheckBool(diffs, "caboose stove", local.CabooseStove, CabooseStove);
             CheckBool(diffs, "startup shovelfuls", local.StartupShovelBoost, StartupShovelBoost);

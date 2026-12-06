@@ -64,6 +64,8 @@ namespace RealisticFiring.AdapterCheck
 
         private static int Main(string[] args)
         {
+            // The service stations are found in the loaded world; away from the game, none (a check stands in its own).
+            Shed.ShedStands.ServiceTracks = () => new HashSet<string>();
             if (args.Length == 1 && args[0] == "--qj-backend")
             {
                 QjBackendChecks.Run(Check);
@@ -258,6 +260,9 @@ namespace RealisticFiring.AdapterCheck
             QjCabChecks.Run(Check);
             ChuffChecks.Run(Check);
             CabPreloadChecks.Run(Check);
+            CabRayChecks.Run(Check);
+            S282PaintChecks.Run(Check);
+            EngineWrapperChecks.Run(Check);
             ChuffSynthEngineChecks.Run(Check);
             QjBackendChecks.Run(Check);
             PlumeTimingChecks.Run(Check);
@@ -542,24 +547,44 @@ namespace RealisticFiring.AdapterCheck
             }
             var service = new[] { "SM-A-02-P", "CW-A-02-D", "OR-A-04-S", "OWN-A-02-D", "GF-A-01-D", "FF-A-04-D",
                 "HB-T1-01-S", "MF-T1-01-S", "CS-M-01-S", "OWC-T1-01-S", "IMW-T1-01-S", "SM-T1-01-S", "SW-T1-01-S" };
-            Check(service.All(id => Shed.ShedStands.IsAshDisposalTrack(Track(id))),
-                "parking/service tracks and every configured shop and roundhouse accept ash, even before hoses spawn");
-            var outside = new[] { "SM-A-01-M", "OR-A-03-S", "HB-A-01-L", "MF-A-01-I", "CS-A-01-O", "CS-A-01-SP", "CS-A-01-LP", "HB-T2-01-S" };
-            Check(outside.All(id => !Shed.ShedStands.IsAshDisposalTrack(Track(id)))
-                && !Shed.ShedStands.IsAshDisposalTrack(null)
-                && !Shed.ShedStands.IsAshDisposalTrack(Track("#Y-#S-01-P")),
-                "main lines, adjacent sidings, passenger tracks, unknown tracks and other turntable leads are not disposal sites");
-            var logic = (DV.Logic.Job.Car)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.Logic.Job.Car));
-            var rear = AccessTools.PropertySetter(logic.GetType(), "RearBogieTrack");
-            var front = AccessTools.PropertySetter(logic.GetType(), "FrontBogieTrack");
-            front.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-02-P")) });
-            rear.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-01-M")) });
-            var panOutside = !Shed.ShedStands.CanDisposeAsh(logic);
-            rear.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-02-P")) });
-            var panInside = Shed.ShedStands.CanDisposeAsh(logic);
-            rear.Invoke(logic, new object[] { null });
-            Check(panOutside && panInside && !Shed.ShedStands.CanDisposeAsh(logic),
-                "the pan's rear track controls the exemption, including crossings into a shed and missing track data");
+            var serviceTracks = Shed.ShedStands.ServiceTracks;
+            Shed.ShedStands.ServiceTracks = () => new HashSet<string> { "IMW-A-03-L", "#Y-#S-129-#T" };
+            try
+            {
+                Check(service.All(id => Shed.ShedStands.IsAshDisposalTrack(Track(id))),
+                    "parking/service tracks and every configured shop and roundhouse accept ash, even before hoses spawn");
+                Check(Shed.ShedStands.IsAshDisposalTrack(Track("IMW-A-03-L")) && !Shed.ShedStands.IsAshDisposalTrack(Track("IMW-A-04-L")),
+                    "a track through a service station accepts ash, whatever its kind, and its neighbour does not (tracker #171)");
+                Check(Shed.ShedStands.IsAshDisposalTrack(Track("#Y-#S-129-#T")) && !Shed.ShedStands.IsAshDisposalTrack(Track("#Y-#S-510-#T")),
+                    "an unnamed track through a service station accepts ash (Iron Mine West's, job 4087), and the unnamed one beside it does not");
+                // Iron Mine West's stands (job 4087): 0.4 to 1.1 m from their track, the next one 6 m off.
+                var a = new UnityEngine.Vector3(0f, 133f, -1f);
+                var b = new UnityEngine.Vector3(0f, 133.1f, 1f);
+                Check(Shed.ShedStands.UnderStand(a, b, new UnityEngine.Vector3(1.1f, 133.4f, 0.3f))
+                    && Shed.ShedStands.UnderStand(a, b, new UnityEngine.Vector3(0.4f, 134f, 1.8f))
+                    && !Shed.ShedStands.UnderStand(a, b, new UnityEngine.Vector3(6f, 133.4f, 0f))
+                    && !Shed.ShedStands.UnderStand(a, b, new UnityEngine.Vector3(0f, 133.4f, 4f))
+                    && !Shed.ShedStands.UnderStand(a, b, new UnityEngine.Vector3(0.5f, 140f, 0f))
+                    && Shed.ShedStands.UnderStand(a, a, new UnityEngine.Vector3(1f, 133f, -1f)),
+                    "a stand is on a stretch of line within 2 m across the ground and 3 m up or down, not on one 6 m off, past its end or under a bridge");
+                var outside = new[] { "SM-A-01-M", "OR-A-03-S", "HB-A-01-L", "MF-A-01-I", "CS-A-01-O", "CS-A-01-SP", "CS-A-01-LP", "HB-T2-01-S" };
+                Check(outside.All(id => !Shed.ShedStands.IsAshDisposalTrack(Track(id)))
+                    && !Shed.ShedStands.IsAshDisposalTrack(null)
+                    && !Shed.ShedStands.IsAshDisposalTrack(Track("#Y-#S-01-P")),
+                    "main lines, adjacent sidings, passenger tracks, unknown tracks and other turntable leads are not disposal sites");
+                var logic = (DV.Logic.Job.Car)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.Logic.Job.Car));
+                var rear = AccessTools.PropertySetter(logic.GetType(), "RearBogieTrack");
+                var front = AccessTools.PropertySetter(logic.GetType(), "FrontBogieTrack");
+                front.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-02-P")) });
+                rear.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-01-M")) });
+                var panOutside = !Shed.ShedStands.CanDisposeAsh(logic);
+                rear.Invoke(logic, new object[] { new DV.Logic.Job.Track(50, Track("SM-A-02-P")) });
+                var panInside = Shed.ShedStands.CanDisposeAsh(logic);
+                rear.Invoke(logic, new object[] { null });
+                Check(panOutside && panInside && !Shed.ShedStands.CanDisposeAsh(logic),
+                    "the pan's rear track controls the exemption, including crossings into a shed and missing track data");
+            }
+            finally { Shed.ShedStands.ServiceTracks = serviceTracks; }
         }
 
         private static void CheckOwnedEngineFees()

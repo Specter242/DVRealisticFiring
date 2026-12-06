@@ -387,7 +387,9 @@ namespace RealisticFiring.AdapterCheck
                 .SetValue(flow, (IReadOnlyList<SimComponent>)new SimComponent[] { engine });
             AccessTools.Field(typeof(SimController), "simFlow").SetValue(simController, flow);
             AccessTools.Field(typeof(TrainCar), "_simController").SetValue(car, (simController, true));
-            EngineCylinders.Of(engine);
+            // Worked once, as the engine's first tick works them: the readings show cylinders only after.
+            var cylinders = EngineCylinders.Of(engine);
+            cylinders.Cycle = cylinders.Model.Cycle(1f);
             return car;
         }
 
