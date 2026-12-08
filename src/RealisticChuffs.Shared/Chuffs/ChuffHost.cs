@@ -40,6 +40,15 @@ namespace RealisticChuffs
         /// <summary>The pressure on <paramref name="engine"/>'s pistons, bar absolute.</summary>
         float Chest(ReciprocatingSteamEngine engine);
 
+        /// <summary>
+        /// Steam leaking out of <paramref name="engine"/>'s cylinders after cut-off (open cocks, blowing rings and
+        /// valves), the diagram's leak (<see cref="Core.CylinderCycle.Leak"/>); 0 where the host doesn't work it out.
+        /// </summary>
+        float Leak(ReciprocatingSteamEngine engine);
+
+        /// <summary>Steam blowing steadily past <paramref name="engine"/>'s worn rings and valves up the chimney, kg/s; 0 where the host doesn't work it out.</summary>
+        float Blow(ReciprocatingSteamEngine engine);
+
         /// <summary><paramref name="engine"/>'s cut-off now, a share of the stroke.</summary>
         float Cutoff(ReciprocatingSteamEngine engine);
 

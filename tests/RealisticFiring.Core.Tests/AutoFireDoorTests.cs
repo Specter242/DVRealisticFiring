@@ -12,6 +12,7 @@ public class AutoFireDoorTests
         public float Door;
         public float Now = 10f;
         public float Widest;
+        public float Air = 8f;
 
         public void Run(float seconds, bool held = false)
         {
@@ -19,13 +20,13 @@ public class AutoFireDoorTests
             while (Now < end)
             {
                 Now += Frame;
-                if (Cycle.Step(Door, held, Now) is float set)
+                if (Cycle.Step(Door, held, Now, Air) is float set)
                     Door = set;
                 Widest = System.Math.Max(Widest, Door);
             }
         }
 
-        public void Press() => Cycle.Press(Door, Now);
+        public bool Press() => Cycle.Press(Door, Now, Air);
     }
 
     [Fact] public void HoldingOpensTheDoorFullyWithinItsStroke()
@@ -199,4 +200,121 @@ public class AutoFireDoorTests
         Assert.Null(cycle.Step(0.3f, held: true, 1f));
         Assert.False(cycle.Working);
     }
+
+
+    [Fact] public void WithAnEmptyReservoirThePedalDoesNothing()
+    {
+        var rig = new Rig { Air = 0f };
+        Assert.False(rig.Press());
+        rig.Run(2f, held: true);
+        Assert.Equal(0f, rig.Door);
+        Assert.False(rig.Cycle.Working);
+        Assert.Equal(0f, rig.Cycle.TakeAirUsed());
+    }
+
+    [Fact] public void BelowTheAirToLiftItTheDoorStaysPut()
+    {
+        var rig = new Rig { Air = AutoFireDoor.AirToMove, Door = 0.2f };
+        Assert.False(rig.Press());
+        rig.Run(2f, held: true);
+        Assert.Equal(0.2f, rig.Door);
+    }
+
+    [Fact] public void AHandOpenedDoorIsNotShutByThePedalWithoutAir()
+    {
+        // Pressed on a door opened wide by hand, the cycle would send it shut on release: not without air.
+        var rig = new Rig { Air = 0f, Door = 0.8f };
+        rig.Press();
+        rig.Run(0.2f, held: true);
+        rig.Run(1f);
+        Assert.Equal(0.8f, rig.Door);
+    }
+
+    [Fact] public void AWeakSupplySwingsItSlowly()
+    {
+        var full = new Rig();
+        var weak = new Rig { Air = (AutoFireDoor.AirToMove + AutoFireDoor.AirFull) / 2f };
+        full.Press();
+        weak.Press();
+        full.Run(AutoFireDoor.Stroke / 2f, held: true);
+        weak.Run(AutoFireDoor.Stroke / 2f, held: true);
+        Assert.Equal(0.5f, full.Door, 3);
+        Assert.Equal(0.25f, weak.Door, 3);
+        weak.Run(AutoFireDoor.Stroke * 1.5f + Frame, held: true);
+        Assert.Equal(1f, weak.Door);
+    }
+
+    [Fact] public void AirLostWhileHeldLetsTheDoorFallShut()
+    {
+        var rig = new Rig();
+        rig.Press();
+        rig.Run(1f, held: true);
+        Assert.Equal(1f, rig.Door);
+        rig.Air = 0.5f;
+        rig.Run(AutoFireDoor.Stroke + 2f * Frame, held: true);
+        Assert.Equal(0f, rig.Door);
+        Assert.False(rig.Cycle.Working);
+    }
+
+    [Fact] public void AirLostMidSwingSendsItBack()
+    {
+        var rig = new Rig();
+        rig.Press();
+        rig.Run(AutoFireDoor.Stroke / 2f, held: true);
+        rig.Air = 0f;
+        rig.Run(AutoFireDoor.Stroke, held: true);
+        Assert.Equal(0f, rig.Door);
+    }
+
+    [Fact] public void AsTheAirComesBackThePedalWorksAgain()
+    {
+        var rig = new Rig { Air = 0f };
+        Assert.False(rig.Press());
+        rig.Air = 8f;
+        Assert.True(rig.Press());
+        rig.Run(AutoFireDoor.Stroke + 2f * Frame, held: true);
+        Assert.Equal(1f, rig.Door);
+    }
+
+    [Fact] public void NoBreathIsHeardWithoutAir()
+    {
+        var rig = new Rig { Air = 0f };
+        var before = rig.Cycle.Phase;
+        rig.Press();
+        Assert.Equal(AutoFireDoorAir.None, AutoFireDoor.AirFor(before, rig.Cycle.Phase));
+    }
+
+    [Fact] public void ASwingOpenDrawsItsCylinderFromTheReservoir()
+    {
+        var rig = new Rig();
+        rig.Press();
+        rig.Run(1f, held: true);
+        Assert.Equal(AutoFireDoor.CylinderL * rig.Air, rig.Cycle.TakeAirUsed(), 3);
+        Assert.Equal(0f, rig.Cycle.TakeAirUsed());
+        // A tap draws only what its little swing took.
+        rig.Run(1f);
+        rig.Press();
+        rig.Run(AutoFireDoor.Stroke / 4f, held: true);
+        rig.Run(1f);
+        Assert.Equal(AutoFireDoor.CylinderL * rig.Air / 4f, rig.Cycle.TakeAirUsed(), 2);
+    }
+
+    [Fact] public void ClosingNeedsNoAir()
+    {
+        var rig = new Rig();
+        rig.Press();
+        rig.Run(1f, held: true);
+        rig.Air = 0f;
+        rig.Run(AutoFireDoor.Stroke + Frame);
+        Assert.Equal(0f, rig.Door);
+    }
+
+    [Theory]
+    [InlineData(-1f, 0f)]
+    [InlineData(float.NaN, 0f)]
+    [InlineData(1f, 0f)]
+    [InlineData(3f, 0.5f)]
+    [InlineData(5f, 1f)]
+    [InlineData(8f, 1f)]
+    public void SpeedFollowsTheReservoir(float bar, float speed) => Assert.Equal(speed, AutoFireDoor.Speed(bar), 3);
 }

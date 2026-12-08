@@ -79,11 +79,9 @@ namespace RealisticFiring.AdapterCheck
             check(Calls(site, "Update", site, "WantsRefill") && Calls(site, "WantsRefill", site, "SetDownHere"),
                 "a guest's game asks the host to fill a crate or tin set down by a supply place");
 
-            check(Calls(typeof(StartingFuelPlace), "HandleHover", typeof(FuelFireboxIntake), nameof(FuelFireboxIntake.TryAim))
-                  && Calls(typeof(StartingFuelPlace), "HandleHover", typeof(RealisticFirebox), nameof(RealisticFirebox.NoteAim)),
-                "wood or a rag hovered at the door records its aim, for the keypad, the label, and the bed");
-            check(Calls(typeof(FuelFireboxIntake), nameof(FuelFireboxIntake.AimedZone), typeof(DoorAimRules), nameof(DoorAimRules.AimsLay)),
-                "a lay goes where its own hover aim showed");
+            check(!Calls(typeof(StartingFuelPlace), "HandleHover", typeof(RealisticFirebox), nameof(RealisticFirebox.NoteAim))
+                  && Calls(typeof(StartingFuelPlace), "HandleUse", typeof(FuelFireboxIntake), nameof(FuelFireboxIntake.LayZone)),
+                "wood or a rag laid at the door records no aim and goes onto the fire's wood (#186)");
             check(Calls(typeof(RealisticFirebox), "TakeFreshAim", typeof(DoorAimRules), nameof(DoorAimRules.AimsCoal)),
                 "only a shovel's aim steers coal: a lay's never steers a keyboard shovelful or a stoker's coal");
             check(Calls(typeof(ShovelRakePatch), "Prefix", typeof(DoorAimRules), nameof(DoorAimRules.AimsRake)),

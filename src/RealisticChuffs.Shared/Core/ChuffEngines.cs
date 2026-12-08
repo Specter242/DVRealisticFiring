@@ -44,7 +44,9 @@ namespace RealisticChuffs.Core
     /// of its locomotive profiles, so an engine sounds the same in either mod.
     /// Realistic Firing reads its own profiles (and any maker fits); its
     /// adapter check holds this table to them. Never the GS-4 or the C-16:
-    /// Realistic Firing leaves them stock.
+    /// Realistic Firing leaves them stock. Realistic Chuffs voices them, and
+    /// every steamer this table doesn't list, from the game's own figures
+    /// (EveryEngine).
     /// </summary>
     public static class ChuffEngines
     {

@@ -458,6 +458,43 @@ namespace RealisticStackEffects.Core
 
  public static float SmokeTint(float smokeShare) => (float)Math.Sqrt(Clamp01(smokeShare));
 
+        // When steam and smoke leave the stack unmixed (#189): a smoky fire
+        // worked hard. Under these the plume is one mixture, as it was.
+        private const float UnmixSootFrom = 0.25f, UnmixSootFull = 0.5f;
+        private const float UnmixBeatFrom = 0.5f, UnmixBeatFull = 0.85f;
+
+ public static float UnmixGate(PlumeTuning tuning, PlumeInputs inputs) =>
+            SmoothStep(UnmixSootFrom, UnmixSootFull, Soot(inputs))
+            * SmoothStep(UnmixBeatFrom, UnmixBeatFull, BeatStrength(tuning, inputs.ExhaustPressure));
+
+        /// <summary>
+        /// A parcel's tint (<see cref="SmokeTint"/>) as unmixed as
+        /// <paramref name="mix"/> leaves it (#189): +1 all its beat's smoke,
+        /// -1 all its steam, already scaled by <see cref="UnmixGate"/>,
+        /// mixing out over <paramref name="mixTime"/> s. Applied after the
+        /// tint, so a smoky parcel goes fully dark and a steamy one white.
+        /// The white is the beat's exhaust steam gathered on its side: the
+        /// gate opens only on a hard beat, with steam to spare, though the
+        /// model's hot flue gas keeps the mixture's own steam from forming
+        /// (job 4228: thousands of steamy parcels, almost none with formed
+        /// steam). 0 leaves the tint as it is.
+        /// </summary>
+        public static float UnmixedTint(float tint, float mix, float age, float mixTime)
+        {
+            tint = Clamp01(tint);
+            if (!(Math.Abs(mix) > 1e-4f))
+                return tint;
+            var k = mix * (float)Math.Exp(-Math.Max(0f, age) / Math.Max(0.1f, mixTime));
+            k = k < -1f ? -1f : k > 1f ? 1f : k;
+            return k > 0f ? tint + (1f - tint) * k : tint * (1f + k);
+        }
+
+        private static float SmoothStep(float from, float to, float x)
+        {
+            var t = Clamp01((x - from) / Math.Max(1e-4f, to - from));
+            return t * t * (3f - 2f * t);
+        }
+
         // A parcel's color: white steam tinted by its smoke.
         private static PlumeColor Tinted(float smokeShare, PlumeColor smokeColor, float alpha) =>
             Mix(Steam, smokeColor, SmokeTint(smokeShare), alpha);
@@ -488,12 +525,12 @@ namespace RealisticStackEffects.Core
  public static float CoalClearStack(float soot, float unburnedAirShare) =>
             Clamp01(1f - Math.Max(0f, soot) / CleanSoot) * Clamp01(unburnedAirShare / ClearingAir);
 
-        // The shimmer shows from a fire at this share of its heat on, fully
-        // at this; the blower's steam and a hard beat's hide most of it.
         private const float ShimmerFrom = 0.02f;
         private const float ShimmerFull = 0.3f;
-        private const float SteamHidesShimmer = 0.7f;
+        private const float SmokeHidesShimmerFrom = 0.5f;
+        private const float BeatHidesShimmerFrom = 0.6f;
         private const float BeatHidesShimmer = 0.8f;
+        private const float SteamHidesShimmer = 0.25f;
 
         /// <summary>
         /// The haze a fire's beats carry (<see cref="PlumeInputs.PuffHaze"/>),
@@ -511,8 +548,8 @@ namespace RealisticStackEffects.Core
             var clean = 1f - Hiding(tuning, Soot(inputs));
             var white = Clamp01(inputs.SteamWhiteness);
             var steam = SteamThroughStack(inputs.TotalFlowNormalized) * white;
-            var beat = BeatStrength(tuning, inputs.ExhaustPressure) * white;
-            return Clamp01(Math.Max(0f, tuning.Shimmer) * hot * clean * (1f - SteamHidesShimmer * steam) * (1f - BeatHidesShimmer * beat));
+            var billow = Smooth(BeatHidesShimmerFrom, 1f, BeatStrength(tuning, inputs.ExhaustPressure)) * white;
+            return Clamp01(Math.Max(0f, tuning.Shimmer) * hot * clean * (1f - SteamHidesShimmer * steam) * (1f - BeatHidesShimmer * billow));
         }
 
  public const float SootForBlack = 0.5f;
@@ -525,13 +562,18 @@ namespace RealisticStackEffects.Core
         private static float Darkness(PlumeTuning tuning, float soot) =>
             Clamp01(tuning.SootDarkness * (float)Math.Pow(Math.Max(0f, soot) / SootForBlack, Math.Max(0.5f, tuning.SootCurve)));
 
-        // How far the stack's soot hides the heat shimmer: on the darkening's
-        // curve before it steepened (2026-10-21), which was for how grey a
-        // well-fired engine's smoke draws, not for what it hides.
-        private const float ShimmerSootCurve = 1.3f;
-
+        // How far the stack's soot hides the heat shimmer: none in a haze or a
+        // light grey, all of it in black smoke (#194; until 2026-12-07 it
+        // followed the darkening from the first soot on).
         private static float Hiding(PlumeTuning tuning, float soot) =>
-            Clamp01(tuning.SootDarkness * (float)Math.Pow(Math.Max(0f, soot) / SootForBlack, ShimmerSootCurve));
+            Clamp01(tuning.SootDarkness * Smooth(SmokeHidesShimmerFrom, 1f, Math.Max(0f, soot) / SootForBlack));
+
+        // 0 below from, 1 above to, eased between.
+        private static float Smooth(float from, float to, float value)
+        {
+            var t = Clamp01((value - from) / (to - from));
+            return t * t * (3f - 2f * t);
+        }
 
         // What a parcel's smoke looks like once its steam has gone: its soot
         // and its haze, by their shares of its thickness.

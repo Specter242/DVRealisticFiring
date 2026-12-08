@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using LocoSim.Implementations;
 using RealisticFiring.Sim;
@@ -29,6 +31,7 @@ namespace RealisticFiring.Patches
             model.Set(___cutoff, __instance.exhaustFlowReadOut.Value, intake, temperature);
             var turns = Mathf.Abs(__instance.crankRpm.Value) / 60f;
             var chest = __instance.steamChestPressureReadOut.Value;
+            cylinders.Leak(turns, chest, temperature);
             if (___cutoff == 0f || turns == 0f)
             {
                 ___admissionPressure = chest;
@@ -63,7 +66,8 @@ namespace RealisticFiring.Patches
         {
             if (!EngineCylinders.Works(__instance))
                 return true;
-            var mean = EngineCylinders.Of(__instance).Model.Cycle(admissionPressure).MeanEffectivePressure;
+            var cylinders = EngineCylinders.Of(__instance);
+            var mean = cylinders.Model.Cycle(admissionPressure, cylinders.Leaks.Leak).MeanEffectivePressure;
             __result = Mathf.Max(0f, mean) * 100000f * ___pistonArea * (2f / (float)Math.PI) * __instance.pistonStroke / 2f
                        * __instance.numCylinders * Mathf.Sign(__instance.reverserControl.Value);
             return false;
@@ -88,7 +92,8 @@ namespace RealisticFiring.Patches
         {
             if (!EngineCylinders.Works(___sim))
                 return true;
-            var cycle = EngineCylinders.Of(___sim).Model.Cycle(Mathf.Abs(___admissionPressure));
+            var cylinders = EngineCylinders.Of(___sim);
+            var cycle = cylinders.Model.Cycle(Mathf.Abs(___admissionPressure), cylinders.Leaks.Leak);
             var s = Mathf.Clamp01(___positionWithinStroke);
             var net = cycle.Working(s) - cycle.Returning(1f - s);
             __result = Mathf.Sign(___admissionPressure) * Mathf.Max(0f, net) * 100000f * PistonArea(___sim);
@@ -127,6 +132,13 @@ namespace RealisticFiring.Patches
     [HarmonyPatch(typeof(ReciprocatingSteamEngine), nameof(ReciprocatingSteamEngine.Tick))]
     internal static class CylinderExhaustPatch
     {
+        // Before the tick, on the host: the game's water-damage meter, so the rings' wear sees what priming adds.
+        private static void Prefix(ReciprocatingSteamEngine __instance)
+        {
+            if (!Net.IsClient && EngineCylinders.Leaky(__instance))
+                EngineBlow.Of(__instance).BeforeTick(__instance);
+        }
+
         private static void Postfix(ReciprocatingSteamEngine __instance, float ___admissionPressure)
         {
             // A guest's engine does not tick (the Multiplayer mod's prefix
@@ -137,16 +149,88 @@ namespace RealisticFiring.Patches
                 return;
             if (!EngineCylinders.Works(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
                 return;
-            // The pressure acting on the pistons, after the cocks' and a crack's leaks, as the stock works it out.
-            var leaking = Mathf.Lerp(0f, 0.1f, __instance.cylinderCockControl.Value)
+            // The pressure acting on the pistons, after a crack's leak as the stock works it out (and its flat
+            // cylinder-cock loss, on an engine whose leaks are not worked out here); the cocks' and the rings' leaks
+            // are the diagram's own.
+            var leaky = EngineCylinders.Leaky(__instance);
+            var leaking = (leaky ? 0f : Mathf.Lerp(0f, 0.1f, __instance.cylinderCockControl.Value))
                           + (__instance.isCylinderCrackedReadOut.Value > 0f ? 0.5f : 0f);
             cylinders.Chest = Mathf.Max(1f, ___admissionPressure - leaking * Mathf.Max(0f, ___admissionPressure - 1f));
-            // The beat's, from a chest of at least SteamCylinders.BeatChestCylinders cylinders (#175): the chuffs'.
+            // The beat's, from a chest of at least SteamCylinders.BeatChestCylinders cylinders (#175): the chuffs',
+            // with the same deductions; the cocks' and the rings' leaks reach the beat through the synth's own diagram.
             var beat = Mathf.Max(___admissionPressure, cylinders.BeatAdmission);
             cylinders.BeatChest = Mathf.Max(1f, beat - leaking * Mathf.Max(0f, beat - 1f));
-            var cycle = cylinders.Model.Cycle(cylinders.Chest);
+            var cycle = cylinders.Model.Cycle(cylinders.Chest, cylinders.Leaks.Leak);
             cylinders.Cycle = cycle;
+            cylinders.Settle(__instance.crankRpm.Value / 60f);
             __instance.exhaustPressureReadOut.Value = cycle.ReleasePressure;
+            if (leaky)
+                EngineBlow.Of(__instance).AfterTick(__instance);
+        }
+    }
+
+    /// <summary>
+    /// The stock tick's flat cylinder-cock loss, a tenth of the gauge pressure off the pistons at any speed, taken
+    /// out where the leaks are worked out (<see cref="EngineCylinders.Leaky"/>): the open cocks' leak through the
+    /// stroke is the diagram's (<see cref="Core.CylinderLeaks"/>). A crack's loss stays the stock's.
+    /// </summary>
+    [HarmonyPatch(typeof(ReciprocatingSteamEngine), nameof(ReciprocatingSteamEngine.Tick))]
+    internal static class CylinderCockLeakPatch
+    {
+        private static readonly MethodInfo Lerp = AccessTools.Method(typeof(Mathf), nameof(Mathf.Lerp), new[] { typeof(float), typeof(float), typeof(float) });
+        private static readonly MethodInfo Flat = AccessTools.Method(typeof(CylinderCockLeakPatch), nameof(FlatLoss));
+
+        /// <summary>The share of the gauge pressure the cocks take off the pistons: the stock's, or none where the diagram has it.</summary>
+        internal static float FlatLoss(float from, float to, float cocks, ReciprocatingSteamEngine engine) =>
+            EngineCylinders.Leaky(engine) ? 0f : Mathf.Lerp(from, to, cocks);
+
+        internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            var found = -1;
+            for (var i = 2; i < code.Count; i++)
+            {
+                if (!code[i].Calls(Lerp) || !code[i - 2].LoadsConstant(0.1f))
+                    continue;
+                if (found >= 0)
+                {
+                    found = -2;
+                    break;
+                }
+                found = i;
+            }
+            if (found < 0)
+            {
+                Main.Mod?.Logger.Warning("the engine's tick has no single cylinder-cock loss: the cocks keep the stock's flat loss");
+                return code;
+            }
+            code[found] = new CodeInstruction(OpCodes.Call, Flat).MoveLabelsFrom(code[found]);
+            code.Insert(found, new CodeInstruction(OpCodes.Ldarg_0));
+            return code;
+        }
+    }
+
+    /// <summary>
+    /// The steam the leaks take, where they are worked out (<see cref="EngineCylinders.Leaky"/>): the open cocks'
+    /// and the blow's draw on the chest while the valves admit, and what reaches the blast pipe (and so the draft
+    /// and the plume) of each stroke's steam: what is left at release, the blow after cut-off, and the blow while
+    /// admitting; what went out the cocks does not.
+    /// </summary>
+    [HarmonyPatch(typeof(ReciprocatingSteamEngine), "SimulateSteamConsumption")]
+    internal static class CylinderLeakSteamPatch
+    {
+        private static void Postfix(ReciprocatingSteamEngine __instance, bool steamInjectedToAnyCylinder, ref float __result)
+        {
+            if (Net.IsClient || !EngineCylinders.Leaky(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
+                return;
+            var leaks = cylinders.Leaks;
+            if (leaks.Leak <= 0f && leaks.CockRate <= 0f && leaks.BlowRate <= 0f)
+                return;
+            var retained = cylinders.Model.Cycle(1f, leaks.Leak).Retained;
+            var admitting = steamInjectedToAnyCylinder ? 1f : 0f;
+            __result += admitting * (leaks.CockRate + leaks.BlowRate);
+            var exhaust = __instance.exhaustFlowReadOut.Value;
+            __instance.exhaustFlowReadOut.Value = exhaust * (retained + (1f - retained) * leaks.BlowShare) + admitting * leaks.BlowRate;
         }
     }
 }

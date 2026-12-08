@@ -751,6 +751,11 @@ namespace RealisticStackEffects
             // take the mixture of the two (PlumeModel.AsOne), by the
             // crank's pace now, not by the beats counted, which come a
             // frame at a time.
+            unmixPast = MouthAir - stackVelocity;
+            unmixGate = Look.Unmixed * PlumeModel.UnmixGate(tuning, inputs);
+#if !PUBLIC_RELEASE
+            UnmixProbe.Gate(unmixGate, inputs.Soot, inputs.ExhaustPressure);
+#endif
             var beating = inputs.ExhaustPressure > PlumeModel.MinBeatPressure;
             var puffNow = PlumeModel.ForBeat(tuning, inputs);
             var haze = PlumeModel.Between(tuning, inputs);

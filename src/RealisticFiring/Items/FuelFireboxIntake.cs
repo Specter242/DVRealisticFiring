@@ -277,39 +277,11 @@ namespace RealisticFiring.Items
         }
 
         /// <summary>
-        /// Where the player aims a held piece through the door now, as the
-        /// shovel aims (<see cref="FireboxAim"/>, by the "How to aim"
-        /// setting), as a sample of <paramref name="kind"/> for the label,
-        /// the keypad, and the bed; false off a coal fire or with no aim.
-        /// Wood and rags aim whatever "Aim through the fire door" says: that
-        /// setting is the shovel's, and a piece laid always went where it
-        /// was aimed.
+        /// Where a piece laid now goes (#186): not aimed, onto the fire's wood,
+        /// else under the door (<see cref="FireModel.StarterZone()"/>).
         /// </summary>
-        internal bool TryAim(ItemUseTarget useTarget, GrabHandlerItem handle, DoorAimKind kind, out RealisticFirebox firebox, out DoorAimSample aim)
-        {
-            aim = default;
-            firebox = null;
-            var grabber = handle != null ? handle.GetGrabber() : null;
-            if (grabber == null || grabber.Cursor == null || !FireboxRegistry.TryGet(Car, out firebox)
-                || !FireboxAim.TryAim(grabber.Cursor.GetRay(), useTarget, Car, firebox, out var across, out var depth, out var box))
-                return false;
-            aim = new DoorAimSample(DoorAim.ZoneFor(across, depth), across, depth, kind, Time.time, Frame, box);
-            return true;
-        }
-
-        /// <summary>
-        /// The zone a piece of <paramref name="kind"/> laid now goes to: the
-        /// last aim its hover showed, as a shovelful takes the shovel's (the
-        /// use runs after the game's working animation); else where the
-        /// player aims now; else under the door.
-        /// </summary>
-        internal GrateZone AimedZone(ItemUseTarget useTarget, GrabHandlerItem handle, DoorAimKind kind)
-        {
-            if (FireboxRegistry.TryGet(Car, out var firebox) && firebox.HoverAim is DoorAimSample shown
-                && DoorAimRules.AimsLay(shown.Kind, kind, shown.AgeAt(Time.time), RealisticFirebox.AimHoldTime))
-                return shown.Zone;
-            return TryAim(useTarget, handle, kind, out _, out var aim) ? aim.Zone : GrateZone.UnderDoor;
-        }
+        internal GrateZone LayZone() =>
+            FireboxRegistry.TryGet(Car, out var firebox) ? firebox.Model.StarterZone() : FireModel.StarterHome;
 
         /// <summary>Lays the held item in (the place use). Host: at once; a client lets it go just inside the door, for the host to take.</summary>
         internal bool Place(StartingFuelItem item, GrateZone zone)
@@ -544,7 +516,7 @@ namespace RealisticFiring.Items
                 var model = coal.Model;
                 if (kind == StartingFuelKind.Wood && model.Parameters.MaxCoalCapacity - model.CoalMass - model.StarterMass < StarterFuel.PieceMass)
                     return null;
-                foreach (var z in ByDistance(model.StarterZone(zone)))
+                foreach (var z in ByDistance(model.StarterZone()))
                 {
                     if (kind == StartingFuelKind.Wood)
                     {
@@ -569,7 +541,7 @@ namespace RealisticFiring.Items
             if (FireboxRegistry.TryGet(car, out var coal))
             {
                 var model = coal.Model;
-                var at = model.StarterZone(zone);
+                var at = model.StarterZone();
                 if (oil <= 0f) FireController.Announce("A dry rag only burns away; oil it and light it first.");
                 else if (!lit) FireController.Announce("That rag isn't lit, so it does nothing: light the next one before it goes in.");
                 else if (model.StarterWood < StarterFuel.PieceMass * 0.5f) FireController.Announce("The rag has no wood to light yet: lay four or more pieces while it burns.");

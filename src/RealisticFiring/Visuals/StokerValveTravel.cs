@@ -62,6 +62,10 @@ namespace RealisticFiring.Visuals
             if (gate == null)
                 gate = rotary.gameObject.AddComponent<Patches.NotchScroll>();
             gate.Fine = new Core.FineScroll();
+            // As much drag shut to full as a handwheel's few turns (#191).
+            var feel = rotary.GetComponent<Patches.LeverFeel>() ?? rotary.gameObject.AddComponent<Patches.LeverFeel>();
+            feel.Sensitivity = () => Core.StokerValveFeel.Sensitivity();
+            feel.InWorld = false;
             rotary.gameObject.AddComponent<StokerValveTravel>();
         }
 

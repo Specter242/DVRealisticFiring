@@ -17,6 +17,12 @@ namespace RealisticChuffs.Core
         /// <summary>The pressure acting on the pistons, bar absolute.</summary>
         public float Chest;
 
+        /// <summary>Steam leaking from the cylinders after cut-off (<see cref="ExhaustState.Leak"/>).</summary>
+        public float Leak;
+
+        /// <summary>Steam blowing steadily past worn rings and valves, kg/s (<see cref="ExhaustState.Blow"/>).</summary>
+        public float Blow;
+
         public double Time;
     }
 
@@ -254,7 +260,7 @@ namespace RealisticChuffs.Core
                 synth.Crank += offBy;
             else
                 trim = Math.Max(-MostTrim * turns, Math.Min(MostTrim * turns, offBy / CatchTime));
-            return new ExhaustState { TurnsPerSecond = (float)(turns + trim), Cutoff = drive.Cutoff, Chest = drive.Chest };
+            return new ExhaustState { TurnsPerSecond = (float)(turns + trim), Cutoff = drive.Cutoff, Chest = drive.Chest, Leak = drive.Leak, Blow = drive.Blow };
         }
     }
 

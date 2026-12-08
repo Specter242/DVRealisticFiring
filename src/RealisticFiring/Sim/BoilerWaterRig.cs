@@ -42,6 +42,7 @@ namespace RealisticFiring.Sim
         private const string ThermalShockWearKey = "rfThermalShockWear";
         private const string ThermalShockEngineWearKey = "rfThermalShockEngineWear";
         private const string SuperheaterEngineWearKey = "rfSuperheaterEngineWear";
+        private const string CylinderBlowEngineWearKey = "rfCylinderBlowWear";
         private const string GlassChokeKey = "rfGlassChoke";
         private const string GlassColumnKey = "rfGlassColumn";
         private const string GlassBlowAgeKey = "rfGlassBlowAge";
@@ -129,6 +130,7 @@ namespace RealisticFiring.Sim
         private float foulingWear;
         private float thermalShockWear;
         private float superheaterWear;
+        private float blowWear;
         private float driftWear;
         private bool? mirroredThermalShockActive;
         private bool hasMirroredImpurities;
@@ -594,7 +596,11 @@ namespace RealisticFiring.Sim
             if (Net.IsClient)
                 return;
             if (engine != null && Car != null && delta > 0f)
-                driftWear += Drifting.Wear(engine.throttleControl.Value, engine.reverserControl.Value, Car.GetForwardSpeed(), Drift) * delta;
+            {
+                var drifting = Drifting.Wear(engine.throttleControl.Value, engine.reverserControl.Value, Car.GetForwardSpeed(), Drift) * delta;
+                driftWear += drifting;
+                StepBlow(drifting, delta);
+            }
             var train = damage != null ? damage.mechanicalPT : null;
             if (train == null)
                 return;
@@ -612,6 +618,10 @@ namespace RealisticFiring.Sim
                 ? Mathf.Min(1f, Superheater.EngineWearWeight * superheater.Model.Wear * sensitivity)
                 : 0f;
             ApplyTrackedWear(train, superheaterTarget, ref superheaterWear);
+            var blowTarget = EngineBlow.Enabled && engine != null && EngineBlow.TryGet(engine, out var blow)
+                ? Mathf.Min(1f, CylinderBlow.EngineWearWeight * blow.Model.Wear * sensitivity)
+                : 0f;
+            ApplyTrackedWear(train, blowTarget, ref blowWear);
             if (driftWear >= LeastWear)
             {
                 var driftCharge = driftWear * sensitivity;
@@ -621,6 +631,22 @@ namespace RealisticFiring.Sim
             }
             // Its own charges are not a repair.
             engineHealth = train.HealthPercentage;
+        }
+
+        // The rings' and valves' wear from this tick's working (CylinderBlow): the miles, the oil, drifting's harm,
+        // and what priming with the cocks shut added to the game's meter. Only where the mod's cylinders leak by it.
+        private void StepBlow(float drifting, float delta)
+        {
+            if (!EngineBlow.Enabled || !EngineCylinders.Leaky(engine))
+                return;
+            var blow = EngineBlow.Of(engine);
+            blow.Model.Step(new BlowInputs
+            {
+                Distance = Mathf.Abs(Car.GetForwardSpeed()) * delta,
+                Lubrication = engine.lubricationNormalized.Value,
+                DriftHarm = drifting,
+                PrimingHarm = blow.TakePriming(),
+            });
         }
 
         // A boiler made or loaded anew: its steel at its water's temperature, no steam in the water yet.
@@ -675,6 +701,12 @@ namespace RealisticFiring.Sim
                     superheaterWear *= 1f - share;
                     repairedBoiler = true;
                 }
+                // The rings and valves too, for the share repaired.
+                if (this.engine != null && EngineBlow.TryGet(this.engine, out var blow) && (blow.Model.Wear > 0f || blowWear > 0f))
+                {
+                    blow.Model.Repair(share);
+                    blowWear *= 1f - share;
+                }
                 if (repairedBoiler && share > 0.99f)
                     Log("engine repaired: boiler tubes, scale, and superheater elements restored");
             }
@@ -711,11 +743,12 @@ namespace RealisticFiring.Sim
             var train = damage != null ? damage.mechanicalPT : null;
             if (train != null && !Net.IsClient)
             {
-                var refund = Mathf.Max(0f, thermalShockWear) + Mathf.Max(0f, superheaterWear);
+                var refund = Mathf.Max(0f, thermalShockWear) + Mathf.Max(0f, superheaterWear) + Mathf.Max(0f, blowWear);
                 if (refund >= LeastWear)
                     train.RepairDamage(train.fullHitPoints * refund);
                 thermalShockWear = 0f;
                 superheaterWear = 0f;
+                blowWear = 0f;
                 engineHealth = train.HealthPercentage;
             }
             Log($"{why}: the boiler renewed" + (Plug != null ? " with a new fusible plug" : ""));
@@ -1011,6 +1044,8 @@ namespace RealisticFiring.Sim
             }
             if (superheaterWear != 0f)
                 data.SetFloat(SuperheaterEngineWearKey, superheaterWear);
+            if (blowWear != 0f)
+                data.SetFloat(CylinderBlowEngineWearKey, blowWear);
             if (GlassChoke.Choke > 0f || GlassChoke.TimeSinceBlowThrough > 0f)
             {
                 data.SetFloat(GlassChokeKey, GlassChoke.Choke);
@@ -1047,6 +1082,7 @@ namespace RealisticFiring.Sim
             ThermalShock.SetEnabled(ThermalShockActive);
             thermalShockWear = Mathf.Clamp01(data.GetFloat(ThermalShockEngineWearKey) ?? 0f);
             superheaterWear = Mathf.Clamp01(data.GetFloat(SuperheaterEngineWearKey) ?? 0f);
+            blowWear = Mathf.Clamp01(data.GetFloat(CylinderBlowEngineWearKey) ?? 0f);
             pendingTubeLeak = 0f;
             TubeLeakRate = 0f;
             var choke = data.GetFloat(GlassChokeKey);

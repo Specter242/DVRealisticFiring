@@ -546,6 +546,17 @@ namespace RealisticFiring
                     Label = "Steam used",
                     Value = condensing >= 0.01f ? $"{engine.exhaustFlowReadOut.Value:F2} kg/s · {P0(condensing)} condensing" : $"{engine.exhaustFlowReadOut.Value:F2} kg/s",
                 });
+                // The open cocks' steam to the air, and worn rings and valves blowing to the chimney (#163).
+                if (cylinders.Leaks.CockRate > 0f && engine.cylinderCockControl.Value > 0f)
+                    c.Rows.Add(new Row { Label = "Cylinder cocks", Value = $"open · {cylinders.Leaks.CockRate:F2} kg/s to the air" });
+                var blow = EngineBlow.EffectiveOf(engine);
+                if (blow >= 0.01f)
+                    c.Rows.Add(new Row
+                    {
+                        Label = "Rings & valves",
+                        Value = $"{P0(blow)} worn · blowing {cylinders.SteadyBlow:F2} kg/s",
+                        Level = blow >= 0.6f ? AdviceLevel.Act : blow >= 0.25f ? AdviceLevel.Watch : (AdviceLevel?)null,
+                    });
             }
             else
                 c.Rows.Add(new Row { Label = "Cylinders", Value = "the engine's own" });

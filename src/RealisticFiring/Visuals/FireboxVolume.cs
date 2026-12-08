@@ -255,9 +255,7 @@ namespace RealisticFiring.Visuals
                 upHole.w -= hole.Foot;
                 var plane = toCar.GetRow(2);
                 plane.w -= hole.Plane;
-                material.SetVector(HoleAcrossId, acrossHole / hole.Width);
-                material.SetVector(HoleUpId, upHole / hole.Height);
-                material.SetVector(HolePlaneId, plane);
+                FitHole(acrossHole / hole.Width, upHole / hole.Height, plane);
             }
 
             InitAirflow();
@@ -491,6 +489,7 @@ namespace RealisticFiring.Visuals
         private void OnDestroy()
         {
             FireboxOffscreen.Remove(this);
+            ForgetHole();
             if (flames != null)
                 flames.VolumeDraws = false;
             if (box != null)

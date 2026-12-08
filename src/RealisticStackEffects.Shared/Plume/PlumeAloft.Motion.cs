@@ -112,7 +112,7 @@ namespace RealisticStackEffects
                     : Drawn(steamAtLip, smokeAtLip,
                         particle.startSize, 1f, (particle.velocity - air.Train).magnitude, AsSteam(smokeAtLip), parcel.Rate);
                 if (whole > 1e-4f)
-                    color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / whole));
+                    color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / whole), parcel.Mix, age, air.UnmixTime));
                 if (onTurn)
                     stats.InStack++;
             }
@@ -214,7 +214,12 @@ namespace RealisticStackEffects
                 var plumeShown = PlumeRise.OpacityAt(depth, dilution);
                 shown = plumeShown;
                 if (depth > 1e-4f)
-                    color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth));
+                    color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
+#if !PUBLIC_RELEASE
+                if (depth > 1e-4f)
+                    UnmixProbe.Note(parcel.Mix, steam / depth, PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth),
+                        PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
+#endif
                 var narrow = JetNarrowing((particle.velocity - still).magnitude);
                 var fill = Mathf.Lerp(air.FillWidth, air.SmokeFillWidth, asSteam);
                 var steamHere = PlumeRise.OpacityAt(steam, dilution);

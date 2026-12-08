@@ -250,11 +250,19 @@ namespace RealisticChuffs.Core
         /// <summary>The steam chest's pressure at admission, bar absolute.</summary>
         public float Chest;
 
+        /// <summary>Steam leaking from the cylinders after cut-off (<see cref="CylinderCycle.Leak"/>): less at each release.</summary>
+        public float Leak;
+
+        /// <summary>Steam blowing past worn rings and valves to the blast pipe, steadily, kg/s (Realistic Firing's CylinderLeaks.SteadyBlow).</summary>
+        public float Blow;
+
         public static ExhaustState Lerp(ExhaustState a, ExhaustState b, float t) => new ExhaustState
         {
             TurnsPerSecond = a.TurnsPerSecond + (b.TurnsPerSecond - a.TurnsPerSecond) * t,
             Cutoff = a.Cutoff + (b.Cutoff - a.Cutoff) * t,
             Chest = a.Chest + (b.Chest - a.Chest) * t,
+            Leak = a.Leak + (b.Leak - a.Leak) * t,
+            Blow = a.Blow + (b.Blow - a.Blow) * t,
         };
     }
 
@@ -510,16 +518,18 @@ namespace RealisticChuffs.Core
             }
 
             // The port and the blast nozzle are two orifices in series: the blast pipe stands at the pressure where
-            // what the ports pass is what the nozzle passes. Found by halving.
-            if (open == 0)
+            // what the ports pass, and any steady blow past worn rings and valves, is what the nozzle passes. Found
+            // by halving.
+            var blow = float.IsNaN(state.Blow) ? 0.0 : Math.Max(0.0, state.Blow);
+            if (open == 0 && blow <= 0.0)
                 blastPipe = backPa;
             else
             {
-                double lo = backPa, hi = highest;
+                double lo = backPa, hi = Math.Max(highest, Math.Max(1.01f, state.Chest) * Atmosphere);
                 for (var i = 0; i < 12; i++)
                 {
                     var mid = 0.5 * (lo + hi);
-                    if (PortFlow(mid) > NozzleFlow(mid, backPa, out _))
+                    if (PortFlow(mid) + blow > NozzleFlow(mid, backPa, out _))
                         lo = mid;
                     else
                         hi = mid;
@@ -527,7 +537,7 @@ namespace RealisticChuffs.Core
                 blastPipe = 0.5 * (lo + hi);
             }
 
-            var total = 0.0;
+            var total = blow;
             foreach (var face in faces)
             {
                 if (!face.Open || !face.Counted)
@@ -679,7 +689,7 @@ namespace RealisticChuffs.Core
                 beatColor[i] = tuning.BandVariation * TextureGaussian();
             var exponent = spec.Superheated ? 1.3 : 1.135;
             var chest = Supplied(state);
-            var cycle = new CylinderCycle(events, spec.Clearance, (float)exponent, chest, 1f);
+            var cycle = new CylinderCycle(events, spec.Clearance, (float)exponent, chest, 1f, float.IsNaN(state.Leak) ? 0f : state.Leak);
             drift = 0.85 * drift + 0.15 * Gaussian();
             var vary = Math.Exp(tuning.BeatVariation * Gaussian() + tuning.Drift * drift * 2.5);
             var pressure = Math.Max(1.0, cycle.ReleasePressure * vary) * Atmosphere;

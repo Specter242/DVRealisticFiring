@@ -227,6 +227,7 @@ namespace RealisticStackEffects
                     SurgeBulge = Look.SurgeBulge,
                     SurgeFocus = Look.SurgeFocus,
                     SurgeRoll = Look.SurgeRoll,
+                    UnmixTime = Look.UnmixTime,
                     Waves = surgeWaves,
                     WaveCount = surgeWaveCount,
                     Spread = tuning.TrailSpread,

@@ -42,7 +42,6 @@ namespace RealisticFiring.Visuals
  internal sealed class JetsHiss : MonoBehaviour
     {
         private const string ClipName = "SteamRelease_01";
-        private const float Loudest = 0.35f;
 
         private RealisticFirebox firebox;
         private AudioSource source;
@@ -74,7 +73,7 @@ namespace RealisticFiring.Visuals
             if (source == null || firebox == null)
                 return;
             var share = Mathf.Clamp01(firebox.Model.JetSteamFlow / full);
-            var volume = Loudest * Mathf.Sqrt(share) * Mathf.Max(0f, Main.Settings.SteamVentVolume);
+            var volume = Core.JetsHissLevel.Volume(share) * Mathf.Max(0f, Main.Settings.SteamVentVolume);
             source.volume = volume;
             source.pitch = 1.1f + 0.2f * share;
             if (volume > 0.005f && !source.isPlaying)

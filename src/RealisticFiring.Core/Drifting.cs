@@ -218,6 +218,29 @@ namespace RealisticFiring.Core
             return -drag;
         }
 
+        /// <summary>
+        /// How long the steam chest gauge's needle takes to follow the
+        /// drifting chests, s (inferred: a gauge on a small pipe from the
+        /// chest, with its siphon, settles in about a second).
+        /// </summary>
+        public const float GaugeLag = 0.5f;
+
+ public static float GaugeChest(DriftState state, float chest)
+        {
+            var steam = float.IsNaN(chest) || float.IsInfinity(chest) ? 1f : Math.Max(1f, chest);
+            return state.Drifting ? Math.Max(steam, state.Chest) : steam;
+        }
+
+        /// <summary>The needle <paramref name="needle"/> eased toward <paramref name="target"/> over <paramref name="seconds"/> (<see cref="GaugeLag"/>).</summary>
+        public static float Needle(float needle, float target, float seconds)
+        {
+            if (float.IsNaN(needle) || float.IsInfinity(needle))
+                return target;
+            if (!(seconds > 0f) || float.IsInfinity(seconds))
+                return needle;
+            return target + (needle - target) * (float)Math.Exp(-seconds / GaugeLag);
+        }
+
         /// <summary>The mean piston speed of a <paramref name="stroke"/> m stroke at <paramref name="turnsPerSecond"/>, m/s.</summary>
         public static float PistonSpeed(float stroke, float turnsPerSecond) =>
             float.IsNaN(turnsPerSecond) ? 0f : 2f * Math.Max(0f, stroke) * Math.Abs(turnsPerSecond);

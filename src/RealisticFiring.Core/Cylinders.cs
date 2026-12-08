@@ -171,8 +171,8 @@ namespace RealisticFiring.Core
         }
 
         /// <summary>The indicator diagram at this tick's events for <paramref name="admission"/> bar.</summary>
-        public CylinderCycle Cycle(float admission) =>
-            new CylinderCycle(Events, Spec.Clearance, Exponent, admission, BackPressure);
+        public CylinderCycle Cycle(float admission, float leak = 0f) =>
+            new CylinderCycle(Events, Spec.Clearance, Exponent, admission, BackPressure, leak);
 
         /// <summary>
         /// Steam a stroke admits from the steam chest (its pressure, steam, and

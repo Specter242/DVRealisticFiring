@@ -325,9 +325,35 @@ namespace RealisticStackEffects
             {
                 // The plume knows the particle by its seed: how much is smoke.
                 emit.randomSeed = (uint)Random.Range(int.MinValue, int.MaxValue);
-                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud, surge, radial, streamKeep);
+                plume.Expect(emit.randomSeed, color, emit.startSize, smokeShare, smokeShare > 0f ? smokeColor : color, cloud, surge, radial, streamKeep,
+                    UnmixedPlace(transform, disk, system.shape.radius, emit.randomSeed));
             }
             system.Emit(emit, 1);
+        }
+
+        // #189: the air past the stack and how far its exhaust leaves
+        // unmixed (PlumeModel.UnmixGate) this frame, set by the plume before
+        // it emits.
+        private static Vector3 unmixPast;
+        private static float unmixGate;
+
+        // #189: how much more smoke than steam a particle leaving at
+        // <paramref name="disk"/> across the lip carries, -1 to 1, about zero
+        // over a beat: the core and the downwind side smokier, the rim and
+        // the windward side steamier, and chance; split toward one or the
+        // other (the square root), so the two show side by side rather than
+        // as one grey. 0 unless a smoky fire is worked hard.
+        private static float UnmixedPlace(Transform stack, Vector2 disk, float radius, uint seed)
+        {
+            if (!(unmixGate > 1e-3f) || !(radius > 1e-4f))
+                return 0f;
+            var r = disk / radius;
+            var core = 1f - 2f * Mathf.Min(1f, r.sqrMagnitude);
+            var past = new Vector2(Vector3.Dot(unmixPast, stack.right), Vector3.Dot(unmixPast, stack.forward));
+            var side = past.sqrMagnitude > 0.09f ? Vector2.Dot(r, past.normalized) : 0f;
+            var chance = PlumeParcels.SootVariation(seed ^ 0x5bd1e995u);
+            var m = Mathf.Clamp(Look.UnmixCore * core + Look.UnmixSide * side + Look.UnmixRandom * chance, -1f, 1f);
+            return unmixGate * Mathf.Sign(m) * Mathf.Sqrt(Mathf.Abs(m));
         }
 
         private static Color ToColor(PlumeColor c) => new Color(c.R, c.G, c.B, c.A);

@@ -230,6 +230,12 @@ namespace RealisticFiring
         [Draw("Realistic cylinders", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.")]
         public bool RealisticCylinders = true;
 
+        [Draw("Cylinder wear (blows)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Running short of oil, drifting hooked up, and priming with the cocks shut wear\n" +
+            "the piston rings and valves: the engine blows steam past them, costing power\n" +
+            "and coal. Repaired at a service station. Needs realistic cylinders.")]
+        public bool CylinderWear = true;
+
         [Draw("Unlisted steam locomotives (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Also put the injectors, boiler water, superheater, and cylinders on steam\n" +
             "locomotives this mod does not list. Unchecked on them: they may steam or feed\n" +

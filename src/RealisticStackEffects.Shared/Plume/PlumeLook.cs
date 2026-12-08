@@ -294,6 +294,11 @@ namespace RealisticStackEffects
         // The beats' puffs and what leaves between them as one mixture
         // (PlumeModel.AsOne); 0 for each its own, as until 2026-11-12.
         public float OneExhaust = 1f;
+        public float Unmixed = 1f;
+        public float UnmixCore = 0.35f;
+        public float UnmixSide = 0.8f;
+        public float UnmixRandom = 0.35f;
+        public float UnmixTime = 7f;
         // Development comparison with the old, mismatched steam priorities
         // (0: the game's own steam keeps its sorting orders, and the engine's
         // steam the mod draws is all drawn over the plume).
@@ -479,8 +484,7 @@ namespace RealisticStackEffects
         /// <summary>The distance over which <see cref="StreamRetireFrom"/>'s surplus goes, m; 0 keeps them all.</summary>
         public float StreamRetireOver = 6f;
 
-        /// <summary>The heat shimmer's bend at its strongest, a share of the view (0.006 until 2026-10-17, too faint to see).</summary>
-        public float ShimmerStrength = 0.02f;
+ public float ShimmerStrength = 0.026f;
 
  public float ShimmerSize = 0.75f;
 

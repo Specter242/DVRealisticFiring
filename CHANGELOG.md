@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.31.2 (2026-12-07)
+
+**Multiplayer: everyone in a session needs 1.31.2.**
+
+- Open cylinder cocks now vent steam from every stroke: a start with the
+  cocks open takes more steam, and its beats are a little softer.
+- New setting, "Cylinder wear (blows)" (on by default): running short of
+  oil, drifting with the reverser hooked up, or priming with the cocks
+  shut wears the piston rings and valves. A worn engine blows steam past
+  them, a steady hiss between the beats that costs power and coal, until
+  a service station repairs it.
+- The automatic fire door works on air from the main reservoir: with no
+  air it doesn't open, and on low air it swings slower.
+- Firewood and rags go onto one pile in the firebox, not into the zone
+  you aim at.
+- Loose firewood and rags left lying no longer go to the Lost & Found,
+  as the supply crates already don't.
+- On the S282 and S060, the steam chest gauge shows the drifting
+  pressure while the engine drifts.
+- The stoker engine's valve takes more mouse travel from shut to full, so
+  each 1 % step is easier to set.
+- The over-fire jets hiss more quietly, much more so when just cracked
+  open.
+- Fixed the fire stopping in hard edges left and right, with bare coal
+  beyond, when looking into the firebox with your head right at the open
+  fire door (Hudson, S282).
+- S282: small steam leaks around the engine: the air pump's packing, with
+  a puff each stroke, a cold pump's drain, and the turret's valve stems.
+  They show most in cold weather.
+- When a smoky fire is worked hard, the stack shows white steam beside
+  its dark smoke before they mix.
+- The heat shimmer over the stack is a little stronger, and it stays with
+  a light haze or a steamy stack; only thick, billowing smoke hides it.
+
 ## 1.31.1 (2026-12-06)
 
 - Aiming the shovel at the keypad: the open fire door no longer blocks the

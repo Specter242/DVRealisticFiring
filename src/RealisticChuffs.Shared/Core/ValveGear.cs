@@ -140,13 +140,14 @@ namespace RealisticChuffs.Core
     /// </summary>
     public readonly struct CylinderCycle
     {
-        public CylinderCycle(ValveEvents events, float clearance, float exponent, float admission, float back)
+        public CylinderCycle(ValveEvents events, float clearance, float exponent, float admission, float back, float leak = 0f)
         {
             Events = events;
             Clearance = clearance;
             Exponent = exponent;
             Admission = admission;
             Back = back;
+            Leak = leak > 0f && !float.IsInfinity(leak) ? leak : 0f;
         }
 
         public ValveEvents Events { get; }
@@ -155,8 +156,17 @@ namespace RealisticChuffs.Core
         public float Admission { get; }
         public float Back { get; }
 
+        /// <summary>
+        /// Steam leaking out of the working face from cut-off to release (open cylinder cocks, blowing rings and
+        /// valves), as Realistic Firing's CylinderLeaks.Leak gives it: none at 0.
+        /// </summary>
+        public float Leak { get; }
+
         /// <summary>The pressure in the cylinder as the exhaust opens: what each beat carries up the stack.</summary>
         public float ReleasePressure => Expanded(Events.Release);
+
+        /// <summary>Of the steam in the cylinder at cut-off, the share still in it at release; the rest leaked.</summary>
+        public float Retained => Kept(Events.Release);
 
         /// <summary>Pressure on the working face at <paramref name="s"/> of its stroke.</summary>
         public float Working(float s)
@@ -190,15 +200,57 @@ namespace RealisticChuffs.Core
                 var cl = Clearance;
                 var n = Exponent;
                 var working = Admission * c
-                              + Admission * Math.Pow(c + cl, n) * Integral(c, r)
+                              + (Leak > 0f ? LeakyExpansion() : Admission * Math.Pow(c + cl, n) * Integral(c, r))
                               + (ReleasePressure + Back) / 2.0 * (1.0 - r);
                 var returning = Back * (1.0 - k) + Back * Math.Pow(k + cl, n) * Integral(0f, k);
                 return (float)(working - returning);
             }
         }
 
-        private float Expanded(float s) =>
-            Admission * (float)Math.Pow((Events.Cutoff + Clearance) / (s + Clearance), Exponent);
+        // The remaining steam expands as p·ρⁿ: its density falls with the volume and with what has leaked.
+        private float Expanded(float s)
+        {
+            var expanded = Admission * Math.Pow((Events.Cutoff + Clearance) / (s + Clearance), Exponent);
+            return (float)(Leak > 0f ? expanded * Math.Pow(Kept(s), Exponent) : expanded);
+        }
+
+        // The share of cut-off's steam left at s. A leak through an opening passes steam in proportion to the
+        // cylinder's density (choked), so the steam falls as dm/m = −k dt/V; over the crank's angle θ, with the
+        // piston at (1 − cos θ)/2, that is −Leak·∫ dθ/((1 − cos θ)/2 + clearance), in closed form.
+        private float Kept(float s)
+        {
+            if (!(Leak > 0f) || s <= Events.Cutoff)
+                return 1f;
+            return (float)Math.Exp(-Leak * (Spread(Angle(s)) - Spread(Angle(Events.Cutoff))));
+        }
+
+        private static double Angle(float s) => Math.Acos(Math.Max(-1.0, Math.Min(1.0, 1.0 - 2.0 * s)));
+
+        // ∫ dθ/(a − b cos θ) from 0, a = ½ + clearance, b = ½: 2/√(a² − b²) · atan(√((a + b)/(a − b)) tan(θ/2)).
+        private double Spread(double theta)
+        {
+            var a = 0.5 + Math.Max(1e-3, Clearance);
+            const double b = 0.5;
+            var root = Math.Sqrt(a * a - b * b);
+            var half = theta / 2.0;
+            var atan = half >= Math.PI / 2.0 - 1e-9 ? Math.PI / 2.0 : Math.Atan(Math.Sqrt((a + b) / (a - b)) * Math.Tan(half));
+            return 2.0 / root * atan;
+        }
+
+        // The working face's pressure integrated from cut-off to release with the leak, bar over the stroke's share.
+        private double LeakyExpansion()
+        {
+            const int steps = 32;
+            var c = Events.Cutoff;
+            var r = Events.Release;
+            if (!(r > c))
+                return 0.0;
+            var h = (r - c) / steps;
+            var sum = (double)Expanded(c) + Expanded(r);
+            for (var i = 1; i < steps; i++)
+                sum += (i % 2 == 1 ? 4.0 : 2.0) * Expanded(c + i * h);
+            return sum * h / 3.0;
+        }
 
         // ∫ (s + clearance)^-n ds from a to b.
         private double Integral(float a, float b)

@@ -146,6 +146,8 @@ namespace RealisticFiring
 #endif
             try { Visuals.EngineSteam.Update(); }
             catch (System.Exception e) { Faults.Report("the engine's steam", null, e); }
+            try { Visuals.EngineLeaks.Update(); }
+            catch (System.Exception e) { Faults.Report("the leaks around the engine", null, e); }
             try { Visuals.DriftSounds.Scan(); }
             catch (System.Exception e) { Faults.Report("the drifting fittings' sounds", null, e); }
             try { Shed.ShedStands.Update(); }

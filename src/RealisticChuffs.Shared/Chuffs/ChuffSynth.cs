@@ -169,12 +169,15 @@ namespace RealisticChuffs
             var crank = engine.crankRotationReadOut != null ? engine.crankRotationReadOut.Value : 0f;
             if (float.IsNaN(crank) || float.IsInfinity(crank))
                 crank = 0f;
+            var host = ChuffHost.Current;
             voice.Post(new ExhaustDrive
             {
                 Crank = crank,
                 TurnsPerSecond = turns,
                 Cutoff = ChuffHost.Current != null ? ChuffHost.Current.Cutoff(engine) : StockCutoff(engine),
                 Chest = Chest(),
+                Leak = host != null ? host.Leak(engine) : 0f,
+                Blow = host != null ? host.Blow(engine) : 0f,
                 Time = crankClock.Stamp(crank, turns, AudioSettings.dspTime),
             });
             var listener = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera.transform : null;

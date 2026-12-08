@@ -66,13 +66,13 @@ namespace RealisticFiring.Items
     }
 
     /// <summary>
-    /// Keeps a stashed crate or tin (<see cref="StartingFuelItem.Stashed"/>)
+    /// Keeps a stashed crate, tin, or piece (<see cref="StartingFuelItem.Stashed"/>)
     /// where it is when the game sweeps the world's items to the Lost &amp;
     /// Found: its summon buttons there, from home and vehicles too
     /// (<c>LostAndFoundItemsSummoner</c>), and a fast travel's sweep (which
     /// already passes items aboard cars). The sweep passes items that are
     /// nobody's, so a stashed one reads as nobody's for its length. Then any
-    /// crate or tin it did take, one lying loose, is cleared away at once
+    /// crate, tin, or piece it did take, one lying loose, is cleared away at once
     /// (<see cref="SupplyLitter.ClearLostAndFound"/>).
     /// </summary>
     [HarmonyPatch(typeof(StorageController), nameof(StorageController.MoveItemsFromWorldToLostAndFound))]
@@ -86,7 +86,7 @@ namespace RealisticFiring.Items
             foreach (var item in items)
             {
                 var fuel = item != null ? item.GetComponent<StartingFuelItem>() : null;
-                if (fuel == null || !FireStartingItems.IsContainer(fuel.Kind) || !fuel.Stashed) continue;
+                if (fuel == null || !fuel.Stashed) continue;
                 var spec = item.InventorySpecs;
                 if (spec == null || !spec.BelongsToPlayer) continue;
                 spec.BelongsToPlayer = false;

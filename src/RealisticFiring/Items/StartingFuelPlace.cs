@@ -7,16 +7,7 @@ using UnityEngine;
 
 namespace RealisticFiring.Items
 {
-    /// <summary>
-    /// Laying a held piece of wood or rag through the open fire door, as the
-    /// stock shovel lays its coal: aim at the firehole and use. The held item
-    /// moves in to the door (the game's working animation), then goes onto
-    /// the grate at the zone aimed at. The hover records the aim as the
-    /// shovel's does, as a lay (<see cref="DoorAimKind"/>), so the label, the
-    /// keypad, and the zone on the bed show it, and no coal follows it.
-    /// Throwing stays for anyone who prefers it, and for VR.
-    /// </summary>
-    internal sealed class StartingFuelPlace : MonoBehaviour, IItemUseAnimated, IItemUse, IInteractionPointProvider
+ internal sealed class StartingFuelPlace : MonoBehaviour, IItemUseAnimated, IItemUse, IInteractionPointProvider
     {
         internal const string TipName = "[rf place point]";
         private StartingFuelItem fuel;
@@ -37,8 +28,6 @@ namespace RealisticFiring.Items
 
         private bool Stove(ItemUseTarget target, out Visuals.CabooseStoveTarget stove) =>
             Visuals.CabooseStoveTarget.ForTarget(target, out stove);
-
-        private DoorAimKind AimKind => fuel.Kind == StartingFuelKind.Rag ? DoorAimKind.LayRag : DoorAimKind.LayWood;
 
         // The game's grab handler, once it has made the item's.
         private GrabHandlerItem Handle => handle != null ? handle : handle = GetComponent<GrabHandlerItem>();
@@ -61,7 +50,6 @@ namespace RealisticFiring.Items
             if (fuel == null) return false;
             if (Firebox(target, out var intake))
             {
-                if (intake.TryAim(target, Handle, AimKind, out var firebox, out var aim)) firebox.NoteAim(aim);
                 var text = !intake.DoorOpenFor(false) ? intake.OilBurner ? "Open the peephole to put it in" : "Open the fire door wider to lay it in"
                     : !intake.CanTake(fuel) ? intake.RefusalFor(fuel)
                     : fuel.Kind == StartingFuelKind.Wood ? "Lay the wood on the grate" : fuel.Rag.Lit ? "Lay the burning rag in" : fuel.Rag.Oil > 0f ? "The rag isn't lit: light it first, or it does nothing" : "Put the rag in";
@@ -84,8 +72,7 @@ namespace RealisticFiring.Items
             if (!IsUseCompatible(target)) return false;
             if (Firebox(target, out var intake))
             {
-                var zone = intake.AimedZone(target, Handle, AimKind);
-                return intake.Place(fuel, zone);
+                return intake.Place(fuel, intake.LayZone());
             }
             if (Stove(target, out var stove))
                 return stove.Place(fuel);

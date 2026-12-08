@@ -362,7 +362,9 @@ namespace RealisticStackEffects.Core.Tests;
     public void AWorkingEnginesClearStackShimmersInDryAir()
     {
         Assert.True(PlumeModel.Shimmer(Tuning, Working(5f, 0f)) > 0.5f);
-        Assert.True(PlumeModel.Shimmer(Tuning, Working(5f, 1f)) < 0.3f);
+        // A steamy working stack still shimmers (#194); the hardest white beats hide it.
+        Assert.True(PlumeModel.Shimmer(Tuning, Working(3f, 1f)) > 0.6f);
+        Assert.True(PlumeModel.Shimmer(Tuning, Working(8f, 1f)) < 0.3f);
     }
 
     [Fact]

@@ -63,6 +63,19 @@ namespace RealisticFiring.Visuals
             return ChuffSynth.PortChest(engine, isClient);
         }
 
+        public float Leak(ReciprocatingSteamEngine engine) => Leaking(engine, out var cylinders) ? cylinders.Leaks.Leak : 0f;
+
+        public float Blow(ReciprocatingSteamEngine engine) => Leaking(engine, out var cylinders) ? cylinders.SteadyBlow : 0f;
+
+        // Whether the mod's cylinders have worked this engine's tick out (the host's, or from its ports on a guest):
+        // then the leaks after cut-off and the steady blow are theirs.
+        private static bool Leaking(ReciprocatingSteamEngine engine, out EngineCylinders cylinders)
+        {
+            cylinders = EngineCylinders.Of(engine);
+            return engine != null && cylinders != null && engine.GetType() == typeof(ReciprocatingSteamEngine)
+                   && EngineCylinders.Works(engine) && (!Net.IsClient || cylinders.FollowsHost);
+        }
+
         public float Cutoff(ReciprocatingSteamEngine engine) => EngineDrift.Cutoff(engine);
 
         // The panting of a drifting engine: as hard as its cylinders pump (the drifting drag's mean pressure).

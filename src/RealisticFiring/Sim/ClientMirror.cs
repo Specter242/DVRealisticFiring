@@ -13,7 +13,7 @@ namespace RealisticFiring.Sim
         // to older readers (tag 255, length 65535), so they drop this packet
         // before interpreting any changed struct fields.
         internal const int HeaderSize = 11;
-        private static readonly ulong LayoutHash = HashLayout("sections-v15-fouling-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
+        private static readonly ulong LayoutHash = HashLayout("sections-v16-fouling-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman-blow" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
             + Codec<InjectorFlow>.Layout + Codec<FeedPumpFlow>.Layout + Codec<BoosterFlow>.Layout + Codec<OilFireState>.Layout
             + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout + Codec<FiremanState>.Layout);
         internal static string LayoutSignature => LayoutHash.ToString("x16");
@@ -36,6 +36,7 @@ namespace RealisticFiring.Sim
         private const byte Fittings = 9;
         private const byte Superheater = 10;
         private const byte CabooseStove = 11;
+        private const byte Blow = 12;
 
         /// <summary>
         /// Every car with something of the mod's to mirror: each part that
@@ -55,6 +56,14 @@ namespace RealisticFiring.Sim
 
         /// <summary>On the host: the car's state for clients; null with nothing to send.</summary>
         public static byte[] Capture(TrainCar car) => Capture(car, out _);
+
+        // The car's steam engine's rings and valves, for a steam engine the mod's cylinders work.
+        private static EngineBlow BlowOf(TrainCar car)
+        {
+            var flow = car != null && car.SimController != null ? car.SimController.SimulationFlow : null;
+            var engine = flow != null ? flow.OrderedSimComps.OfType<LocoSim.Implementations.ReciprocatingSteamEngine>().FirstOrDefault() : null;
+            return EngineCylinders.Works(engine) ? EngineBlow.Of(engine) : null;
+        }
 
         /// <summary>
         /// On the host: the car's state for clients; null with nothing to send.
@@ -76,20 +85,20 @@ namespace RealisticFiring.Sim
                 : (UpgradeMask?)null;
             return Capture(firebox, rig, water, booster, oil, throttle,
                 FiremanRig.TryGet(car, out var fireman) ? fireman.Fireman : null,
-                stove, out reliable, superheater, carFittings, (ushort)Upgrades.Fittings.Version, fireman?.Held);
+                stove, out reliable, superheater, carFittings, (ushort)Upgrades.Fittings.Version, fireman?.Held, BlowOf(car));
         }
 
         internal static byte[] Capture(RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water, RealisticBooster booster, RealisticOilFirebox oil,
             EngineSteamPath throttle, AutoFiremanBase fireman, CabooseStoveRig stove, out bool reliable,
             EngineSuperheater superheater = null, UpgradeMask? carFittings = null, ushort fittingsVersion = 0,
-            IReadOnlyList<(string Name, float Left)> held = null)
+            IReadOnlyList<(string Name, float Left)> held = null, EngineBlow blow = null)
         {
             var mirrorStove = stove != null && stove.ShouldMirror;
             reliable = mirrorStove && stove.NeedsReliableMirror;
             var data = Capture(firebox, rig, water, booster, oil, throttle, fireman, superheater, carFittings, fittingsVersion,
                 stove: mirrorStove ? stove.Model : null,
                 fallbackDoorOpen: mirrorStove && stove.FallbackDoorOpen,
-                includeColdStove: mirrorStove, held: held);
+                includeColdStove: mirrorStove, held: held, blow: blow);
             if (mirrorStove && data != null)
                 stove.MarkMirrorSent();
             if (data == null)
@@ -120,7 +129,8 @@ namespace RealisticFiring.Sim
                 },
                 stove: stove != null ? stove.Model : null,
                 setFallbackDoor: stove != null ? (Action<bool>)(open => stove.FallbackDoorOpen = open) : null,
-                onHeld: fireman != null ? (Action<IReadOnlyList<(string Name, float Left)>>)fireman.MirrorHeld : null);
+                onHeld: fireman != null ? (Action<IReadOnlyList<(string Name, float Left)>>)fireman.MirrorHeld : null,
+                blow: BlowOf(car));
         }
 
         /// <summary>The state of these parts (any may be null); null with nothing to send.</summary>
@@ -128,7 +138,7 @@ namespace RealisticFiring.Sim
             EngineSteamPath throttle = null, AutoFiremanBase fireman = null, EngineSuperheater superheater = null,
             UpgradeMask? carFittings = null, ushort fittingsVersion = 0,
             CabooseStoveModel stove = null, bool fallbackDoorOpen = false, bool includeColdStove = false,
-            IReadOnlyList<(string Name, float Left)> held = null)
+            IReadOnlyList<(string Name, float Left)> held = null, EngineBlow blow = null)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
@@ -258,6 +268,9 @@ namespace RealisticFiring.Sim
                         w.Write(model.Overheating);
                         w.Write(model.ApproachingOverheat);
                     });
+                // The rings' and valves' wear as the cylinders leak by it: none with the host's setting off.
+                if (blow != null)
+                    Section(writer, Blow, w => w.Write(blow.Effective));
                 if (stove != null && (includeColdStove || stove.HasActiveState || stove.DoorOpening > 0.01f || fallbackDoorOpen))
                     Section(writer, CabooseStove, w =>
                     {
@@ -276,7 +289,7 @@ namespace RealisticFiring.Sim
             RealisticOilFirebox oil, string carName = null, EngineSteamPath throttle = null, AutoFiremanBase fireman = null,
             EngineSuperheater superheater = null, Action<UpgradeMask, ushort> onFittings = null,
             CabooseStoveModel stove = null, Action<bool> setFallbackDoor = null,
-            Action<IReadOnlyList<(string Name, float Left)>> onHeld = null)
+            Action<IReadOnlyList<(string Name, float Left)>> onHeld = null, EngineBlow blow = null)
         {
             if (data == null || data.Length < HeaderSize || data[0] != 255 || data[1] != 255 || data[2] != 255)
                 return;
@@ -308,7 +321,7 @@ namespace RealisticFiring.Sim
                 try
                 {
                     using (var reader = new BinaryReader(new MemoryStream(data, at, length, writable: false)))
-                        ApplySection(tag, reader, firebox, rig, water, booster, oil, throttle, fireman, superheater, onFittings, stove, setFallbackDoor, onHeld);
+                        ApplySection(tag, reader, firebox, rig, water, booster, oil, throttle, fireman, superheater, onFittings, stove, setFallbackDoor, onHeld, blow);
                 }
                 catch (Exception e) when (e is EndOfStreamException || e is IOException || e is InvalidDataException || e is FormatException)
                 {
@@ -331,10 +344,14 @@ namespace RealisticFiring.Sim
         private static void ApplySection(byte tag, BinaryReader r, RealisticFirebox firebox, InjectorRig rig, BoilerWaterRig water,
             RealisticBooster booster, RealisticOilFirebox oil, EngineSteamPath throttle, AutoFiremanBase fireman,
             EngineSuperheater superheater, Action<UpgradeMask, ushort> onFittings,
-            CabooseStoveModel stove, Action<bool> setFallbackDoor, Action<IReadOnlyList<(string Name, float Left)>> onHeld)
+            CabooseStoveModel stove, Action<bool> setFallbackDoor, Action<IReadOnlyList<(string Name, float Left)>> onHeld,
+            EngineBlow blow)
         {
             switch (tag)
             {
+                case Blow when blow != null:
+                    blow.Mirror(Finite(r));
+                    break;
                 case Fittings when onFittings != null:
                 {
                     var mask = (UpgradeMask)r.ReadUInt16();

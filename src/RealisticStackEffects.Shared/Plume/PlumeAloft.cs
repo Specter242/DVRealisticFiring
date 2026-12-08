@@ -83,6 +83,8 @@ namespace RealisticStackEffects
             // model's: the share of those kept past Air.StreamRetireFrom (0 or
             // 1: none retired).
             public float StreamKeep;
+            // #189: -1 all its beat's steam, +1 all its smoke (PlumeModel.UnmixedTint).
+            public float Mix;
         }
 
         /// <summary>
@@ -240,6 +242,8 @@ namespace RealisticStackEffects
             public float SurgeBulge;
             public float SurgeFocus;
             public float SurgeRoll;
+            // #189: how long unmixed steam and smoke take to mix out, s (PlumeLook.UnmixTime).
+            public float UnmixTime;
             public SurgeWave[] Waves;
             /// <summary>
             /// Past this far from the stack, m, over <see cref="StreamRetireOver"/> m
@@ -620,7 +624,7 @@ namespace RealisticStackEffects
         /// carries: its steam and smoke, and the color of its smoke.
         /// </summary>
         public void Expect(uint seed, Color color, float size, float smokeShare, Color smokeColor, SteamCloud cloud, float surge = 1f, float radial = NoShearBand,
-            float streamKeep = 1f)
+            float streamKeep = 1f, float mix = 0f)
         {
             emitted++;
             // Kept through the next cycle's end, though the engine has yet to show the particle.
@@ -636,6 +640,7 @@ namespace RealisticStackEffects
                 Surge = Mathf.Clamp01(surge),
                 Radial = radial,
                 StreamKeep = Mathf.Clamp01(streamKeep),
+                Mix = mix,
             }).Cycle = cycle + 1;
         }
 

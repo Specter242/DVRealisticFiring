@@ -393,16 +393,9 @@ namespace RealisticFiring.Items
         /// </summary>
         internal bool Stashed => TrainCar.Resolve(gameObject) != null || GetComponentInParent<ItemStaticParent>() != null;
 
-        /// <summary>
-        /// Whether this crate or tin is cleared away (<see cref="SupplyPlan.Clears"/>):
-        /// a player's, in the Lost &amp; Found or lying loose with the player
-        /// more than <see cref="SupplyPlan.ClearReach"/> from it
-        /// (<paramref name="playerDistance"/>). Never one held, carried, or
-        /// <see cref="Stashed"/>.
-        /// </summary>
-        internal bool Clears(StorageController storage, float playerDistance)
+ internal bool Clears(StorageController storage, float playerDistance)
         {
-            if (Consumed || item == null || storage == null || !FireStartingItems.IsContainer(Kind)) return false;
+            if (Consumed || item == null || storage == null) return false;
             var spec = GetComponent<InventoryItemSpec>();
             if (spec == null) return false;
             var belongs = storage.GetBelongingStorage(item);

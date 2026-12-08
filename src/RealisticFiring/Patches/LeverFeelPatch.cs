@@ -12,6 +12,13 @@ namespace RealisticFiring.Patches
     internal sealed class LeverFeel : MonoBehaviour
     {
         public System.Func<float> Sensitivity { get; set; } = () => 1f;
+
+        /// <summary>
+        /// Whether a drag in the world, where the lever follows the hand, is
+        /// scaled too; when false only the screen's drag is, which moves a
+        /// lever by its whole travel.
+        /// </summary>
+        public bool InWorld { get; set; } = true;
     }
 
     /// <summary>
@@ -39,12 +46,12 @@ namespace RealisticFiring.Patches
         // Dragging in the world sets the target from where the grab started.
         [HarmonyPatch(nameof(GrabHandlerHingeJoint.FeedPosition))]
         [HarmonyPostfix]
-        private static void AfterFeedPosition(GrabHandlerHingeJoint __instance) => Scale(__instance, Start(__instance));
+        private static void AfterFeedPosition(GrabHandlerHingeJoint __instance) => Scale(__instance, Start(__instance), true);
 
-        private static void Scale(GrabHandlerHingeJoint handler, float from)
+        private static void Scale(GrabHandlerHingeJoint handler, float from, bool inWorld = false)
         {
             var feel = handler.GetComponent<LeverFeel>();
-            if (feel == null)
+            if (feel == null || (inWorld && !feel.InWorld))
                 return;
             var sensitivity = Mathf.Clamp(feel.Sensitivity(), 0.05f, 1f);
             Target(handler) = from + Mathf.DeltaAngle(from, Target(handler)) * sensitivity;

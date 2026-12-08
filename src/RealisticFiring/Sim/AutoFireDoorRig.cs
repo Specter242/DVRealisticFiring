@@ -6,6 +6,7 @@ using DV.CabControls;
 using DV.Interaction;
 using DV.Interaction.Inputs;
 using DV.InventorySystem;
+using DV.Simulation.Brake;
 using DV.Utils;
 using DV.VRTK_Extensions;
 using HarmonyLib;
@@ -115,8 +116,9 @@ namespace RealisticFiring.Sim
                 return;
             }
             var held = input.GetButton(jump) && ClaimsJump && CanWork(out var still) && ReferenceEquals(still, worked);
-            if (Cycle.Step(port.Value, held, now) is float set && set != port.Value)
+            if (Cycle.Step(port.Value, held, now, AirBar(worked.Car)) is float set && set != port.Value)
                 port.ExternalValueUpdate(set);
+            DrawAir(worked.Car);
             Hear();
         }
 
@@ -162,8 +164,9 @@ namespace RealisticFiring.Sim
             }
             var held = signal.Held && mayAct && CanWork(out var still) && ReferenceEquals(still, worked);
             vrDoorHeld = held;
-            if (Cycle.Step(port.Value, held, now) is float set && set != port.Value)
+            if (Cycle.Step(port.Value, held, now, AirBar(worked.Car)) is float set && set != port.Value)
                 port.ExternalValueUpdate(set);
+            DrawAir(worked.Car);
             Hear();
         }
 
@@ -195,7 +198,33 @@ namespace RealisticFiring.Sim
                 Stop();
             }
             worked = firebox;
-            Cycle.Press(firebox.DoorControlPort.Value, now);
+            Cycle.Press(firebox.DoorControlPort.Value, now, AirBar(firebox.Car));
+        }
+
+        // The brake system's own reservoir pressure, before its gauge smoothing (DV.BrakeSystem, Build 99).
+        private static readonly AccessTools.FieldRef<BrakeSystem, float> ReservoirUnsmoothed =
+            AccessTools.FieldRefAccess<BrakeSystem, float>("mainReservoirPressureUnsmoothed");
+
+        /// <summary>
+        /// The door's supply (#185): the engine's main reservoir, bar gauge (the
+        /// game keeps it 1 to 9 bar absolute, charged by the steam air pump). An
+        /// engine without a brake system has never had its door's air modeled.
+        /// </summary>
+        internal static float AirBar(TrainCar car)
+        {
+            var brakes = car != null ? car.brakeSystem : null;
+            return brakes != null ? brakes.mainReservoirPressure - 1f : AutoFireDoor.AirFull;
+        }
+
+        // The cylinder's fill comes out of the reservoir, where the brake sim runs (not on a multiplayer guest).
+        private static void DrawAir(TrainCar car)
+        {
+            var used = Cycle.TakeAirUsed();
+            var brakes = car != null ? car.brakeSystem : null;
+            if (used <= 0f || brakes == null || brakes.mainResVolume <= 0f || Net.IsClient)
+                return;
+            ref var reservoir = ref ReservoirUnsmoothed(brakes);
+            reservoir = Math.Max(1f, reservoir - used / brakes.mainResVolume);
         }
 
         // The game is taking the player's movement: not paused, and walking allowed.
@@ -380,8 +409,12 @@ namespace RealisticFiring.Sim
                 || firebox.DoorOpening >= AutoFireDoor.ShovelOpening || !AutoFireDoorRig.ClaimsJump)
                 return;
             var prompt = SingletonBehaviour<InteractionTextControllerNonVr>.Instance;
-            if (prompt != null)
-                prompt.DisplayText($"Hold {AutoFireDoorRig.KeyName}: fire door open");
+            if (prompt == null)
+                return;
+            var car = firebox.Car;
+            prompt.DisplayText(AutoFireDoor.Speed(AutoFireDoorRig.AirBar(car)) > 0f
+                ? $"Hold {AutoFireDoorRig.KeyName}: fire door open"
+                : "Fire door: no air in the main reservoir");
         }
     }
 }

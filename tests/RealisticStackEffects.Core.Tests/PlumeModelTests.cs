@@ -191,10 +191,15 @@ namespace RealisticStackEffects.Core.Tests;
     {
         var clean = Working(0f, smoke: 0f, flow: 0.01f) with { HeatShare = 0.3f };
         Assert.True(PlumeModel.Shimmer(Tuning, clean) > 0.8f);
-        // Smoke hides it, as do the blower's steam and a hard beat.
-        Assert.True(PlumeModel.Shimmer(Tuning, clean with { Soot = 0.4f }) < 0.3f);
-        Assert.True(PlumeModel.Shimmer(Tuning, clean with { TotalFlowNormalized = 0.1f }) < 0.4f);
-        Assert.True(PlumeModel.Shimmer(Tuning, clean with { ExhaustPressure = 8f }) < 0.3f);
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { Soot = 0.08f }) > 0.8f);
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { Soot = 0.2f }) > 0.7f);
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { TotalFlowNormalized = 0.1f, SteamWhiteness = 1f }) > 0.7f);
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { ExhaustPressure = 3f, SteamWhiteness = 1f }) > 0.7f);
+        // ...only a billowing plume hides it: heavy dark smoke, or a hard beat's dense white steam.
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { Soot = 0.5f }) < 0.1f);
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { ExhaustPressure = 8f, SteamWhiteness = 1f }) < 0.3f);
+        // A hard beat that the weather keeps clear hides nothing.
+        Assert.True(PlumeModel.Shimmer(Tuning, clean with { ExhaustPressure = 8f, SteamWhiteness = 0f }) > 0.8f);
         // A banked fire hardly, a dead one not at all.
         Assert.True(PlumeModel.Shimmer(Tuning, clean with { HeatShare = 0.05f }) < 0.15f);
         Assert.Equal(0f, PlumeModel.Shimmer(Tuning, clean with { FireOn = false }));

@@ -54,7 +54,12 @@ namespace RealisticFiring.Core
             }
         }
 
- public GrateZone StarterZone(GrateZone aimed)
+ public const GrateZone StarterHome = GrateZone.UnderDoor;
+
+ public GrateZone StarterZone() => StarterZone(StarterHome);
+
+        /// <summary>The zone already holding the fire's wood and rags, or <paramref name="aimed"/> for the first.</summary>
+        public GrateZone StarterZone(GrateZone aimed)
         {
             var best = -1;
             var most = NegligibleMass;

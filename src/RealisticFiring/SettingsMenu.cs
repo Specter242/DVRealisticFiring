@@ -258,6 +258,11 @@ namespace RealisticFiring
             var cylinders = Toggle("Realistic cylinders", hostLocked ? Main.EffectiveRealisticCylinders : s.RealisticCylinders,
                 "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.");
             if (!hostLocked) s.RealisticCylinders = cylinders;
+            var blow = Toggle("Cylinder wear (blows)", s.CylinderWear,
+                hostLocked
+                    ? "Follows the host's setting in multiplayer."
+                    : "Running short of oil, drifting hooked up, and priming with the cocks shut wear the piston rings and valves: the engine blows steam past them, costing power and coal. Repaired at a service station. Needs realistic cylinders.");
+            if (!hostLocked) s.CylinderWear = blow;
             var unlisted = Toggle("Unlisted steam locomotives", hostLocked ? Main.Session.UnlistedEngines : s.UnlistedLocomotives,
                 "Also put the injectors, boiler water, superheater, and cylinders on steam locomotives this mod does not list. Unchecked on them: they may steam or feed badly.", restart: true);
             if (!hostLocked) s.UnlistedLocomotives = unlisted;

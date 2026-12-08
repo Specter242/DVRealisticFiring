@@ -20,6 +20,7 @@ namespace RealisticFiring.Patches
         {
             EngineSteamPath.Save(__instance, __result);
             EngineSuperheater.Save(__instance, __result);
+            EngineBlow.Save(__instance, __result);
         }
     }
 
@@ -30,6 +31,7 @@ namespace RealisticFiring.Patches
         {
             EngineSteamPath.Load(__instance, savedData);
             EngineSuperheater.Load(__instance, savedData);
+            EngineBlow.Load(__instance, savedData);
         }
     }
 }

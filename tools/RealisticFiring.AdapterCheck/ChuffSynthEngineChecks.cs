@@ -143,7 +143,7 @@ namespace RealisticFiring.AdapterCheck
                 "and with this mod's figures for each: the prototype's cylinders, its superheat, and its safety valves' lift" +
                 (figures.Count > 0 ? $"; they differ on {string.Join(", ", figures)}" : ""));
             check(!ChuffEngines.Voices("S484-841A") && !ChuffEngines.Voices("S040F") && !ChuffEngines.Voices("LocoS282A", "S484-841A"),
-                "Realistic Chuffs never voices the GS-4 or the C-16");
+                "the shared table lists neither the GS-4 nor the C-16 (Realistic Chuffs gives them the game's own figures)");
         }
 
         private static bool SameSpec(ExhaustSpec a, ExhaustSpec b) =>
@@ -232,7 +232,8 @@ namespace RealisticFiring.AdapterCheck
             {
                 Main.Settings = new Settings();
                 foreach (var patch in new[] { typeof(Patches.CylinderAdmissionPatch), typeof(Patches.CylinderMeanTorquePatch), typeof(Patches.CylinderPistonForcePatch),
-                    typeof(Patches.CylinderExhaustPatch), typeof(Patches.SuperheaterTickPatch), typeof(Patches.SteamPathChestPatch), typeof(GuestTickSkip) })
+                    typeof(Patches.CylinderExhaustPatch), typeof(Patches.CylinderCockLeakPatch), typeof(Patches.CylinderLeakSteamPatch),
+                    typeof(Patches.SuperheaterTickPatch), typeof(Patches.SteamPathChestPatch), typeof(GuestTickSkip) })
                     harmony.CreateClassProcessor(patch).Patch();
                 var fields = new[] { "steamMassPerChuff", "admissionPressure", "cutoff", "crankRotation" }.Select(n => AccessTools.Field(typeof(ReciprocatingSteamEngine), n)).ToList();
                 foreach (var path in new[] { false, true })
@@ -240,8 +241,10 @@ namespace RealisticFiring.AdapterCheck
                 {
                     var host = new Bench(path, superheated);
                     var guest = new Bench(path, superheated);
-                    double chest = 0, mean = 0, admitted = 0, wet = 0, usual = 0, usualMean = 0, upstream = 0;
+                    double chest = 0, mean = 0, admitted = 0, wet = 0, usual = 0, usualMean = 0, upstream = 0, leak = 0, blown = 0;
                     var same = true;
+                    var noFlat = true;
+                    var leaked = false;
                     var kept = true;
                     var samples = 0;
                     for (var i = 0; i < 1500; i++)
@@ -250,6 +253,9 @@ namespace RealisticFiring.AdapterCheck
                         host.Throttle.Value = i < 300 ? 0.4f : 1f;
                         host.Reverser.Value = i < 600 ? 1f : 0.4f;
                         host.Cocks.Value = i >= 900 && i < 1200 ? 1f : 0f;
+                        // Worn rings and valves from the middle on, mirrored to the guest as the host sends them.
+                        EngineBlow.Of(host.Engine).Model.Restore(i >= 750 ? 0.8f : 0f);
+                        EngineBlow.Of(guest.Engine).Mirror(EngineBlow.Of(host.Engine).Effective);
                         host.Rpm.Value = i < 1200 ? 60f + i * 0.15f : 300f;
                         guest.Rpm.Value = 60f + Math.Min(i, 1200) * 0.15f;
                         Net.ClientCheck = () => false;
@@ -274,6 +280,12 @@ namespace RealisticFiring.AdapterCheck
                         upstream += Math.Abs(ExhaustVoice.EffectiveChest(guest.Engine.steamChestPressureReadOut.Value, guest.Cocks.Value, false) - h.Chest) / h.Chest;
                         same &= FiringChuffHost.ChestFor(guest.Engine, g, isClient: true) == g.Chest && FiringChuffHost.ChestFor(host.Engine, h, isClient: false) == h.Chest;
                         mean = Math.Max(mean, Math.Abs(g.Cycle.MeanEffectivePressure - h.Cycle.MeanEffectivePressure));
+                        // The leaks: the same on both, and the stock's flat tenth off for open cocks gone on the host.
+                        leak = Math.Max(leak, Math.Abs(g.Leaks.Leak - h.Leaks.Leak) / Math.Max(1e-3f, h.Leaks.Leak));
+                        blown = Math.Max(blown, Math.Abs(g.SteadyBlow - h.SteadyBlow) / Math.Max(0.01f, h.SteadyBlow));
+                        leaked |= host.Cocks.Value > 0f && h.Leaks.CockRate > 0f && h.Retained < 1f;
+                        if (host.Cocks.Value > 0f)
+                            noFlat &= Math.Abs(h.Chest - Math.Max(1f, (float)fields[1].GetValue(host.Engine))) < 1e-4f;
                         admitted = Math.Max(admitted, Math.Abs(g.Admitted - h.Admitted) / Math.Max(0.01f, h.Admitted));
                         wet = Math.Max(wet, Math.Abs(g.Condensed / g.Admitted - h.Condensed / h.Admitted));
                         kept &= Math.Abs(g.Cycle.Events.Cutoff - h.Cycle.Events.Cutoff) < 1e-4f && g.Admitted > 0f;
@@ -282,6 +294,9 @@ namespace RealisticFiring.AdapterCheck
                     usualMean /= samples;
                     upstream /= samples;
                     // A tick's change of notch or slip shows a tick later: the worst is looser than the usual.
+                    check(leaked && noFlat && leak < 0.08 && blown < 0.1,
+                        $"open cocks and worn rings leak the same on a guest as on the host, and no flat loss is taken off the pistons ({(path ? "with" : "without")} the steam path, " +
+                        $"{(superheated ? 350 : 195)} °C: leak off by {leak:P1}, steady blow {blown:P1} at worst)");
                     check(kept && same && usual < 0.012 && usualMean < 0.1 && upstream > 10 * usual && chest < 0.08 && mean < 0.8 && admitted < 0.08 && wet < 0.02,
                         "a guest's cylinders follow the host's from its ports alone, writing none of them, a slip on the host alone included " +
                         $"({(path ? "with" : "without")} the steam path, {(superheated ? 350 : 195)} °C: chest off by {usual:P2} ({chest:P1} at worst; the port alone {upstream:P1}), " +

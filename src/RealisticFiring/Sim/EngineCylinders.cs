@@ -96,7 +96,7 @@ namespace RealisticFiring.Sim
         /// <summary>Whether the model has worked a diagram for this engine yet; before, <see cref="Cycle"/> is empty.</summary>
         public bool Worked { get; private set; }
 
-        /// <summary>The pressure acting on the pistons this tick, after the cocks' and a crack's leaks, bar absolute.</summary>
+        /// <summary>The pressure acting on the pistons this tick, after a crack's leak, bar absolute.</summary>
         public float Chest { get; internal set; }
 
         /// <summary>
@@ -107,6 +107,54 @@ namespace RealisticFiring.Sim
 
         /// <summary>The pressure the exhaust's beat is heard from, after the leaks, bar absolute: the chuffs'.</summary>
         public float BeatChest { get; internal set; }
+
+        /// <summary>This tick's leaks through the cylinder cocks and past worn rings and valves.</summary>
+        public CylinderLeaks Leaks { get; internal set; }
+
+        /// <summary>Of the steam in a cylinder at cut-off, the share left at release this tick (the rest leaked).</summary>
+        public float Retained { get; internal set; } = 1f;
+
+        /// <summary>Steam blowing steadily past worn rings and valves up the chimney this tick, kg/s.</summary>
+        public float SteadyBlow { get; internal set; }
+
+        /// <summary>
+        /// Whether the leaks are worked out here: an engine the model works that runs the stock tick, whose flat
+        /// cylinder-cock loss <c>CylinderCockLeakPatch</c> takes out. A modded engine with its own tick keeps its own.
+        /// </summary>
+        public static bool Leaky(ReciprocatingSteamEngine engine) => Works(engine) && engine.GetType() == typeof(ReciprocatingSteamEngine);
+
+        /// <summary>
+        /// This tick's leaks at <paramref name="pressure"/> bar in the cylinder under admission, from the cocks'
+        /// opening and the rings' and valves' wear, on the host and a guest alike.
+        /// </summary>
+        internal void Leak(float cutoffTurns, float pressure, float temperature)
+        {
+            var model = Model;
+            Leaks = Leaky(engine)
+                ? CylinderLeaks.Of(new LeakInputs
+                {
+                    Cylinders = engine.numCylinders,
+                    Bore = engine.cylinderBore,
+                    Stroke = engine.pistonStroke,
+                    Events = model.Events,
+                    Clearance = model.Spec.Clearance,
+                    TurnsPerSecond = cutoffTurns,
+                    Pressure = pressure,
+                    SteamTemperature = temperature,
+                    Cocks = engine.cylinderCockControl.Value,
+                    Blow = EngineBlow.EffectiveOf(engine),
+                })
+                : CylinderLeaks.None;
+        }
+
+        /// <summary>After the tick's diagram: what is left at release, and the steady blow from the stroke's steam.</summary>
+        internal void Settle(float turns)
+        {
+            Retained = Cycle.Retained;
+            SteadyBlow = Leaks.SteadyBlow(Admitted, StrokesPerSecond(turns), Retained);
+        }
+
+        internal float StrokesPerSecond(float turns) => 2f * engine.numCylinders * Mathf.Abs(turns);
 
         /// <summary>Steam admitted a stroke this tick, in kg.</summary>
         public float Admitted { get; internal set; }
@@ -146,6 +194,7 @@ namespace RealisticFiring.Sim
             var model = Model;
             model.Set(cutoff, exhaust, intake, temperature);
             var pressure = chest;
+            Leak(turns, chest, temperature);
             if (cutoff != 0f && turns != 0f)
             {
                 var admission = model.Admit(chest, ChestMassAt(chest), engine.steamChestVolume, CylinderVolume(engine), turns, SteamVolume, SteamPressure);
@@ -156,9 +205,12 @@ namespace RealisticFiring.Sim
             var beat = pressure;
             if (cutoff != 0f && turns != 0f)
                 beat = BeatAdmissionFor(model, pressure, chest, CylinderVolume(engine), turns);
-            Chest = ExhaustVoice.EffectiveChest(pressure, engine.cylinderCockControl.Value, engine.isCylinderCrackedReadOut.Value > 0f);
-            BeatChest = ExhaustVoice.EffectiveChest(beat, engine.cylinderCockControl.Value, engine.isCylinderCrackedReadOut.Value > 0f);
-            Cycle = model.Cycle(Chest);
+            // The cocks' leak is the diagram's own (Leaks), as on the host; only a crack's comes off the pressure.
+            var cocks = Leaky(engine) ? 0f : engine.cylinderCockControl.Value;
+            Chest = ExhaustVoice.EffectiveChest(pressure, cocks, engine.isCylinderCrackedReadOut.Value > 0f);
+            BeatChest = ExhaustVoice.EffectiveChest(beat, cocks, engine.isCylinderCrackedReadOut.Value > 0f);
+            Cycle = model.Cycle(Chest, Leaks.Leak);
+            Settle(turns);
             FollowsHost = true;
         }
 

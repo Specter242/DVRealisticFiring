@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using DV.CabControls;
@@ -15,16 +16,18 @@ namespace RealisticFiring.Patches
 
         private sealed class DoorParts
         {
-            public Collider[] Colliders;
+            // The door's own objects, each set aside whole: a layer belongs to the object, not the collider.
+            public GameObject[] Objects;
         }
 
         // By the cab interior they were found in: an interior reloaded is a new object.
         private static readonly ConditionalWeakTable<GameObject, DoorParts> Found = new ConditionalWeakTable<GameObject, DoorParts>();
-        private static readonly List<(Collider Collider, int Layer)> SetAside = new List<(Collider, int)>();
 
-        private static void Prefix(InsertItemIntoTargetHandler __instance)
+        // Each call keeps its own list in __state, so a pick run again inside another (by another mod's patch)
+        // puts back only what it set aside itself; the outer call's objects are already aside and skipped.
+        private static void Prefix(InsertItemIntoTargetHandler __instance, out List<(GameObject Object, int Layer)> __state)
         {
-            SetAside.Clear();
+            __state = null;
             if (IgnoreRaycast < 0 || !Main.Settings.AimShovelThroughDoor || VRManager.IsVREnabled())
                 return;
             var grabber = __instance.GetComponent<Grabber>();
@@ -34,35 +37,42 @@ namespace RealisticFiring.Patches
             var car = PlayerManager.Car;
             if (car == null || car.loadedInterior == null || !FireboxRegistry.TryGet(car, out _))
                 return;
-            foreach (var collider in PartsOf(car).Colliders)
+            foreach (var part in PartsOf(car).Objects)
             {
-                if (collider == null || collider.gameObject.layer == IgnoreRaycast)
+                if (part == null || part.layer == IgnoreRaycast)
                     continue;
-                SetAside.Add((collider, collider.gameObject.layer));
-                collider.gameObject.layer = IgnoreRaycast;
+                (__state ??= new List<(GameObject, int)>()).Add((part, part.layer));
+                part.layer = IgnoreRaycast;
             }
         }
 
-        private static void Finalizer()
+        private static void Finalizer(List<(GameObject Object, int Layer)> __state)
         {
-            foreach (var (collider, layer) in SetAside)
-                if (collider != null)
-                    collider.gameObject.layer = layer;
-            SetAside.Clear();
+            if (__state == null)
+                return;
+            foreach (var (part, layer) in __state)
+                if (part != null)
+                    part.layer = layer;
         }
 
         private static DoorParts PartsOf(TrainCar car)
         {
             var interior = car.loadedInterior;
             if (Found.TryGetValue(interior, out var known))
-                return known;
-            var parts = new DoorParts { Colliders = Find(car) };
+            {
+                // A part destroyed in place (a cab rebuilding its door) may have been replaced: look again.
+                if (Array.TrueForAll(known.Objects, part => part != null))
+                    return known;
+                Found.Remove(interior);
+            }
+            var parts = new DoorParts { Objects = Find(car, out var shared) };
             Found.Add(interior, parts);
-            Main.Mod?.Logger.Log($"Fire door parts set aside for the shovel's look on '{car.carLivery?.id}': {parts.Colliders.Length}");
+            Main.Mod?.Logger.Log($"Fire door parts set aside for the shovel's look on '{car.carLivery?.id}': {parts.Objects.Length}"
+                + (shared > 0 ? $" ({shared} kept: they hold the firebox target)" : ""));
             return parts;
         }
 
-        private static Collider[] Find(TrainCar car)
+        private static GameObject[] Find(TrainCar car, out int shared)
         {
             var targets = new List<ItemUseTarget>();
             targets.AddRange(car.GetComponentsInChildren<ItemUseTarget>(true));
@@ -78,11 +88,21 @@ namespace RealisticFiring.Patches
                     if (collider != null)
                         keep.Add(collider);
             }
-            var aside = new HashSet<Collider>();
+            var aside = new HashSet<GameObject>();
+            var heldBack = new HashSet<GameObject>();
             void Add(Collider collider)
             {
-                if (collider != null && !keep.Contains(collider))
-                    aside.Add(collider);
+                if (collider == null || keep.Contains(collider))
+                    return;
+                // Never an object that also holds a target collider: moving it would hide the target too.
+                var part = collider.gameObject;
+                foreach (var other in part.GetComponents<Collider>())
+                    if (keep.Contains(other))
+                    {
+                        heldBack.Add(part);
+                        return;
+                    }
+                aside.Add(part);
             }
 
             // The fire door: everything under its control's own object (the handle and the leaves, which a cab may
@@ -102,7 +122,8 @@ namespace RealisticFiring.Patches
                 foreach (var collider in target.GetComponentsInChildren<Collider>(true))
                     if (collider.GetComponentInParent<ItemUseTarget>() == target)
                         Add(collider);
-            var list = new Collider[aside.Count];
+            shared = heldBack.Count;
+            var list = new GameObject[aside.Count];
             aside.CopyTo(list);
             return list;
         }
