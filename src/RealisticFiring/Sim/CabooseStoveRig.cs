@@ -161,7 +161,7 @@ namespace RealisticFiring.Sim
 
             EnsureDoorPorts();
             var doorOpening = ReadDoorOpening();
-            if (!Net.IsClient)
+            if (!Net.Follows(Car))
             {
                 Model.SetDoorOpening(doorOpening);
                 var drowned = LevelInfo.IsUnderWater(transform.position + Vector3.up * 1.4f);
@@ -232,7 +232,7 @@ namespace RealisticFiring.Sim
         {
             if (!FeatureEnabled)
                 return;
-            if (Net.IsClient)
+            if (Net.Follows(Car))
             {
                 Net.TrySend(Car, FireAction.StoveDoorToggle);
                 return;
@@ -296,7 +296,7 @@ namespace RealisticFiring.Sim
         {
             if (!CanTake(kind))
                 return false;
-            if (Net.IsClient)
+            if (Net.Follows(Car))
             {
                 var action = kind == StartingFuelKind.Wood ? FireAction.StoveWood : FireAction.StoveRag;
                 if (!Net.TrySend(Car, action, 0, lit ? 1 : 0, oil))
@@ -331,7 +331,7 @@ namespace RealisticFiring.Sim
             var canLight = Model.RagOil > 0f || (LighterRule.LightsCoal && Model.WoodKg > 0f);
             if (!canLight)
                 return false;
-            if (Net.IsClient)
+            if (Net.Follows(Car))
                 return Net.TrySend(Car, FireAction.StoveIgnite);
             return TryIgniteFromHost();
         }

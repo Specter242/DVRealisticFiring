@@ -43,6 +43,27 @@ namespace RealisticFiring.Visuals
             : FiringFrame.Reversed(livery) ? -DefaultFromDump // aft of the door is forward on an engine fired from the front
             : DefaultFromDump;
 
+        /// <summary>
+        /// Where the lever stands on <paramref name="car"/>: in a cab laid out for two (<see cref="S282TwoPersonCab"/>),
+        /// its profile's seat for that layout; otherwise as <see cref="SeatFor(string)"/>. The bench's seat comes first.
+        /// </summary>
+        internal static Vector3 SeatFor(TrainCar car)
+        {
+#if !PUBLIC_RELEASE
+            if (DevPlacements.ContainsKey(car.carLivery.id))
+                return SeatFor(car.carLivery.id);
+#endif
+            return S282TwoPersonCab.Applies(car) && LocomotiveProfiles.For(car.carLivery.id)?.Cab.DropGrateOffsetTwoPerson is Vector3 two
+                ? two
+                : SeatFor(car.carLivery.id);
+        }
+
+        private const string SocketLivery = "LocoS282A";
+        private const string DumpHolderPath = "Center/CoalDump";
+        private const string DumpControlName = "C_CoalDump";
+        private static readonly Vector3 SocketFromDump = new Vector3(0.069f, 0f, 0f);
+        private const float SocketLeverScale = 1.01f;
+
         private static readonly Dictionary<TrainCar, Transform> Interiors = new Dictionary<TrainCar, Transform>();
 
         /// <summary>Rebuilds the lever in every loaded cab, as the seating bench moves it.</summary>
@@ -64,6 +85,18 @@ namespace RealisticFiring.Visuals
                 if (result != null)
                     Main.Mod.Logger.Log($"{car.LogName()}: {result}");
             }
+        }
+
+        /// <summary>Rebuilds the lever in <paramref name="car"/>'s cab where it is already built, as the cab's layout changes.</summary>
+        public static void Rebuild(TrainCar car, Transform interior)
+        {
+            var old = interior != null ? interior.Find(RootName) : null;
+            if (old == null)
+                return;
+            Object.DestroyImmediate(old.gameObject);
+            var result = Attach(car, interior);
+            if (result != null)
+                Main.Mod.Logger.Log($"{car.LogName()}: {result}");
         }
 
         // The floor is looked for straight down from this far above the dump
@@ -111,15 +144,27 @@ namespace RealisticFiring.Visuals
             root.SetActive(false);
             root.transform.SetParent(interior, false);
 
-            var offset = SeatFor(car.carLivery.id);
+            System.Func<string> hover = () => $"{RealisticFirebox.DropGrateControl.Label}: {(port.Value > 0.5f ? "open" : "closed")}";
+            if (car.carLivery.id == SocketLivery && dump.name == DumpControlName)
+            {
+                var socketed = BuildInSocket(cabPrefab, root.transform, interior, dump, port, hover);
+                if (socketed != null)
+                {
+                    root.SetActive(true);
+                    var foot = car.transform.InverseTransformPoint(socketed.position);
+                    return $"drop grate lever, a copy of the fire-dump lever, in the deck plate's second socket at ({foot.x:F2}, {foot.y:F2}, {foot.z:F2}) m; " +
+                           $"the drop grate covers {string.Join(", ", firebox.Model.DropGrate)}";
+                }
+            }
+
+            var offset = SeatFor(car);
             var spot = dump.position + car.transform.TransformVector(offset);
             var onFloor = StokerCab.TryFindFloor(car, spot + car.transform.up * SearchAbove, out var floor);
             if (!onFloor)
                 floor = spot + car.transform.up * FallbackRise;
 
             var holder = StokerCab.BuildFloorLever(cabPrefab, root.transform, car, floor, RealisticFirebox.DropGrateControl.Id,
-                RealisticFirebox.DropGrateControl.PortId, port, Notches,
-                () => $"{RealisticFirebox.DropGrateControl.Label}: {(port.Value > 0.5f ? "open" : "closed")}");
+                RealisticFirebox.DropGrateControl.PortId, port, Notches, hover);
             if (holder == null)
             {
                 Object.Destroy(root);
@@ -133,6 +178,31 @@ namespace RealisticFiring.Visuals
             return $"drop grate lever on the floor at ({local.x:F2}, {local.y:F2}, {local.z:F2}) m, " +
                    $"({offset.x:F2}, {offset.z:F2}) m from the fire-dump lever '{dump.name}'" + (onFloor ? "" : " (no floor found; guessed)") +
                    $"; the drop grate covers {string.Join(", ", firebox.Model.DropGrate)}";
+        }
+
+        // A copy of the cab prefab's fire-dump lever, unwoken, posed as the loaded one is and moved into the second
+        // socket, working the drop grate. Returns its control, or null when there is none to copy.
+        private static Transform BuildInSocket(Transform cabPrefab, Transform root, Transform interior, Transform dump, LocoSim.Implementations.Port port,
+            System.Func<string> hover)
+        {
+            var source = cabPrefab.Find(DumpHolderPath);
+            var loaded = dump.parent;
+            if (source == null || source.Find(DumpControlName) == null || loaded == null)
+                return null;
+            var holder = Object.Instantiate(source.gameObject, root, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
+            holder.name = RealisticFirebox.DropGrateControl.Id;
+            holder.SetPositionAndRotation(loaded.position + interior.TransformVector(SocketFromDump), loaded.rotation);
+            var control = holder.Find(DumpControlName);
+            foreach (Transform part in control)
+                if (part.GetComponentInChildren<Renderer>(true) != null)
+                    part.localScale *= SocketLeverScale;
+            if (!StokerCab.RewireNotchedLever(control, RealisticFirebox.DropGrateControl.PortId, port, Notches, hover))
+            {
+                Object.Destroy(holder.gameObject);
+                return null;
+            }
+            return control;
         }
     }
 }

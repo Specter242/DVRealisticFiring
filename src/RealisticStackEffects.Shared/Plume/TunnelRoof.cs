@@ -92,6 +92,9 @@ namespace RealisticStackEffects
         /// <summary>The roof over the stack now, or null in the open.</summary>
         public Sample? OverStack { get; private set; }
 
+        /// <summary>Whether any tunnel or hall roof sample currently exists.</summary>
+        public bool HasAny => count > 0 || hall != null || lastHall != null || OverStack.HasValue;
+
         /// <summary>
         /// Samples the roof over the stack at <paramref name="stack"/> (world)
         /// when it has moved on, in <paramref name="space"/>'s simulation

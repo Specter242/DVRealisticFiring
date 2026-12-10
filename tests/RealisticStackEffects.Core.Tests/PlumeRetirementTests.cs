@@ -27,4 +27,38 @@ public class PlumeRetirementTests
         // A user faintness threshold below the physical cutoff still fades.
         Assert.True(PlumeRetirement.ShouldRetire(2f, .4f, .001f, 0f, true, true));
     }
+
+    [Fact]
+    public void TheRetirementFadeEasesInAndOut()
+    {
+        var life = new PlumeRetirement();
+        Assert.Equal(1f, life.Fade(0f, true, 1.5f));
+        // No step at its start: a tenth of the way in it has barely moved.
+        Assert.InRange(life.Fade(.15f, true, 1.5f), .94f, 1f);
+        Assert.InRange(life.Fade(.75f, true, 1.5f), .249f, .251f);
+        // Nor at its end: a tenth from the end it is all but gone.
+        Assert.InRange(life.Fade(1.35f, true, 1.5f), 0f, .001f);
+        Assert.Equal(0f, life.Fade(1.5f, true, 1.5f));
+    }
+
+    [Fact]
+    public void AThinningParcelHasFadedByTheTimeItRetires()
+    {
+        Assert.Equal(1f, PlumeRetirement.Tail(.5f, .01f));
+        Assert.Equal(1f, PlumeRetirement.Tail(.02f, .01f));
+        Assert.InRange(PlumeRetirement.Tail(.015f, .01f), .49f, .51f);
+        Assert.Equal(0f, PlumeRetirement.Tail(.01f, .01f));
+        Assert.Equal(0f, PlumeRetirement.Tail(.005f, .01f));
+        // Below the physical limit a user's lower faintness changes nothing; a higher one moves the tail up.
+        Assert.Equal(PlumeRetirement.Tail(.015f, 0f), PlumeRetirement.Tail(.015f, .01f));
+        Assert.InRange(PlumeRetirement.Tail(.075f, .05f), .49f, .51f);
+        // Every alpha the tail gives falls as the plume thins.
+        var last = 1f;
+        for (var o = .03f; o >= .009f; o -= .0005f)
+        {
+            var t = PlumeRetirement.Tail(o, .01f);
+            Assert.True(t <= last);
+            last = t;
+        }
+    }
 }

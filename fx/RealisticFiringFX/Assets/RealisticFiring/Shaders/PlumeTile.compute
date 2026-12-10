@@ -1,0 +1,1698 @@
+// Front-to-back tiled compute renderer for Realistic Firing's rolling six-way
+// smoke and steam plumes.
+//   1. PrepareParticles: once per particle (per plume, with its own 3D light
+//      volume), computes upright billboard axes, 5-point volume lighting
+//      gradient, per-frame tight 8-direction convex hull, screen AABB, mip
+//      levels, and six-way / wisp lighting factors into split hot/cold buffers
+//      (gBounds for tile pruning, gCull for fast ray-hit reject, gShade only
+//      loaded when a pixel actually hits the particle).
+//   2. ClearTiles / BinCoarse: bins visible particles into 64x64 coarse tile
+//      bitmasks in exact front-to-back order.
+//   3. ShadeTiles (8x8 pixels, full 1x1) & ShadeTilesVRS (16x16 pixels, 2x2
+//      coarse interior + exact 1x1 full-resolution shading on depth edges):
+//      reads _CameraDepthTexture once per pixel, walks particles front-to-back
+//      in registers with tight 8-hull rejection and hardware SIMT early-out.
+
+#pragma kernel PrepareParticles
+#pragma kernel BinCoarse
+#pragma kernel ShadeTiles
+#pragma kernel ShadeTilesVRS
+#pragma kernel ShadeVRS4Coarse
+#pragma kernel ShadeVRS4Edge8x8
+#pragma kernel ShadeVRS4Detail16x16
+
+struct RawParticle
+{
+    float4 posSize;   // xyz = world position, w = diameter (m)
+    float4 color;     // rgb = linear color, a = opacity
+    float4 custom1;   // x = wispRow + 0.49*phase, y = wispTurn, z = hard, w = wispAge
+    float4 custom2;   // x = plumeOpacityHere, y = rim, z = roll, w = puff + (mirrored ? 0.5 : 0)
+    uint4  meta;      // x = dstSortedIndex
+};
+
+// Cold-pruning data (32 bytes): read ONLY during BinCoarse and 8x8 tile pruning.
+struct BoundsData
+{
+    float4 screenRect;   // minPxX, minPxY, maxPxX, maxPxY (minPxX > maxPxX => culled)
+    float4 depthPad;     // x = minEyeZ, y = maxEyeZ
+};
+
+// Hot ray-cull data (48 bytes): read per particle in the shading loop BEFORE loading ShadeData.
+struct CullData
+{
+    float4 plane;        // xyz = planeNormal, w = centerDist
+    float4 axisX;        // xyz = right * (2 / size), w = maxR2
+    float3 axisY;        // xyz = up * (2 / size)
+    uint   flags;        // REAL uint (never stuff small ints into float -> D3D11 FTZ flushes denormals to 0!)
+};
+
+// Shading data (192 bytes): loaded ONLY after ray-plane, ZTest, maxR2, and nearFade pass!
+struct ShadeData
+{
+    float4 hullRect;     // minX, maxX, minY, maxY (tight 8-hull rect)
+    float4 hullDiag;     // min(x+y), max(x+y), min(x-y), max(x-y)
+    float4 puffUV;       // xy = puffBase0, zw = puffDelta
+    float4 puffParams;   // x = puffBlend, y = puffMip, z = sixDepthShare, w = wispy
+    float4 wispUV;       // xy = wispBase0, zw = wispDelta
+    float4 wispAxes;     // xy = turn(cos, sin), z = wispMip, w = wispBlend
+    float4 wispParams;   // x = wispCut, y = wispInvOneMinusCut, z = wispFullOpacity, w = fill
+    float4 fringeParams; // x = fringeWeight, y = fringeCore, z = wispReach, w = fogFactor
+    float4 reachGrad;    // x = reachCenter, y = reachGradX, z = reachGradY, w = wispDirectFactor
+    float4 albedo;       // rgb = albedo, w = unused
+    float4 sunWay;       // xyz = sunWay, w = unused
+    float4 upWay;        // xyz = upWay, w = unused
+};
+
+// Frame / camera globals
+float4x4 gViewProj;
+float4   gCameraPos;         // xyz = eye world pos, w = uvStartsAtTop
+float4   gCameraUp;          // xyz = camera up world dir, w = halfHeightOverTanHalfFovY
+float4   gCameraForward;     // xyz = camera forward world dir, w = nearClip
+float4   gScreenSize;        // xy = width, height; zw = 1/width, 1/height
+float4   gZBufferParams;     // LinearEyeDepth(rawZ) = 1.0 / (z * rawZ + w)
+float4   gRayOrigin;         // ray at uv=(0,0), dot(R, camFwd) == 1
+float4   gRayRight;          // dRay/du, dot == 0
+float4   gRayUp;             // dRay/dv, dot == 0
+
+// Lighting & fog globals
+float4   gToSun;             // xyz = direction toward sun, w = _SixShade
+float4   gSunColor;          // rgb = sunColor * (1 - _SixShade) * _SunStrength, w = _MaxLight
+float4   gScatteredColor;    // rgb = scattered * _SixShade * _SunStrength, w = _Grey
+float4   gSkyAbove;          // rgb = skyAbove * _SkyStrength, w = _InvFade
+float4   gSkyBelow;          // rgb = below * _SkyStrength, w = _SootAlbedo
+float4   gFogColor;          // rgb = linear fog color, w = fogMode (0=off, 1=linear, 2=exp, 3=exp2)
+float4   gFogParams;         // x = density, y = start, z = invRange, w = unused
+
+// Material / look globals
+float4   gLookA;             // x = _Fray, y = _ThickFloor, z = _LeastOpacity, w = _Grow
+float4   gLookB;             // x = _WispReach, y = _WispFadeFrom, z = _WispPuffLight / 0.364, w = _FringeShare
+float4   gLookC;             // x = _NearFadeFrom, y = invNearFadeRange, z = _WispBelow, w = _WispAbove
+float4   gLookD;             // x = _Fringe, y = _FringeRimFrom, z = _FringeRimTo, w = _FringeCore
+float4   gLookE;             // x = _SmokeFringe, y = _SmokeFringeRimFrom, z = _SmokeFringeRimTo, w = _SmokeFringeCore
+float4   gLookF;             // x = _SixColumns, y = _SixRows, z = _SixFrames, w = _Wisps
+float4   gLookG;             // x = _WispCoherence, y = _WispHold, z = _WispSheet, w = _WispBlend
+float4   gLookH;             // x = _WispAgeFrom, y = _WispAgeTo, z = _ThinWispAgeFrom, w = _ThinWispAgeTo
+float4   gLookI;             // x = _SixPlume, y = _Terminator, z = softParticlesOn, w = unused
+
+// Per-plume PrepareParticles parameters
+uint     gRawOffset;
+uint     gRawCount;
+float    gPuffAgeScale;
+float    gVolumeStrength;
+float    gVolumeBlend;
+float4x4 gVolumeMap;
+float4x4 gVolumePrevMap;
+float4x4 gVolumeToWorld;
+
+// Tile binning / shading parameters
+uint     gTotalParticles;
+uint     gCoarseWidth;       // ceil(width / 64)
+uint     gCoarseHeight;      // ceil(height / 64)
+uint     gWordCount;
+uint     gWordStride;
+uint     gTileOriginX;       // pixel offset (multiple of 8/16/32)
+uint     gTileOriginY;       // pixel offset (multiple of 8/16/32)
+uint     gMaxEdgeTiles;
+uint     gMaxDetailTiles;
+
+// Resources
+StructuredBuffer<RawParticle>      gRawParticles;
+StructuredBuffer<float4>           gHullLut;
+RWStructuredBuffer<BoundsData>     gBoundsRW;
+StructuredBuffer<BoundsData>       gBounds;
+RWStructuredBuffer<CullData>       gCullRW;
+StructuredBuffer<CullData>         gCull;
+RWStructuredBuffer<ShadeData>      gShadeRW;
+StructuredBuffer<ShadeData>        gShade;
+RWStructuredBuffer<uint>           gCoarseMaskRW;
+StructuredBuffer<uint>             gCoarseMask;
+AppendStructuredBuffer<uint>       gEdgeTileListRW;
+StructuredBuffer<uint>             gEdgeTileList;
+AppendStructuredBuffer<uint2>      gDetailTileListRW;
+StructuredBuffer<uint2>            gDetailTileList;
+
+Texture3D<float4> gVolumeTex;
+Texture3D<float4> gVolumePrev;
+SamplerState      sampler_linear_clamp;
+
+Texture2D<float4> gLightA;
+Texture2D<float4> gLightB;
+Texture2D<float4> gWispTex;
+
+Texture2D<float>   _CameraDepthTexture;
+RWTexture2D<half4> gOutput;
+RWTexture2D<half4> gOutputHalf;
+RWTexture2D<float> gEdgeFlag;
+
+static const uint MODE_PURE_PUFF = 0u;
+static const uint MODE_PURE_WISP = 1u;
+static const uint MODE_MIXED     = 2u;
+
+static const uint FLAG_MIRRORED      = 4u;
+static const uint FLAG_PUFF_BLEND    = 8u;
+static const uint FLAG_WISP_BLEND    = 16u;
+
+float Smoky(float3 color)
+{
+    return saturate((0.8 - dot(color, float3(0.299, 0.587, 0.114))) / 0.55);
+}
+
+float SampleVolumeReach(float3 worldPos)
+{
+    float reach = 1.0;
+    if (gVolumeStrength > 0.0)
+    {
+        float3 uvw = mul(gVolumeMap, float4(worldPos, 1.0)).xyz;
+        float4 vol = gVolumeTex.SampleLevel(sampler_linear_clamp, uvw, 0);
+        if (gVolumeBlend < 1.0)
+        {
+            float3 prevUvw = mul(gVolumePrevMap, float4(worldPos, 1.0)).xyz;
+            float4 prev = gVolumePrev.SampleLevel(sampler_linear_clamp, prevUvw, 0);
+            vol = lerp(prev, vol, gVolumeBlend);
+        }
+        float3 outward = mul((float3x3)gVolumeToWorld, vol.rgb * 2.0 - 1.0);
+        float outwardSize = length(outward);
+        float terminator = gLookI.y;
+        float farSide = smoothstep(-terminator, terminator, dot(outward / max(outwardSize, 1e-3), gToSun.xyz) + 0.05);
+        reach = (1.0 - vol.a * gVolumeStrength) * lerp(1.0, farSide, gLookI.x * gVolumeStrength * saturate(outwardSize * 4.0));
+    }
+    return reach;
+}
+
+float ComputeFogFactor(float eyeZ)
+{
+    float mode = gFogColor.w;
+    float factor = 1.0;
+    if (mode >= 0.5 && mode < 1.5)
+        factor = saturate((gFogParams.y + (1.0 / max(gFogParams.z, 1e-6)) - eyeZ) * gFogParams.z);
+    else if (mode >= 1.5 && mode < 2.5)
+        factor = saturate(exp2(-gFogParams.x * eyeZ * 1.442695));
+    else if (mode >= 2.5)
+    {
+        float f = gFogParams.x * eyeZ;
+        factor = saturate(exp2(-f * f * 1.442695));
+    }
+    return factor;
+}
+
+float SixWaysF(float3 a, float3 b, float3 l)
+{
+    float3 l2 = l * l;
+    return dot(l2, l > 0.0 ? a : b);
+}
+
+half SixWaysH(half3 a, half3 b, half3 l)
+{
+    half3 l2 = l * l;
+    return dot(l2, l > 0.0 ? a : b);
+}
+
+bool ProjectPoint(float3 worldPos, out float2 px)
+{
+    px = float2(0.0, 0.0);
+    float4 clip = mul(gViewProj, float4(worldPos, 1.0));
+    bool ok = clip.w > 1e-4;
+    if (ok)
+    {
+        float2 ndc = clip.xy / clip.w;
+        float u = ndc.x * 0.5 + 0.5;
+        float v = gCameraPos.w > 0.5 ? (-ndc.y * 0.5 + 0.5) : (ndc.y * 0.5 + 0.5);
+        px = float2(u, v) * gScreenSize.xy;
+    }
+    return ok;
+}
+
+// ============================================================================
+// KERNEL 0: PrepareParticles (per plume)
+// ============================================================================
+[numthreads(64, 1, 1)]
+void PrepareParticles(uint3 id : SV_DispatchThreadID)
+{
+    uint idx = id.x;
+    if (idx >= gRawCount)
+        return;
+
+    RawParticle raw = gRawParticles[gRawOffset + idx];
+    uint dst = raw.meta.x;
+
+    BoundsData outB = (BoundsData)0;
+    outB.screenRect = float4(1e9, 1e9, -1e9, -1e9);
+
+    float size = raw.posSize.w;
+    float fray = gLookA.x;
+    float leastOpacity = gLookA.z;
+    if (size <= 1e-4 || (raw.color.a <= 0.0 && leastOpacity > 0.0 && fray < 1.0))
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+
+    float3 centerW = raw.posSize.xyz;
+    float3 eye = gCameraPos.xyz;
+    float3 rel = centerW - eye;
+    float centerDist = length(rel);
+    if (centerDist <= 1e-3)
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+
+    float nearFadeFrom = gLookC.x;
+    float nearFadeInv = gLookC.y;
+    float halfSize = 0.5 * size;
+    if (nearFadeInv > 0.0 && centerDist + halfSize * gLookA.w <= nearFadeFrom)
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+
+    float eyeZ = dot(rel, gCameraForward.xyz);
+    if (eyeZ + halfSize * gLookA.w <= gCameraForward.w)
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+
+    // Upright billboard axes (exact match to ChimneySmoke.shader lines 375-384)
+    float3 planeNormal = rel / centerDist;
+    float3 toward = -planeNormal;
+    float3 worldUp = float3(0.0, 1.0, 0.0) - toward * toward.y;
+    float upLength = length(worldUp);
+    float3 cameraUp = normalize(gCameraUp.xyz - toward * dot(gCameraUp.xyz, toward) + float3(0.0, 1e-5, 0.0));
+    float3 up = normalize(lerp(cameraUp, worldUp / max(upLength, 1e-4), smoothstep(0.1, 0.35, upLength)));
+    float3 right = normalize(cross(toward, up));
+    up = cross(right, toward);
+
+    // Thinning & fringe classification
+    float smoky = Smoky(raw.color.rgb);
+    float fringed = smoothstep(lerp(gLookD.y, gLookE.y, smoky),
+                               lerp(gLookD.z, gLookE.z, smoky), raw.custom2.y);
+    float hard = saturate(raw.custom1.z);
+    float wispFrom = lerp(gLookH.z, gLookH.x, hard) * gPuffAgeScale;
+    float wispTo = max(wispFrom + 0.01, lerp(gLookH.w, gLookH.y, hard) * gPuffAgeScale);
+    float thinning = gLookF.w > 0.0
+        ? max(1.0 - smoothstep(gLookC.z, gLookC.w, raw.custom2.x),
+              smoothstep(wispFrom, wispTo, raw.custom1.w))
+        : 0.0;
+    float fringeMost = lerp(gLookD.x, gLookE.x, smoky) * fringed;
+    float wispReach = gLookB.x;
+
+    uint mode;
+    if (thinning <= 0.004 && fringeMost <= 0.004)
+        mode = MODE_PURE_PUFF;
+    else if (thinning >= 0.995)
+        mode = MODE_PURE_WISP;
+    else
+        mode = MODE_MIXED;
+
+    // Exact screen-space mip levels
+    float quadPx = max(1e-3, size * gCameraUp.w / max(centerDist, 0.1));
+    float puffMip = max(0.0, log2(128.0 / quadPx));
+    float wispMip = max(0.0, log2(128.0 / max(quadPx * wispReach, 1e-3)));
+
+    // Puff frame indices & UVs (skip 2nd tap when blend near 0/1 or puff is tiny on screen)
+    float puff = floor(raw.custom2.w);
+    bool mirrored = frac(raw.custom2.w) > 0.25;
+    float sixFrames = gLookF.z;
+    float sixCols = gLookF.x;
+    float sixRows = gLookF.y;
+    float atPuff = frac(raw.custom2.z) * sixFrames;
+    float firstPuff = floor(atPuff);
+    float puffBlend = atPuff - firstPuff;
+    bool puffBlendOn = (puffMip < 3.0 && puffBlend > 0.03 && puffBlend < 0.97);
+    if (!puffBlendOn && puffBlend >= 0.5)
+        firstPuff = fmod(firstPuff + 1.0, sixFrames);
+    float nextPuff = fmod(firstPuff + 1.0, sixFrames);
+
+    uint idx0 = (uint)clamp(puff * sixFrames + firstPuff, 0.0, 511.0);
+    uint idx1 = (uint)clamp(puff * sixFrames + nextPuff, 0.0, 511.0);
+
+    float2 cells = float2(sixCols, sixRows);
+    float2 cell0 = float2(fmod((float)idx0, sixCols), floor((float)idx0 / sixCols));
+    float2 cell1 = float2(fmod((float)idx1, sixCols), floor((float)idx1 / sixCols));
+    float2 puffBase0 = float2(cell0.x + 0.5, sixRows - 1.0 - cell0.y + 0.5) / cells;
+    float2 puffBase1 = float2(cell1.x + 0.5, sixRows - 1.0 - cell1.y + 0.5) / cells;
+
+    // Wisp frame indices & UVs
+    float2 turn = float2(cos(raw.custom1.y), sin(raw.custom1.y));
+    float wRow = clamp(floor(raw.custom1.x + 0.5), 0.0, 7.0);
+    float wAt = saturate(raw.custom1.w) * 8.0;
+    float wFirst = min(floor(wAt), 7.0);
+    float wNext = min(wFirst + 1.0, 7.0);
+    float wNextRow = wRow;
+    float wBlend = saturate(wAt - wFirst) * gLookG.w;
+    if (gLookG.x > 0.5)
+    {
+        float phase = saturate(frac(raw.custom1.x) / 0.49);
+        wAt = lerp(2.0 + 4.0 * phase, 7.0, saturate(raw.custom1.w));
+        if (gLookG.y > 0.5)
+            wAt = floor(2.0 + 5.99 * phase);
+        wFirst = min(floor(wAt), 7.0);
+        wNext = min(wFirst + 1.0, 7.0);
+        wBlend = wAt - wFirst;
+    }
+    else if (gLookG.z > 0.5)
+    {
+        wAt = saturate(raw.custom1.w) * 63.0;
+        float frame = min(floor(wAt), 62.0);
+        wFirst = fmod(frame, 8.0);
+        wRow = floor(frame / 8.0);
+        wNext = fmod(frame + 1.0, 8.0);
+        wNextRow = floor((frame + 1.0) / 8.0);
+        wBlend = wAt - frame;
+    }
+    bool wispBlendOn = (wBlend > 0.01 && wBlend < 0.99);
+    if (!wispBlendOn && wBlend >= 0.99)
+    {
+        wFirst = wNext;
+        wRow = wNextRow;
+    }
+    float2 wispBase0 = float2(wFirst + 0.5, 7.0 - wRow + 0.5) / 8.0;
+    float2 wispBase1 = float2(wNext + 0.5, 7.0 - wNextRow + 0.5) / 8.0;
+
+    // Tight 8-direction convex hull bounds & screen-space AABB
+    float4 hullRect;
+    float4 hullDiag;
+    float maxR;
+    float4 screenHullRect;
+    if (mode == MODE_PURE_PUFF)
+    {
+        float4 r0 = gHullLut[idx0 * 2u];
+        float4 d0 = gHullLut[idx0 * 2u + 1u];
+        if (puffBlendOn)
+        {
+            float4 r1 = gHullLut[idx1 * 2u];
+            float4 d1 = gHullLut[idx1 * 2u + 1u];
+            hullRect = float4(min(r0.x, r1.x), max(r0.y, r1.y), min(r0.z, r1.z), max(r0.w, r1.w));
+            hullDiag = float4(min(d0.x, d1.x), max(d0.y, d1.y), min(d0.z, d1.z), max(d0.w, d1.w));
+        }
+        else
+        {
+            hullRect = r0;
+            hullDiag = d0;
+        }
+        hullRect = float4(max(hullRect.x, -0.795), min(hullRect.y, 0.795), max(hullRect.z, -0.795), min(hullRect.w, 0.795));
+        screenHullRect = mirrored
+            ? float4(-hullRect.y, -hullRect.x, hullRect.z, hullRect.w)
+            : hullRect;
+        maxR = min(0.795, length(max(abs(hullRect.xz), abs(hullRect.yw))));
+    }
+    else if (mode == MODE_PURE_WISP)
+    {
+        uint wIdx0 = 512u + (uint)(wRow * 8.0 + wFirst);
+        uint wIdx1 = 512u + (uint)(wNextRow * 8.0 + wNext);
+        float4 r0 = gHullLut[wIdx0 * 2u];
+        float4 d0 = gHullLut[wIdx0 * 2u + 1u];
+        if (wispBlendOn)
+        {
+            float4 r1 = gHullLut[wIdx1 * 2u];
+            float4 d1 = gHullLut[wIdx1 * 2u + 1u];
+            hullRect = float4(min(r0.x, r1.x), max(r0.y, r1.y), min(r0.z, r1.z), max(r0.w, r1.w));
+            hullDiag = float4(min(d0.x, d1.x), max(d0.y, d1.y), min(d0.z, d1.z), max(d0.w, d1.w));
+        }
+        else
+        {
+            hullRect = r0;
+            hullDiag = d0;
+        }
+        hullRect *= wispReach;
+        hullDiag *= wispReach;
+        float2 c0 = float2(hullRect.x, hullRect.z);
+        float2 c1 = float2(hullRect.y, hullRect.z);
+        float2 c2 = float2(hullRect.x, hullRect.w);
+        float2 c3 = float2(hullRect.y, hullRect.w);
+        float2 p0 = float2(c0.x * turn.x - c0.y * turn.y, c0.x * turn.y + c0.y * turn.x);
+        float2 p1 = float2(c1.x * turn.x - c1.y * turn.y, c1.x * turn.y + c1.y * turn.x);
+        float2 p2 = float2(c2.x * turn.x - c2.y * turn.y, c2.x * turn.y + c2.y * turn.x);
+        float2 p3 = float2(c3.x * turn.x - c3.y * turn.y, c3.x * turn.y + c3.y * turn.x);
+        screenHullRect = float4(
+            min(min(p0.x, p1.x), min(p2.x, p3.x)),
+            max(max(p0.x, p1.x), max(p2.x, p3.x)),
+            min(min(p0.y, p1.y), min(p2.y, p3.y)),
+            max(max(p0.y, p1.y), max(p2.y, p3.y)));
+        screenHullRect = float4(max(screenHullRect.x, -wispReach), min(screenHullRect.y, wispReach),
+                                max(screenHullRect.z, -wispReach), min(screenHullRect.w, wispReach));
+        maxR = wispReach;
+    }
+    else
+    {
+        // Store tight puff 8-hull in hullRect/hullDiag so MODE_MIXED skips puff fetches outside the puff lobes!
+        float4 pr0 = gHullLut[idx0 * 2u];
+        float4 pd0 = gHullLut[idx0 * 2u + 1u];
+        if (puffBlendOn)
+        {
+            float4 pr1 = gHullLut[idx1 * 2u];
+            float4 pd1 = gHullLut[idx1 * 2u + 1u];
+            hullRect = float4(min(pr0.x, pr1.x), max(pr0.y, pr1.y), min(pr0.z, pr1.z), max(pr0.w, pr1.w));
+            hullDiag = float4(min(pd0.x, pd1.x), max(pd0.y, pd1.y), min(pd0.z, pd1.z), max(pd0.w, pd1.w));
+        }
+        else
+        {
+            hullRect = pr0;
+            hullDiag = pd0;
+        }
+        hullRect = float4(max(hullRect.x, -0.795), min(hullRect.y, 0.795), max(hullRect.z, -0.795), min(hullRect.w, 0.795));
+        float4 puffScreen = mirrored
+            ? float4(-hullRect.y, -hullRect.x, hullRect.z, hullRect.w)
+            : hullRect;
+
+        // Compute rotated wisp bounding box and union with puff screen box for tight tile binning!
+        uint wIdx0 = 512u + (uint)(wRow * 8.0 + wFirst);
+        uint wIdx1 = 512u + (uint)(wNextRow * 8.0 + wNext);
+        float4 wr = gHullLut[wIdx0 * 2u];
+        if (wispBlendOn)
+        {
+            float4 wr1 = gHullLut[wIdx1 * 2u];
+            wr = float4(min(wr.x, wr1.x), max(wr.y, wr1.y), min(wr.z, wr1.z), max(wr.w, wr1.w));
+        }
+        wr *= wispReach;
+        float2 c0 = float2(wr.x, wr.z);
+        float2 c1 = float2(wr.y, wr.z);
+        float2 c2 = float2(wr.x, wr.w);
+        float2 c3 = float2(wr.y, wr.w);
+        float2 p0 = float2(c0.x * turn.x - c0.y * turn.y, c0.x * turn.y + c0.y * turn.x);
+        float2 p1 = float2(c1.x * turn.x - c1.y * turn.y, c1.x * turn.y + c1.y * turn.x);
+        float2 p2 = float2(c2.x * turn.x - c2.y * turn.y, c2.x * turn.y + c2.y * turn.x);
+        float2 p3 = float2(c3.x * turn.x - c3.y * turn.y, c3.x * turn.y + c3.y * turn.x);
+        float4 wispScreen = float4(
+            max(min(min(p0.x, p1.x), min(p2.x, p3.x)), -wispReach),
+            min(max(max(p0.x, p1.x), max(p2.x, p3.x)),  wispReach),
+            max(min(min(p0.y, p1.y), min(p2.y, p3.y)), -wispReach),
+            min(max(max(p0.y, p1.y), max(p2.y, p3.y)),  wispReach));
+
+        screenHullRect = float4(
+            min(puffScreen.x, wispScreen.x),
+            max(puffScreen.y, wispScreen.y),
+            min(puffScreen.z, wispScreen.z),
+            max(puffScreen.w, wispScreen.w));
+        maxR = min(max(0.795, wispReach), length(max(abs(screenHullRect.xz), abs(screenHullRect.yw))));
+    }
+
+    float3 w0 = centerW + (right * screenHullRect.x + up * screenHullRect.z) * halfSize;
+    float3 w1 = centerW + (right * screenHullRect.y + up * screenHullRect.z) * halfSize;
+    float3 w2 = centerW + (right * screenHullRect.x + up * screenHullRect.w) * halfSize;
+    float3 w3 = centerW + (right * screenHullRect.y + up * screenHullRect.w) * halfSize;
+
+    float2 s0, s1, s2, s3;
+    bool ok0 = ProjectPoint(w0, s0);
+    bool ok1 = ProjectPoint(w1, s1);
+    bool ok2 = ProjectPoint(w2, s2);
+    bool ok3 = ProjectPoint(w3, s3);
+    if (!ok0 && !ok1 && !ok2 && !ok3)
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+    float2 minPx, maxPx;
+    if (ok0 && ok1 && ok2 && ok3)
+    {
+        minPx = min(min(s0, s1), min(s2, s3));
+        maxPx = max(max(s0, s1), max(s2, s3));
+    }
+    else
+    {
+        minPx = float2(0.0, 0.0);
+        maxPx = gScreenSize.xy - 1.0;
+    }
+
+    if (maxPx.x < 0.0 || maxPx.y < 0.0 || minPx.x >= gScreenSize.x || minPx.y >= gScreenSize.y)
+    {
+        gBoundsRW[dst] = outB;
+        return;
+    }
+    minPx = clamp(floor(minPx), 0.0, gScreenSize.xy - 1.0);
+    maxPx = clamp(ceil(maxPx), 0.0, gScreenSize.xy - 1.0);
+
+    float z0 = dot(w0 - eye, gCameraForward.xyz);
+    float z1 = dot(w1 - eye, gCameraForward.xyz);
+    float z2 = dot(w2 - eye, gCameraForward.xyz);
+    float z3 = dot(w3 - eye, gCameraForward.xyz);
+    float minEyeZ = min(min(z0, z1), min(z2, z3));
+    float maxEyeZ = max(max(z0, z1), max(z2, z3));
+
+    // 5-point 3D light volume gradient
+    float reachCenter = 1.0;
+    float reachGradX = 0.0;
+    float reachGradY = 0.0;
+    if (gVolumeStrength > 0.0)
+    {
+        float span = max(0.35, min(0.75, maxR));
+        float stepM = span * halfSize;
+        reachCenter = SampleVolumeReach(centerW);
+        float rPosX = SampleVolumeReach(centerW + right * stepM);
+        float rNegX = SampleVolumeReach(centerW - right * stepM);
+        float rPosY = SampleVolumeReach(centerW + up * stepM);
+        float rNegY = SampleVolumeReach(centerW - up * stepM);
+        reachGradX = (rPosX - rNegX) / (2.0 * span);
+        reachGradY = (rPosY - rNegY) / (2.0 * span);
+    }
+
+    float share = pow(max(raw.color.a, 0.0), 1.0 - 0.5 * fray);
+    float depthShare = -0.189 * log(max(1.0 - 0.995 * share, 1e-4));
+    float wispFullOpacity = pow(max(raw.color.a, 0.0), 1.0 - fray);
+    float wispCut = fray * (1.0 - raw.color.a);
+    float wispInvOneMinusCut = 1.0 / max(1.0 - wispCut, 0.05);
+
+    float flip = mirrored ? -1.0 : 1.0;
+    float3 sunWay = float3(dot(gToSun.xyz, right) * flip, dot(gToSun.xyz, up), dot(gToSun.xyz, toward));
+    float3 upWay = float3(right.y * flip, up.y, toward.y);
+
+    static const float3 meanA = float3(0.47, 0.54, 0.70);
+    static const float3 meanB = float3(0.48, 0.53, 0.35);
+    float wispDirectFactor = SixWaysF(meanA, meanB, sunWay);
+
+    float3 albedo = lerp(raw.color.rgb, 1.0, gSkyBelow.w);
+    float fill = saturate(dot(albedo, float3(0.299, 0.587, 0.114)) / 0.85);
+
+    uint flags = mode
+        | (mirrored ? FLAG_MIRRORED : 0u)
+        | (puffBlendOn ? FLAG_PUFF_BLEND : 0u)
+        | (wispBlendOn ? FLAG_WISP_BLEND : 0u);
+
+    float invHalfSize = 2.0 / size;
+
+    outB.screenRect = float4(minPx, maxPx);
+    outB.depthPad = float4(minEyeZ, maxEyeZ, 0.0, 0.0);
+    gBoundsRW[dst] = outB;
+
+    CullData outC;
+    outC.plane = float4(planeNormal, centerDist);
+    outC.axisX = float4(right * invHalfSize, maxR * maxR);
+    outC.axisY = up * invHalfSize;
+    outC.flags = flags;
+    gCullRW[dst] = outC;
+
+    ShadeData outS;
+    outS.hullRect     = hullRect;
+    outS.hullDiag     = hullDiag;
+    outS.puffUV       = float4(puffBase0, puffBase1 - puffBase0);
+    outS.puffParams   = float4(puffBlend, puffMip, 6.0 * depthShare, thinning);
+    outS.wispUV       = float4(wispBase0, wispBase1 - wispBase0);
+    outS.wispAxes     = float4(turn, wispMip, wBlend);
+    outS.wispParams   = float4(wispCut, wispInvOneMinusCut, wispFullOpacity, fill);
+    outS.fringeParams = float4(fringeMost * (1.0 - thinning), lerp(gLookD.w, gLookE.w, smoky), wispReach, ComputeFogFactor(max(eyeZ, 0.0)));
+    outS.reachGrad    = float4(reachCenter, reachGradX, reachGradY, wispDirectFactor);
+    outS.albedo       = float4(albedo, 0.0);
+    if (mode == MODE_PURE_WISP)
+    {
+        float3 u2 = upWay * upWay;
+        float wAbove = dot(u2, upWay > 0.0 ? meanA : meanB);
+        float wBelow = dot(u2, upWay > 0.0 ? meanB : meanA);
+        float3 flatSky = gSkyAbove.rgb * lerp(0.51, wAbove, 0.5) + gSkyBelow.rgb * (wBelow * 0.5);
+        outS.sunWay = float4(flatSky + gScatteredColor.rgb * fill, 0.0625 / max(wispReach, 1e-4));
+        outS.upWay  = float4(gSunColor.rgb * wispDirectFactor, 0.0);
+    }
+    else
+    {
+        outS.sunWay = float4(sunWay, 0.0);
+        outS.upWay  = float4(upWay, 0.0);
+    }
+    gShadeRW[dst] = outS;
+}
+
+// ============================================================================
+// KERNEL 1: BinCoarse (tile-centric 64x64 coarse binning: ZERO atomics, ZERO ClearTiles!)
+// ============================================================================
+[numthreads(64, 1, 1)]
+void BinCoarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tx = (gTileOriginX >> 6u) + groupId.x;
+    uint ty = (gTileOriginY >> 6u) + groupId.y;
+    if (tx >= gCoarseWidth || ty >= gCoarseHeight)
+        return;
+
+    float tileMinX = (float)(tx << 6u);
+    float tileMinY = (float)(ty << 6u);
+    float tileMaxX = tileMinX + 63.0;
+    float tileMaxY = tileMinY + 63.0;
+    uint dstBase = (ty * gCoarseWidth + tx) * gWordStride;
+
+    for (uint w = gtId.x; w < gWordCount; w += 64u)
+    {
+        uint baseP = w << 5u;
+        uint endP = min(baseP + 32u, gTotalParticles);
+        uint mask = 0u;
+        for (uint p = baseP; p < endP; p++)
+        {
+            float4 sr = gBounds[p].screenRect;
+            if (sr.z >= tileMinX && sr.x <= tileMaxX && sr.w >= tileMinY && sr.y <= tileMaxY)
+                mask |= (1u << (p - baseP));
+        }
+        gCoarseMaskRW[dstBase + w] = mask;
+    }
+}
+
+// ============================================================================
+// Shared pixel evaluation helper (used by both 1x1 ShadeTiles and 2x2 VRS)
+// ============================================================================
+groupshared uint   sFineMask[128];
+groupshared uint   sFineMaskQ[4][128];
+groupshared uint   sCoarseActive;
+groupshared uint   sFineActive;
+groupshared uint   sTileMaxZInt;
+groupshared uint   sTileMinPartZInt;
+groupshared uint   sTileMaxPartZInt;
+groupshared uint   sQuadMinPartZ[4];
+groupshared uint   sQuadMaxPartZ[4];
+groupshared uint   sEdgeCount;
+groupshared uint   sEdgeQuads[64];
+groupshared float4 sEdgeZ[64];
+groupshared uint   sBlockState[64];
+groupshared uint   sSub8EdgeMask[16];
+groupshared uint   sQuadDetailMask[4];
+groupshared half4  sBlockCol[64];
+
+half4 ShadePixelWithMask(float2 pxCenter, float sceneEyeZ, uint quadIdx, bool useQuadMask, float depthSplitZ, out half outBehindDelta)
+{
+    float2 uv = pxCenter * gScreenSize.zw;
+    float3 R = gRayOrigin.xyz + uv.x * gRayRight.xyz + uv.y * gRayUp.xyz;
+    float rayLen = length(R);
+
+    half thickFloor = (half)gLookA.y;
+    half invOneMinusThickFloor = (half)(1.0 / max(1.0 - gLookA.y, 1e-4));
+    half leastOpacity = (half)gLookA.z;
+    half wispFadeFrom = (half)gLookB.y;
+    half wispScaleLight = (half)gLookB.z;
+    half fringeShare = (half)gLookB.w;
+    float nearFadeFrom = gLookC.x;
+    float nearFadeInv = gLookC.y;
+    half2 puffUVScale = half2(0.5 / gLookF.x, 0.5 / gLookF.y);
+    half invFade = (half)gSkyAbove.w;
+    bool softOn = gLookI.z > 0.5;
+    half3 sunDirCol = (half3)gSunColor.rgb;
+    half maxLight = (half)gSunColor.w;
+    half3 scatteredBase = (half3)gScatteredColor.rgb;
+    half grey = (half)gScatteredColor.w;
+    half3 skyAboveCol = (half3)gSkyAbove.rgb;
+    half3 skyBelowCol = (half3)gSkyBelow.rgb;
+    half3 fogCol = (half3)gFogColor.rgb;
+    bool fogOn = gFogColor.w > 0.5;
+    static const half3 meanA = half3(0.47, 0.54, 0.70);
+    static const half3 meanB = half3(0.48, 0.53, 0.35);
+
+    half3 accum = 0;
+    half trans = 1.0h;
+    half behindDelta = 0.0h;
+
+    for (uint w2 = 0u; w2 < gWordCount; w2++)
+    {
+        if (trans < 0.004h)
+            break;
+        uint word = useQuadMask ? sFineMaskQ[quadIdx][w2] : sFineMask[w2];
+        while (word != 0u)
+        {
+            uint b = firstbitlow(word);
+            word &= word - 1u;
+
+            uint pIdx = (w2 << 5u) + b;
+            // FAST CULL: load ONLY 48 bytes (CullData) before touching ShadeData!
+            CullData c = gCull[pIdx];
+
+            float denom = dot(R, c.plane.xyz);
+            if (denom <= 1e-4)
+                continue;
+            float hitZ = c.plane.w / denom;
+            if (hitZ >= sceneEyeZ)
+                continue;
+
+            float lx = hitZ * dot(R, c.axisX.xyz);
+            float ly = hitZ * dot(R, c.axisY);
+            float r2 = lx * lx + ly * ly;
+            if (r2 >= c.axisX.w)
+                continue;
+
+            half nearFade = 1.0h;
+            if (nearFadeInv > 0.0)
+            {
+                nearFade = (half)saturate((hitZ * rayLen - nearFadeFrom) * nearFadeInv);
+                if (nearFade <= 0.0h)
+                    continue;
+            }
+
+            // Lazy field-by-field loads from gShade[pIdx]: avoids loading all
+            // 192 bytes into 48 registers before hull & alpha rejection!
+            uint flags = c.flags;
+            uint mode = flags & 3u;
+            half opacity = 0.0h;
+            half3 light = 0.0h;
+
+            if (mode == MODE_PURE_PUFF)
+            {
+                float mx = (flags & FLAG_MIRRORED) != 0u ? -lx : lx;
+                float4 hRect = gShade[pIdx].hullRect;
+                if (mx < hRect.x || mx > hRect.y || ly < hRect.z || ly > hRect.w)
+                    continue;
+                float4 hDiag = gShade[pIdx].hullDiag;
+                float d1 = mx + ly;
+                float d2 = mx - ly;
+                if (d1 < hDiag.x || d1 > hDiag.y || d2 < hDiag.z || d2 > hDiag.w)
+                    continue;
+
+                float4 pUV = gShade[pIdx].puffUV;
+                float4 pPar = gShade[pIdx].puffParams;
+                float2 uv0 = pUV.xy + float2(mx, ly) * puffUVScale;
+                float mip = pPar.y;
+                half4 bTex = (half4)gLightB.SampleLevel(sampler_linear_clamp, uv0, mip);
+                if ((flags & FLAG_PUFF_BLEND) != 0u)
+                    bTex = lerp(bTex, (half4)gLightB.SampleLevel(sampler_linear_clamp, uv0 + pUV.zw, mip), (half)pPar.x);
+
+                half rootPuff = saturate((bTex.a - thickFloor) * invOneMinusThickFloor);
+                if (rootPuff <= 0.001h)
+                    continue;
+
+                opacity = 1.0h - (half)pow(max(1.0 - (float)(rootPuff * rootPuff), 1e-3), pPar.z);
+                if (opacity < leastOpacity)
+                    continue;
+
+                half4 aTex = (half4)gLightA.SampleLevel(sampler_linear_clamp, uv0, mip);
+                if ((flags & FLAG_PUFF_BLEND) != 0u)
+                    aTex = lerp(aTex, (half4)gLightA.SampleLevel(sampler_linear_clamp, uv0 + pUV.zw, mip), (half)pPar.x);
+
+                float4 rg = gShade[pIdx].reachGrad;
+                half reach = (half)saturate(rg.x + lx * rg.y + ly * rg.z);
+                half3 sunWay = (half3)gShade[pIdx].sunWay.xyz;
+                half3 upWay = (half3)gShade[pIdx].upWay.xyz;
+                half direct = SixWaysH(aTex.rgb, bTex.rgb, sunWay) * reach;
+                half3 sun = sunDirCol * direct + scatteredBase * (half)gShade[pIdx].wispParams.w;
+                half allRound = (aTex.r + aTex.g + aTex.b + bTex.r + bTex.g + bTex.b) * (1.0h / 6.0h);
+                half3 u2 = upWay * upWay;
+                half fromAbove = dot(u2, upWay > 0.0h ? aTex.rgb : bTex.rgb);
+                half fromBelow = dot(u2, upWay > 0.0h ? bTex.rgb : aTex.rgb);
+                half3 sky = skyAboveCol * lerp(allRound, fromAbove, 0.5h) + skyBelowCol * (fromBelow * 0.5h);
+                light = min(sky + sun, maxLight);
+            }
+            else if (mode == MODE_PURE_WISP)
+            {
+                float4 wAxes = gShade[pIdx].wispAxes;
+                float2 turn = wAxes.xy;
+                float tx = lx * turn.x + ly * turn.y;
+                float ty = -lx * turn.y + ly * turn.x;
+                float4 hRect = gShade[pIdx].hullRect;
+                if (tx < hRect.x || tx > hRect.y || ty < hRect.z || ty > hRect.w)
+                    continue;
+                float4 hDiag = gShade[pIdx].hullDiag;
+                float d1 = tx + ty;
+                float d2 = tx - ty;
+                if (d1 < hDiag.x || d1 > hDiag.y || d2 < hDiag.z || d2 > hDiag.w)
+                    continue;
+
+                float4 wUV = gShade[pIdx].wispUV;
+                float4 sWay = gShade[pIdx].sunWay;
+                float2 wuv0 = wUV.xy + float2(tx, ty) * sWay.w;
+                float wMip = wAxes.z;
+                half4 bw = (half4)gWispTex.SampleLevel(sampler_linear_clamp, wuv0, wMip);
+                if ((flags & FLAG_WISP_BLEND) != 0u)
+                    bw = lerp(bw, (half4)gWispTex.SampleLevel(sampler_linear_clamp, wuv0 + wUV.zw, wMip), (half)wAxes.w);
+
+                if (wispFadeFrom < 0.999h)
+                {
+                    half wispOut = (half)gShade[pIdx].fringeParams.z;
+                    bw.a *= 1.0h - smoothstep(wispFadeFrom * wispOut, wispOut, (half)sqrt(r2));
+                }
+
+                float4 wPar = gShade[pIdx].wispParams;
+                opacity = saturate((bw.a - (half)wPar.x) * (half)wPar.y) * (half)wPar.z;
+                if (opacity < leastOpacity)
+                    continue;
+
+                float4 rg = gShade[pIdx].reachGrad;
+                half reach = (half)saturate(rg.x + lx * rg.y + ly * rg.z);
+                light = min((half3)sWay.xyz + (half3)gShade[pIdx].upWay.xyz * reach, maxLight) * bw.rgb * wispScaleLight;
+            }
+            else
+            {
+                half puffOut = (half)sqrt(r2);
+                float4 fPar = gShade[pIdx].fringeParams;
+                float4 pPar = gShade[pIdx].puffParams;
+                half wispOut = (half)fPar.z;
+                half wispy = (half)pPar.w;
+                float mx = (flags & FLAG_MIRRORED) != 0u ? -lx : lx;
+                bool readPuff = wispy < 0.995h && puffOut < 0.79h;
+                if (readPuff)
+                {
+                    float4 hRect = gShade[pIdx].hullRect;
+                    readPuff = (mx >= hRect.x && mx <= hRect.y && ly >= hRect.z && ly <= hRect.w);
+                    if (readPuff)
+                    {
+                        float4 hDiag = gShade[pIdx].hullDiag;
+                        float d1 = mx + ly;
+                        float d2 = mx - ly;
+                        readPuff = (d1 >= hDiag.x && d1 <= hDiag.y && d2 >= hDiag.z && d2 <= hDiag.w);
+                    }
+                }
+
+                half4 bTex = 0;
+                float4 pUV = 0;
+                float2 uv0 = 0;
+                float mip = pPar.y;
+                if (readPuff)
+                {
+                    pUV = gShade[pIdx].puffUV;
+                    uv0 = pUV.xy + float2(mx, ly) * puffUVScale;
+                    bTex = (half4)gLightB.SampleLevel(sampler_linear_clamp, uv0, mip);
+                    if ((flags & FLAG_PUFF_BLEND) != 0u)
+                        bTex = lerp(bTex, (half4)gLightB.SampleLevel(sampler_linear_clamp, uv0 + pUV.zw, mip), (half)pPar.x);
+                }
+
+                half rootPuff = saturate((bTex.a - thickFloor) * invOneMinusThickFloor);
+                half fringe = puffOut < wispOut
+                    ? (half)fPar.x * (1.0h - smoothstep(0.0h, (half)fPar.y, rootPuff))
+                    : 0.0h;
+                half wispyHere = max(wispy, fringe);
+                bool readWisp = wispyHere > 0.005h && puffOut < wispOut;
+                if (rootPuff <= 0.001h && !readWisp)
+                    continue;
+
+                half4 bw = 0;
+                half wispOpacity = 0.0h;
+                float4 wPar = gShade[pIdx].wispParams;
+                if (readWisp)
+                {
+                    float4 wAxes = gShade[pIdx].wispAxes;
+                    float4 wUV = gShade[pIdx].wispUV;
+                    float2 turn = wAxes.xy;
+                    float tx = lx * turn.x + ly * turn.y;
+                    float ty = -lx * turn.y + ly * turn.x;
+                    float wScale = 0.0625 / (float)wispOut;
+                    float2 wuv0 = wUV.xy + float2(tx, ty) * wScale;
+                    float wMip = wAxes.z;
+                    bw = (half4)gWispTex.SampleLevel(sampler_linear_clamp, wuv0, wMip);
+                    if ((flags & FLAG_WISP_BLEND) != 0u)
+                        bw = lerp(bw, (half4)gWispTex.SampleLevel(sampler_linear_clamp, wuv0 + wUV.zw, wMip), (half)wAxes.w);
+                    if (wispFadeFrom < 0.999h)
+                        bw.a *= 1.0h - smoothstep(wispFadeFrom * wispOut, wispOut, puffOut);
+                    wispOpacity = saturate((bw.a - (half)wPar.x) * (half)wPar.y) * (half)wPar.z;
+                }
+
+                half seenTotal;
+                half mixWisp;
+                if (wispOpacity <= 0.0h)
+                {
+                    if (rootPuff <= 0.001h)
+                        continue;
+                    opacity = 1.0h - (half)pow(max(1.0 - (float)(rootPuff * rootPuff), 1e-3), pPar.z * (1.0 - (float)wispy));
+                    mixWisp = 0.0h;
+                }
+                else
+                {
+                    half depthPuff = rootPuff > 0.001h ? -6.0h * (half)log(max(1.0 - (float)(rootPuff * rootPuff), 1e-3)) : 0.0h;
+                    half seenWisp = -(half)log(max(1.0 - (float)wispOpacity, 1e-3));
+                    half depthShare = (half)(pPar.z * (1.0 / 6.0));
+                    half seenAs = lerp(depthShare * depthPuff, seenWisp, wispy);
+                    half seenFringe = fringe > 0.0h ? -(half)log(max(1.0 - (float)(wispOpacity * fringeShare), 1e-3)) * fringe : 0.0h;
+                    seenTotal = seenAs + seenFringe;
+                    opacity = 1.0h - (half)exp(-(float)seenTotal);
+                    mixWisp = saturate((wispy * seenWisp + seenFringe) / max(seenTotal, 1e-4h));
+                }
+                if (opacity < leastOpacity)
+                    continue;
+
+                float4 rg = gShade[pIdx].reachGrad;
+                half reach = (half)saturate(rg.x + lx * rg.y + ly * rg.z);
+                half3 sunWay = (half3)gShade[pIdx].sunWay.xyz;
+                half3 upWay = (half3)gShade[pIdx].upWay.xyz;
+                half3 u2 = upWay * upWay;
+
+                if (mixWisp < 0.999h && rootPuff > 0.001h)
+                {
+                    half4 aTex = (half4)gLightA.SampleLevel(sampler_linear_clamp, uv0, mip);
+                    if ((flags & FLAG_PUFF_BLEND) != 0u)
+                        aTex = lerp(aTex, (half4)gLightA.SampleLevel(sampler_linear_clamp, uv0 + pUV.zw, mip), (half)pPar.x);
+                    half direct = SixWaysH(aTex.rgb, bTex.rgb, sunWay) * reach;
+                    half3 sun = sunDirCol * direct + scatteredBase * (half)wPar.w;
+                    half allRound = (aTex.r + aTex.g + aTex.b + bTex.r + bTex.g + bTex.b) * (1.0h / 6.0h);
+                    half fromAbove = dot(u2, upWay > 0.0h ? aTex.rgb : bTex.rgb);
+                    half fromBelow = dot(u2, upWay > 0.0h ? bTex.rgb : aTex.rgb);
+                    half3 sky = skyAboveCol * lerp(allRound, fromAbove, 0.5h) + skyBelowCol * (fromBelow * 0.5h);
+                    light = min(sky + sun, maxLight);
+                }
+
+                if (mixWisp > 0.001h)
+                {
+                    half wAbove = dot(u2, upWay > 0.0h ? meanA : meanB);
+                    half wBelow = dot(u2, upWay > 0.0h ? meanB : meanA);
+                    half3 flatSun = sunDirCol * ((half)rg.w * reach) + scatteredBase * (half)wPar.w;
+                    half3 flatSky = skyAboveCol * lerp(0.51h, wAbove, 0.5h) + skyBelowCol * (wBelow * 0.5h);
+                    half3 wispLight = min(flatSky + flatSun, maxLight) * bw.rgb * wispScaleLight;
+                    light = mixWisp >= 0.999h ? wispLight : lerp(light, wispLight, mixWisp);
+                }
+            }
+
+            light = lerp(light, dot(light, half3(0.299h, 0.587h, 0.114h)), grey);
+            half3 rgb = (half3)gShade[pIdx].albedo.rgb * light;
+
+            if (softOn)
+                opacity *= (half)saturate((float)invFade * (sceneEyeZ - hitZ));
+            opacity *= nearFade;
+
+            if (fogOn)
+                rgb = lerp(fogCol, rgb, (half)gShade[pIdx].fringeParams.w);
+
+            half contrib = trans * opacity;
+            if (hitZ >= depthSplitZ)
+                behindDelta += contrib;
+            accum += contrib * rgb;
+            trans *= (1.0h - opacity);
+            if (trans < 0.004h)
+                break;
+        }
+    }
+
+    outBehindDelta = behindDelta;
+    return half4(accum, 1.0h - trans);
+}
+
+half4 ShadePixel(float2 pxCenter, float sceneEyeZ)
+{
+    half dummy;
+    return ShadePixelWithMask(pxCenter, sceneEyeZ, 0u, false, 1e30, dummy);
+}
+
+// ============================================================================
+// KERNEL 3: ShadeTiles (8x8 pixels, 1x1 full resolution)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void ShadeTiles(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    uint2 px = uint2(gTileOriginX + groupId.x * 8u + gtId.x,
+                     gTileOriginY + groupId.y * 8u + gtId.y);
+    uint screenW = (uint)gScreenSize.x;
+    uint screenH = (uint)gScreenSize.y;
+    bool inBounds = (px.x < screenW && px.y < screenH);
+
+    uint coarseX = (gTileOriginX + groupId.x * 8u) >> 6u;
+    uint coarseY = (gTileOriginY + groupId.y * 8u) >> 6u;
+    uint coarseBase = (coarseY * gCoarseWidth + coarseX) * gWordStride;
+
+    if (tid == 0u)
+    {
+        sCoarseActive = 0u;
+        sFineActive = 0u;
+        sTileMaxZInt = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint coarseOr = 0u;
+    for (uint wc = tid; wc < gWordCount; wc += 64u)
+        coarseOr |= gCoarseMask[coarseBase + wc];
+    if (coarseOr != 0u)
+        InterlockedOr(sCoarseActive, coarseOr);
+    GroupMemoryBarrierWithGroupSync();
+
+    float sceneEyeZ = 1e6;
+    if (sCoarseActive != 0u && inBounds)
+    {
+        float rawZ = _CameraDepthTexture.Load(int3(px, 0)).r;
+        sceneEyeZ = 1.0 / (gZBufferParams.z * rawZ + gZBufferParams.w);
+        InterlockedMax(sTileMaxZInt, asuint(sceneEyeZ));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sCoarseActive != 0u)
+    {
+        float tileMaxEyeZ = asfloat(sTileMaxZInt);
+        float tileMinX = (float)(gTileOriginX + groupId.x * 8u);
+        float tileMinY = (float)(gTileOriginY + groupId.y * 8u);
+        float tileMaxX = tileMinX + 7.0;
+        float tileMaxY = tileMinY + 7.0;
+
+        uint localOr = 0u;
+        for (uint w = tid; w < gWordCount; w += 64u)
+        {
+            uint mask = gCoarseMask[coarseBase + w];
+            uint fine = 0u;
+            while (mask != 0u)
+            {
+                uint b = firstbitlow(mask);
+                mask &= mask - 1u;
+                uint pIdx = (w << 5u) + b;
+                BoundsData bd = gBounds[pIdx];
+                if (bd.screenRect.z >= tileMinX && bd.screenRect.x <= tileMaxX
+                    && bd.screenRect.w >= tileMinY && bd.screenRect.y <= tileMaxY
+                    && bd.depthPad.x < tileMaxEyeZ)
+                    fine |= (1u << b);
+            }
+            sFineMask[w] = fine;
+            localOr |= fine;
+        }
+        if (localOr != 0u)
+            InterlockedOr(sFineActive, localOr);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sFineActive == 0u || !inBounds)
+    {
+        if (inBounds)
+            gOutput[px] = half4(0, 0, 0, 0);
+        return;
+    }
+
+    gOutput[px] = ShadePixel(float2(px) + 0.5, sceneEyeZ);
+}
+
+// ============================================================================
+// KERNEL 4: ShadeTilesVRS (16x16 pixels = 8x8 half-res quads;
+//           Wave 1: 1x half-res shading for all interior quads (zero divergence)
+//           Wave 2: cooperative 64-thread full 1x1 shading ONLY on depth edges!)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void ShadeTilesVRS(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    uint2 basePx = uint2(gTileOriginX + groupId.x * 16u + gtId.x * 2u,
+                         gTileOriginY + groupId.y * 16u + gtId.y * 2u);
+    uint2 qPx = basePx >> 1u;
+    uint screenW = (uint)gScreenSize.x;
+    uint screenH = (uint)gScreenSize.y;
+    bool in00 = (basePx.x < screenW && basePx.y < screenH);
+    bool in10 = (basePx.x + 1u < screenW && basePx.y < screenH);
+    bool in01 = (basePx.x < screenW && basePx.y + 1u < screenH);
+    bool in11 = (basePx.x + 1u < screenW && basePx.y + 1u < screenH);
+
+    // 16x16 tile lies completely inside ONE 64x64 coarse tile (16 divides 64).
+    uint coarseX = (gTileOriginX + groupId.x * 16u) >> 6u;
+    uint coarseY = (gTileOriginY + groupId.y * 16u) >> 6u;
+    uint coarseBase = (coarseY * gCoarseWidth + coarseX) * gWordStride;
+
+    if (tid == 0u)
+    {
+        sCoarseActive = 0u;
+        sFineActive = 0u;
+        sTileMaxZInt = 0u;
+        sTileMinPartZInt = 0x7F7FFFFFu;
+        sTileMaxPartZInt = 0u;
+        sEdgeCount = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint coarseOr = 0u;
+    for (uint wc = tid; wc < gWordCount; wc += 64u)
+        coarseOr |= gCoarseMask[coarseBase + wc];
+    if (coarseOr != 0u)
+        InterlockedOr(sCoarseActive, coarseOr);
+    GroupMemoryBarrierWithGroupSync();
+
+    float z00 = 1e6, z10 = 1e6, z01 = 1e6, z11 = 1e6;
+    float qMinZ = 1e6, qMaxZ = 0.0;
+    float qMinZEdge = 1e6, qMaxZEdge = 0.0;
+    if (sCoarseActive != 0u && in00)
+    {
+        float r00 = _CameraDepthTexture.Load(int3(basePx, 0)).r;
+        float r10 = in10 ? _CameraDepthTexture.Load(int3(basePx + uint2(1u, 0u), 0)).r : r00;
+        float r01 = in01 ? _CameraDepthTexture.Load(int3(basePx + uint2(0u, 1u), 0)).r : r00;
+        float r11 = in11 ? _CameraDepthTexture.Load(int3(basePx + uint2(1u, 1u), 0)).r : r00;
+        float r20 = (basePx.x + 2u < screenW) ? _CameraDepthTexture.Load(int3(basePx + uint2(2u, 0u), 0)).r : r10;
+        float r02 = (basePx.y + 2u < screenH) ? _CameraDepthTexture.Load(int3(basePx + uint2(0u, 2u), 0)).r : r01;
+        z00 = 1.0 / (gZBufferParams.z * r00 + gZBufferParams.w);
+        z10 = 1.0 / (gZBufferParams.z * r10 + gZBufferParams.w);
+        z01 = 1.0 / (gZBufferParams.z * r01 + gZBufferParams.w);
+        z11 = 1.0 / (gZBufferParams.z * r11 + gZBufferParams.w);
+        float z20 = 1.0 / (gZBufferParams.z * r20 + gZBufferParams.w);
+        float z02 = 1.0 / (gZBufferParams.z * r02 + gZBufferParams.w);
+        qMinZ = min(min(z00, z10), min(z01, z11));
+        qMaxZ = max(max(z00, z10), max(z01, z11));
+        qMinZEdge = min(qMinZ, min(z20, z02));
+        qMaxZEdge = max(qMaxZ, max(z20, z02));
+        InterlockedMax(sTileMaxZInt, asuint(qMaxZ));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sCoarseActive != 0u)
+    {
+        float tileMaxEyeZ = asfloat(sTileMaxZInt);
+        float tileMinX = (float)(gTileOriginX + groupId.x * 16u);
+        float tileMinY = (float)(gTileOriginY + groupId.y * 16u);
+        float tileMaxX = tileMinX + 15.0;
+        float tileMaxY = tileMinY + 15.0;
+
+        uint localOr = 0u;
+        float locMinZ = 1e30;
+        float locMaxZ = 0.0;
+        for (uint w = tid; w < gWordCount; w += 64u)
+        {
+            uint mask = gCoarseMask[coarseBase + w];
+            uint fine = 0u;
+            while (mask != 0u)
+            {
+                uint b = firstbitlow(mask);
+                mask &= mask - 1u;
+                uint pIdx = (w << 5u) + b;
+                BoundsData bd = gBounds[pIdx];
+                if (bd.screenRect.z >= tileMinX && bd.screenRect.x <= tileMaxX
+                    && bd.screenRect.w >= tileMinY && bd.screenRect.y <= tileMaxY
+                    && bd.depthPad.x < tileMaxEyeZ)
+                {
+                    fine |= (1u << b);
+                    locMinZ = min(locMinZ, bd.depthPad.x);
+                    locMaxZ = max(locMaxZ, bd.depthPad.y);
+                }
+            }
+            sFineMask[w] = fine;
+            localOr |= fine;
+        }
+        if (localOr != 0u)
+        {
+            InterlockedOr(sFineActive, localOr);
+            InterlockedMin(sTileMinPartZInt, asuint(max(locMinZ, 0.0)));
+            InterlockedMax(sTileMaxPartZInt, asuint(max(locMaxZ, 0.0)));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Wave 1: Interior quads shade ONCE at half-res (zero divergence);
+    // true geometric depth-discontinuity quads whose depth range actually
+    // interacts with smoke register for cooperative Wave 2.
+    float tileMinPartZ = asfloat(sTileMinPartZInt);
+    float tileMaxPartZ = asfloat(sTileMaxPartZInt);
+    float softMargin = (gLookI.z > 0.5) ? (1.0 / max(gSkyAbove.w, 1e-4) + 0.25) : 0.25;
+    if (in00)
+    {
+        if (sFineActive == 0u || qMaxZEdge <= tileMinPartZ)
+        {
+            gOutputHalf[qPx] = half4(0, 0, 0, 0);
+            gEdgeFlag[qPx] = 0.0;
+        }
+        else
+        {
+            bool depthTouchesSmoke = (qMinZEdge <= tileMaxPartZ + softMargin);
+            bool isEdge = depthTouchesSmoke && ((qMaxZEdge - qMinZEdge) > max(0.30, 0.08 * qMinZEdge));
+            if (isEdge)
+            {
+                uint slot;
+                InterlockedAdd(sEdgeCount, 1u, slot);
+                sEdgeQuads[slot] = tid;
+                sEdgeZ[slot] = float4(z00, z10, z01, z11);
+                gEdgeFlag[qPx] = 1.0;
+            }
+            else
+            {
+                gEdgeFlag[qPx] = 0.0;
+                gOutputHalf[qPx] = ShadePixel(float2(basePx) + 1.0, 0.5 * (qMinZ + qMaxZ));
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Wave 2: All 64 threads cooperate at full SIMD occupancy to shade ONLY true depth-edge pixels at exact 1x1!
+    uint edgePixels = sEdgeCount * 4u;
+    for (uint e = tid; e < edgePixels; e += 64u)
+    {
+        uint slot = e >> 2u;
+        uint sub = e & 3u;
+        uint qTid = sEdgeQuads[slot];
+        uint2 qLocal = uint2(qTid & 7u, qTid >> 3u);
+        uint2 qBase = uint2(gTileOriginX + groupId.x * 16u + qLocal.x * 2u,
+                            gTileOriginY + groupId.y * 16u + qLocal.y * 2u);
+        uint2 px = qBase + uint2(sub & 1u, sub >> 1u);
+        if (px.x < screenW && px.y < screenH)
+        {
+            float4 zs = sEdgeZ[slot];
+            float ez = sub == 0u ? zs.x : (sub == 1u ? zs.y : (sub == 2u ? zs.z : zs.w));
+            half4 col = (ez > tileMinPartZ) ? ShadePixel(float2(px) + 0.5, ez) : half4(0, 0, 0, 0);
+            gOutput[px] = col;
+            if (sub == 0u)
+                gOutputHalf[qBase >> 1u] = col;
+        }
+    }
+}
+
+// ============================================================================
+// KERNEL 5A: ShadeVRS4Coarse (32x32 pixels = 8x8 4x4-pixel blocks, >1440p/4K)
+//            Single ShadePixelWithMask call site (half registers, full occupancy).
+//            Exact depth-interaction culling eliminates false background edges;
+//            appends true silhouette 8x8 tiles and high-contrast 16x16 tiles
+//            for lockstep indirect refinement!
+// ============================================================================
+[numthreads(8, 8, 1)]
+void ShadeVRS4Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    uint2 basePx = uint2(gTileOriginX + groupId.x * 32u + gtId.x * 4u,
+                         gTileOriginY + groupId.y * 32u + gtId.y * 4u);
+    uint2 qBase = basePx >> 1u;
+    uint screenW = (uint)gScreenSize.x;
+    uint screenH = (uint)gScreenSize.y;
+    uint halfW = (screenW + 1u) >> 1u;
+    uint halfH = (screenH + 1u) >> 1u;
+    bool inBlock = (basePx.x < screenW && basePx.y < screenH);
+
+    uint coarseX = (gTileOriginX + groupId.x * 32u) >> 6u;
+    uint coarseY = (gTileOriginY + groupId.y * 32u) >> 6u;
+    uint coarseBase = (coarseY * gCoarseWidth + coarseX) * gWordStride;
+
+    if (tid == 0u)
+    {
+        sCoarseActive = 0u;
+        sFineActive = 0u;
+        sTileMaxZInt = 0u;
+    }
+    if (tid < 4u)
+    {
+        sQuadMinPartZ[tid] = 0x7F7FFFFFu;
+        sQuadMaxPartZ[tid] = 0u;
+        sQuadDetailMask[tid] = 0u;
+    }
+    if (tid < 16u)
+    {
+        sSub8EdgeMask[tid] = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint coarseOr = 0u;
+    for (uint wc = tid; wc < gWordCount; wc += 64u)
+        coarseOr |= gCoarseMask[coarseBase + wc];
+    if (coarseOr != 0u)
+        InterlockedOr(sCoarseActive, coarseOr);
+    GroupMemoryBarrierWithGroupSync();
+
+    float bMinZ = 1e6, bMaxZ = 0.0, bMidZ = 1e6, stepZ = 0.0;
+    if (sCoarseActive != 0u && inBlock)
+    {
+        uint x0 = basePx.x;
+        uint y0 = basePx.y;
+        // Extend to +4 (overlapping the neighbor block by 1 px) so vertical/horizontal
+        // depth silhouettes falling exactly on a 4x4 block boundary are never missed.
+        uint x3 = min(x0 + 4u, screenW - 1u);
+        uint y3 = min(y0 + 4u, screenH - 1u);
+        uint x1 = min(x0 + 1u, screenW - 1u);
+        uint y1 = min(y0 + 1u, screenH - 1u);
+        uint x2 = min(x0 + 3u, screenW - 1u);
+        uint y2 = min(y0 + 3u, screenH - 1u);
+
+        float r0 = _CameraDepthTexture.Load(int3((int)x0, (int)y0, 0)).r;
+        float r1 = _CameraDepthTexture.Load(int3((int)x3, (int)y0, 0)).r;
+        float r2 = _CameraDepthTexture.Load(int3((int)x0, (int)y3, 0)).r;
+        float r3 = _CameraDepthTexture.Load(int3((int)x3, (int)y3, 0)).r;
+        float r4 = _CameraDepthTexture.Load(int3((int)x1, (int)y2, 0)).r;
+        float r5 = _CameraDepthTexture.Load(int3((int)x2, (int)y1, 0)).r;
+
+        float z0 = 1.0 / (gZBufferParams.z * r0 + gZBufferParams.w);
+        float z1 = 1.0 / (gZBufferParams.z * r1 + gZBufferParams.w);
+        float z2 = 1.0 / (gZBufferParams.z * r2 + gZBufferParams.w);
+        float z3 = 1.0 / (gZBufferParams.z * r3 + gZBufferParams.w);
+        float z4 = 1.0 / (gZBufferParams.z * r4 + gZBufferParams.w);
+        float z5 = 1.0 / (gZBufferParams.z * r5 + gZBufferParams.w);
+
+        bMinZ = min(min(min(z0, z1), min(z2, z3)), min(z4, z5));
+        bMaxZ = max(max(max(z0, z1), max(z2, z3)), max(z4, z5));
+        bMidZ = 0.5 * (z4 + z5);
+        float errP  = abs((z0 + z3) - (z1 + z2));
+        float errD1 = abs(4.0 * z4 - (3.0 * z2 + z1));
+        float errD2 = abs(4.0 * z5 - (z2 + 3.0 * z1));
+        stepZ = max(errP, max(errD1, errD2) * 0.25);
+        InterlockedMax(sTileMaxZInt, asuint(bMaxZ));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sCoarseActive != 0u)
+    {
+        float tileMaxEyeZ = asfloat(sTileMaxZInt);
+        float tileMinX = (float)(gTileOriginX + groupId.x * 32u);
+        float tileMinY = (float)(gTileOriginY + groupId.y * 32u);
+        float tileMidX = tileMinX + 16.0;
+        float tileMidY = tileMinY + 16.0;
+        float tileMaxX = tileMinX + 31.0;
+        float tileMaxY = tileMinY + 31.0;
+
+        uint localOr = 0u;
+        float minQ0 = 1e30, minQ1 = 1e30, minQ2 = 1e30, minQ3 = 1e30;
+        float maxQ0 = 0.0,  maxQ1 = 0.0,  maxQ2 = 0.0,  maxQ3 = 0.0;
+        for (uint w = tid; w < gWordCount; w += 64u)
+        {
+            uint mask = gCoarseMask[coarseBase + w];
+            uint fq0 = 0u, fq1 = 0u, fq2 = 0u, fq3 = 0u;
+            while (mask != 0u)
+            {
+                uint b = firstbitlow(mask);
+                mask &= mask - 1u;
+                uint pIdx = (w << 5u) + b;
+                BoundsData bd = gBounds[pIdx];
+                if (bd.screenRect.z >= tileMinX && bd.screenRect.x <= tileMaxX
+                    && bd.screenRect.w >= tileMinY && bd.screenRect.y <= tileMaxY
+                    && bd.depthPad.x < tileMaxEyeZ)
+                {
+                    uint bit = 1u << b;
+                    bool loX = bd.screenRect.x < tileMidX;
+                    bool hiX = bd.screenRect.z >= tileMidX;
+                    bool loY = bd.screenRect.y < tileMidY;
+                    bool hiY = bd.screenRect.w >= tileMidY;
+                    float pMin = bd.depthPad.x;
+                    float pMax = bd.depthPad.y;
+                    if (loX && loY) { fq0 |= bit; minQ0 = min(minQ0, pMin); maxQ0 = max(maxQ0, pMax); }
+                    if (hiX && loY) { fq1 |= bit; minQ1 = min(minQ1, pMin); maxQ1 = max(maxQ1, pMax); }
+                    if (loX && hiY) { fq2 |= bit; minQ2 = min(minQ2, pMin); maxQ2 = max(maxQ2, pMax); }
+                    if (hiX && hiY) { fq3 |= bit; minQ3 = min(minQ3, pMin); maxQ3 = max(maxQ3, pMax); }
+                }
+            }
+            sFineMaskQ[0][w] = fq0;
+            sFineMaskQ[1][w] = fq1;
+            sFineMaskQ[2][w] = fq2;
+            sFineMaskQ[3][w] = fq3;
+            localOr |= (fq0 | fq1 | fq2 | fq3);
+        }
+        if (localOr != 0u)
+        {
+            InterlockedOr(sFineActive, localOr);
+            if (maxQ0 > 0.0) { InterlockedMin(sQuadMinPartZ[0], asuint(max(minQ0, 0.0))); InterlockedMax(sQuadMaxPartZ[0], asuint(maxQ0)); }
+            if (maxQ1 > 0.0) { InterlockedMin(sQuadMinPartZ[1], asuint(max(minQ1, 0.0))); InterlockedMax(sQuadMaxPartZ[1], asuint(maxQ1)); }
+            if (maxQ2 > 0.0) { InterlockedMin(sQuadMinPartZ[2], asuint(max(minQ2, 0.0))); InterlockedMax(sQuadMaxPartZ[2], asuint(maxQ2)); }
+            if (maxQ3 > 0.0) { InterlockedMin(sQuadMinPartZ[3], asuint(max(minQ3, 0.0))); InterlockedMax(sQuadMaxPartZ[3], asuint(maxQ3)); }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (sFineActive == 0u)
+    {
+        if (inBlock)
+        {
+            for (uint sy = 0u; sy < 2u; sy++)
+            {
+                for (uint sx = 0u; sx < 2u; sx++)
+                {
+                    uint2 q = qBase + uint2(sx, sy);
+                    if (q.x < halfW && q.y < halfH)
+                    {
+                        gOutputHalf[q] = half4(0, 0, 0, 0);
+                        gEdgeFlag[q] = 0.0;
+                    }
+                }
+            }
+        }
+        return;
+    }
+
+    uint myQuad = (gtId.x >> 2u) | ((gtId.y >> 2u) << 1u);
+    float qMinPartZ = asfloat(sQuadMinPartZ[myQuad]);
+    float qMaxPartZ = asfloat(sQuadMaxPartZ[myQuad]);
+    float softMargin = (gLookI.z > 0.5) ? (1.0 / max(gSkyAbove.w, 1e-4) + 0.25) : 0.25;
+
+    bool occluded = !inBlock || (qMaxPartZ <= 0.0) || (bMaxZ <= qMinPartZ);
+    bool depthTouchesSmoke = !occluded && (bMinZ <= qMaxPartZ + softMargin);
+    bool candDepthEdge = depthTouchesSmoke && ((bMaxZ - bMinZ) > max(0.30, 0.08 * bMinZ)) && (stepZ > max(0.15, 0.04 * bMinZ));
+
+    // Exact front-to-back transmittance bound: shade the 4x4 block at bMaxZ when
+    // candDepthEdge is true, measuring exact alpha contribution of smoke behind
+    // (bMinZ - softMargin). Near foreground metal silhouettes (bMinZ <= 18 m) use
+    // a strict 0.004 (< 1/255) bound so faint steam never bleeds through dark iron,
+    // while distant terrain/grass (>= 36 m) keeps 0.035 to avoid false edge tiles.
+    half behindDelta = 0.0h;
+    half4 col = half4(0, 0, 0, 0);
+    if (!occluded)
+    {
+        float evalZ = candDepthEdge ? bMaxZ : bMidZ;
+        float splitZ = candDepthEdge ? (bMinZ - softMargin) : 1e30;
+        col = ShadePixelWithMask(float2(basePx) + 2.0, evalZ, myQuad, true, splitZ, behindDelta);
+    }
+    half behindThresh = (half)lerp(0.004, 0.035, saturate((bMinZ - 18.0) / 18.0));
+    bool isDepthEdge = candDepthEdge && (behindDelta > behindThresh);
+    uint state = occluded ? 0u : (isDepthEdge ? 2u : 1u);
+    sBlockState[tid] = state;
+    sBlockCol[tid] = col;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (inBlock)
+    {
+        if (state == 0u)
+        {
+            for (uint sy = 0u; sy < 2u; sy++)
+            {
+                for (uint sx = 0u; sx < 2u; sx++)
+                {
+                    uint2 q = qBase + uint2(sx, sy);
+                    if (q.x < halfW && q.y < halfH)
+                    {
+                        gOutputHalf[q] = half4(0, 0, 0, 0);
+                        gEdgeFlag[q] = 0.0;
+                    }
+                }
+            }
+        }
+        else if (state == 2u)
+        {
+            uint sub8 = (gtId.x >> 1u) | ((gtId.y >> 1u) << 2u);
+            uint subBit = 1u << (((gtId.y & 1u) << 1u) | (gtId.x & 1u));
+            InterlockedOr(sSub8EdgeMask[sub8], subBit);
+            for (uint sy = 0u; sy < 2u; sy++)
+            {
+                for (uint sx = 0u; sx < 2u; sx++)
+                {
+                    uint2 q = qBase + uint2(sx, sy);
+                    if (q.x < halfW && q.y < halfH)
+                    {
+                        gOutputHalf[q] = half4(0, 0, 0, 0);
+                        gEdgeFlag[q] = 1.0;
+                    }
+                }
+            }
+        }
+        else
+        {
+            uint gxL = gtId.x > 0u ? gtId.x - 1u : 0u;
+            uint gxR = gtId.x < 7u ? gtId.x + 1u : 7u;
+            uint gyD = gtId.y > 0u ? gtId.y - 1u : 0u;
+            uint gyU = gtId.y < 7u ? gtId.y + 1u : 7u;
+
+            uint iL = gtId.y * 8u + gxL;
+            uint iR = gtId.y * 8u + gxR;
+            uint iD = gyD * 8u + gtId.x;
+            uint iU = gyU * 8u + gtId.x;
+
+            half4 cL = sBlockState[iL] == 2u ? col : sBlockCol[iL];
+            half4 cR = sBlockState[iR] == 2u ? col : sBlockCol[iR];
+            half4 cD = sBlockState[iD] == 2u ? col : sBlockCol[iD];
+            half4 cU = sBlockState[iU] == 2u ? col : sBlockCol[iU];
+
+            half4 dMax = max(max(abs(col - cL), abs(col - cR)), max(abs(col - cD), abs(col - cU)));
+            half grad = max(max(dMax.r, dMax.g), max(dMax.b, dMax.a));
+
+            if (grad > 0.08h)
+            {
+                uint qBit = 1u << (((gtId.y & 3u) << 2u) | (gtId.x & 3u));
+                InterlockedOr(sQuadDetailMask[myQuad], qBit);
+                for (uint sy = 0u; sy < 2u; sy++)
+                {
+                    for (uint sx = 0u; sx < 2u; sx++)
+                    {
+                        uint2 q = qBase + uint2(sx, sy);
+                        if (q.x < halfW && q.y < halfH)
+                            gEdgeFlag[q] = 0.0;
+                    }
+                }
+            }
+            else
+            {
+                uint iLD = gyD * 8u + gxL;
+                uint iRD = gyD * 8u + gxR;
+                uint iLU = gyU * 8u + gxL;
+                uint iRU = gyU * 8u + gxR;
+                half4 cLD = sBlockState[iLD] == 2u ? col : sBlockCol[iLD];
+                half4 cRD = sBlockState[iRD] == 2u ? col : sBlockCol[iRD];
+                half4 cLU = sBlockState[iLU] == 2u ? col : sBlockCol[iLU];
+                half4 cRU = sBlockState[iRU] == 2u ? col : sBlockCol[iRU];
+
+                half4 q00 = (9.0h * col + 3.0h * cL + 3.0h * cD + cLD) * (1.0h / 16.0h);
+                half4 q10 = (9.0h * col + 3.0h * cR + 3.0h * cD + cRD) * (1.0h / 16.0h);
+                half4 q01 = (9.0h * col + 3.0h * cL + 3.0h * cU + cLU) * (1.0h / 16.0h);
+                half4 q11 = (9.0h * col + 3.0h * cR + 3.0h * cU + cRU) * (1.0h / 16.0h);
+
+                if (qBase.x < halfW && qBase.y < halfH) { gOutputHalf[qBase] = q00; gEdgeFlag[qBase] = 0.0; }
+                if (qBase.x + 1u < halfW && qBase.y < halfH) { gOutputHalf[qBase + uint2(1u, 0u)] = q10; gEdgeFlag[qBase + uint2(1u, 0u)] = 0.0; }
+                if (qBase.x < halfW && qBase.y + 1u < halfH) { gOutputHalf[qBase + uint2(0u, 1u)] = q01; gEdgeFlag[qBase + uint2(0u, 1u)] = 0.0; }
+                if (qBase.x + 1u < halfW && qBase.y + 1u < halfH) { gOutputHalf[qBase + uint2(1u, 1u)] = q11; gEdgeFlag[qBase + uint2(1u, 1u)] = 0.0; }
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    // Emit indirect tile lists via hardware AppendStructuredBuffer (zero contention)
+    if (tid < 16u)
+    {
+        uint mask4 = sSub8EdgeMask[tid];
+        if (mask4 != 0u)
+        {
+            uint tileX8 = ((gTileOriginX + groupId.x * 32u) >> 3u) + (tid & 3u);
+            uint tileY8 = ((gTileOriginY + groupId.y * 32u) >> 3u) + (tid >> 2u);
+            gEdgeTileListRW.Append((tileX8 & 0x3FFFu) | ((tileY8 & 0x3FFFu) << 14u) | (mask4 << 28u));
+        }
+    }
+    else if (tid < 20u)
+    {
+        uint q = tid - 16u;
+        uint mask16 = sQuadDetailMask[q];
+        if (mask16 != 0u)
+        {
+            uint tileX16 = ((gTileOriginX + groupId.x * 32u) >> 4u) + (q & 1u);
+            uint tileY16 = ((gTileOriginY + groupId.y * 32u) >> 4u) + (q >> 1u);
+            gDetailTileListRW.Append(uint2((tileX16 & 0xFFFFu) | ((tileY16 & 0xFFFFu) << 16u), mask16));
+        }
+    }
+}
+
+// ============================================================================
+// KERNEL 5B: ShadeVRS4Edge8x8 (DispatchIndirect: exact 1x1 native resolution on
+//            true depth-edge 8x8 tiles, tight 8x8 mask, 100% warp lockstep!)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void ShadeVRS4Edge8x8(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint packed = gEdgeTileList[groupId.x];
+    uint tileX8 = packed & 0x3FFFu;
+    uint tileY8 = (packed >> 14u) & 0x3FFFu;
+    uint mask4 = packed >> 28u;
+
+    uint tid = gtId.y * 8u + gtId.x;
+    uint2 tileOrigin = uint2(tileX8 << 3u, tileY8 << 3u);
+    uint2 px = tileOrigin + gtId.xy;
+    uint screenW = (uint)gScreenSize.x;
+    uint screenH = (uint)gScreenSize.y;
+    bool inBounds = (px.x < screenW && px.y < screenH);
+    uint mySubBit = 1u << (((gtId.y >> 2u) << 1u) | (gtId.x >> 2u));
+    bool activePx = inBounds && ((mask4 & mySubBit) != 0u);
+
+    uint coarseX = tileOrigin.x >> 6u;
+    uint coarseY = tileOrigin.y >> 6u;
+    uint coarseBase = (coarseY * gCoarseWidth + coarseX) * gWordStride;
+
+    if (tid == 0u)
+    {
+        sFineActive = 0u;
+        sTileMaxZInt = 0u;
+        sTileMinPartZInt = 0x7F7FFFFFu;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float sceneEyeZ = 1e6;
+    if (activePx)
+    {
+        float rawZ = _CameraDepthTexture.Load(int3(px, 0)).r;
+        sceneEyeZ = 1.0 / (gZBufferParams.z * rawZ + gZBufferParams.w);
+        InterlockedMax(sTileMaxZInt, asuint(sceneEyeZ));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float tileMaxEyeZ = asfloat(sTileMaxZInt);
+    float tileMinX = (float)tileOrigin.x;
+    float tileMinY = (float)tileOrigin.y;
+    float tileMaxX = tileMinX + 7.0;
+    float tileMaxY = tileMinY + 7.0;
+
+    uint localOr = 0u;
+    float locMinZ = 1e30;
+    for (uint w = tid; w < gWordCount; w += 64u)
+    {
+        uint mask = gCoarseMask[coarseBase + w];
+        uint fine = 0u;
+        while (mask != 0u)
+        {
+            uint b = firstbitlow(mask);
+            mask &= mask - 1u;
+            uint pIdx = (w << 5u) + b;
+            BoundsData bd = gBounds[pIdx];
+            if (bd.screenRect.z >= tileMinX && bd.screenRect.x <= tileMaxX
+                && bd.screenRect.w >= tileMinY && bd.screenRect.y <= tileMaxY
+                && bd.depthPad.x < tileMaxEyeZ)
+            {
+                fine |= (1u << b);
+                locMinZ = min(locMinZ, bd.depthPad.x);
+            }
+        }
+        sFineMask[w] = fine;
+        localOr |= fine;
+    }
+    if (localOr != 0u)
+    {
+        InterlockedOr(sFineActive, localOr);
+        InterlockedMin(sTileMinPartZInt, asuint(max(locMinZ, 0.0)));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (!activePx)
+        return;
+
+    float tileMinPartZ = asfloat(sTileMinPartZInt);
+    half4 col = (sFineActive != 0u && sceneEyeZ > tileMinPartZ)
+        ? ShadePixel(float2(px) + 0.5, sceneEyeZ)
+        : half4(0, 0, 0, 0);
+    gOutput[px] = col;
+    if ((px.x & 1u) == 0u && (px.y & 1u) == 0u)
+        gOutputHalf[px >> 1u] = col;
+}
+
+// ============================================================================
+// KERNEL 5C: ShadeVRS4Detail16x16 (DispatchIndirect: 2x2 high-contrast smoke
+//            refinement on flagged 16x16 tiles, tight 16x16 mask, 100% lockstep!)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void ShadeVRS4Detail16x16(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint2 entry = gDetailTileList[groupId.x];
+    uint tileX16 = entry.x & 0xFFFFu;
+    uint tileY16 = entry.x >> 16u;
+    uint mask16 = entry.y;
+
+    uint tid = gtId.y * 8u + gtId.x;
+    uint2 tileOrigin = uint2(tileX16 << 4u, tileY16 << 4u);
+    uint2 basePx = tileOrigin + gtId.xy * 2u;
+    uint screenW = (uint)gScreenSize.x;
+    uint screenH = (uint)gScreenSize.y;
+    bool inBounds = (basePx.x < screenW && basePx.y < screenH);
+    uint myBlockBit = 1u << (((gtId.y >> 1u) << 2u) | (gtId.x >> 1u));
+    bool needDetail = inBounds && ((mask16 & myBlockBit) != 0u);
+
+    uint coarseX = tileOrigin.x >> 6u;
+    uint coarseY = tileOrigin.y >> 6u;
+    uint coarseBase = (coarseY * gCoarseWidth + coarseX) * gWordStride;
+
+    if (tid == 0u)
+    {
+        sFineActive = 0u;
+        sTileMaxZInt = 0u;
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float sceneEyeZ = 1e6;
+    if (needDetail)
+    {
+        float rawZ = _CameraDepthTexture.Load(int3(basePx, 0)).r;
+        sceneEyeZ = 1.0 / (gZBufferParams.z * rawZ + gZBufferParams.w);
+        InterlockedMax(sTileMaxZInt, asuint(sceneEyeZ));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    float tileMaxEyeZ = asfloat(sTileMaxZInt);
+    float tileMinX = (float)tileOrigin.x;
+    float tileMinY = (float)tileOrigin.y;
+    float tileMaxX = tileMinX + 15.0;
+    float tileMaxY = tileMinY + 15.0;
+
+    uint localOr = 0u;
+    for (uint w = tid; w < gWordCount; w += 64u)
+    {
+        uint mask = gCoarseMask[coarseBase + w];
+        uint fine = 0u;
+        while (mask != 0u)
+        {
+            uint b = firstbitlow(mask);
+            mask &= mask - 1u;
+            uint pIdx = (w << 5u) + b;
+            BoundsData bd = gBounds[pIdx];
+            if (bd.screenRect.z >= tileMinX && bd.screenRect.x <= tileMaxX
+                && bd.screenRect.w >= tileMinY && bd.screenRect.y <= tileMaxY
+                && bd.depthPad.x < tileMaxEyeZ)
+                fine |= (1u << b);
+        }
+        sFineMask[w] = fine;
+        localOr |= fine;
+    }
+    if (localOr != 0u)
+        InterlockedOr(sFineActive, localOr);
+    GroupMemoryBarrierWithGroupSync();
+
+    if (!needDetail)
+        return;
+
+    gOutputHalf[basePx >> 1u] = (sFineActive != 0u)
+        ? ShadePixel(float2(basePx) + 1.0, sceneEyeZ)
+        : half4(0, 0, 0, 0);
+}

@@ -21,7 +21,7 @@ namespace RealisticFiring.Visuals
 
         public bool On => Main.Settings != null && Main.Settings.RealisticChuffs;
         public float VolumePercent => Main.Settings != null ? Main.Settings.ChuffVolume : 100f;
-        public bool IsClient => Net.IsClient;
+        public bool Follows(TrainCar car) => Net.Follows(car);
 
         // Every engine whose cylinders the mod works.
         public bool Takes(TrainCar car, ReciprocatingSteamEngine engine) => EngineCylinders.Works(engine);
@@ -46,7 +46,7 @@ namespace RealisticFiring.Visuals
 
         public int GivenStacks(string livery) => MakerFitRegistry.TryGetStackCount(livery, out var given) ? given : 0;
 
-        public float Chest(ReciprocatingSteamEngine engine) => ChestFor(engine, EngineCylinders.Of(engine), Net.IsClient);
+        public float Chest(TrainCar car, ReciprocatingSteamEngine engine) => ChestFor(engine, EngineCylinders.Of(engine), Net.Follows(car));
 
         // The pressure on the pistons, bar absolute. The mod's cylinders work it out on the stock engine each tick: on the
         // host in CylinderExhaustPatch, on a multiplayer guest, whose engine doesn't tick, from the host's ports
@@ -73,7 +73,7 @@ namespace RealisticFiring.Visuals
         {
             cylinders = EngineCylinders.Of(engine);
             return engine != null && cylinders != null && engine.GetType() == typeof(ReciprocatingSteamEngine)
-                   && EngineCylinders.Works(engine) && (!Net.IsClient || cylinders.FollowsHost);
+                   && EngineCylinders.Works(engine) && (!Net.Follows(SimCars.Of(engine)) || cylinders.FollowsHost);
         }
 
         public float Cutoff(ReciprocatingSteamEngine engine) => EngineDrift.Cutoff(engine);

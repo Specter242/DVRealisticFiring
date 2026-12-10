@@ -2,10 +2,12 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using DV.CabControls;
 using RealisticFiring.Core;
 using UnityModManagerNet;
 
 [assembly: InternalsVisibleTo("RealisticFiring.Multiplayer")]
+[assembly: InternalsVisibleTo("RealisticFiring.DvMp")]
 [assembly: InternalsVisibleTo("RealisticFiring.StackEffects")]
 
 namespace RealisticFiring
@@ -36,6 +38,7 @@ namespace RealisticFiring
         StoveRag,
         StoveIgnite,
         StoveDoorToggle,
+        Ignite,
     }
 
     /// <summary>Something the host's fire did that players near the loco should see and hear.</summary>
@@ -51,15 +54,48 @@ namespace RealisticFiring
     {
         private const string AddOnFile = "RealisticFiring.Multiplayer.dll";
         private const string AddOnEntry = "RealisticFiring.Multiplayer.Integration";
+        private const string DvMpAddOnFile = "RealisticFiring.DvMp.dll";
+        private const string DvMpAddOnEntry = "RealisticFiring.DvMp.Integration";
 
-        /// <summary>Whether this game is a multiplayer client; set by the add-on.</summary>
-        internal static Func<bool> ClientCheck;
+        /// <summary>Whether this game joined another's session (the host keeps the world's state); set by the add-on.</summary>
+        internal static Func<bool> GuestCheck;
+
+        /// <summary>
+        /// Whether this game simulates <c>car</c>; set by the add-on. A car
+        /// that cannot be named (null) is asked about too: under the
+        /// Multiplayer mod a guest follows every car.
+        /// </summary>
+        internal static Func<TrainCar, bool> SimulatedHereCheck;
+
+        private static Func<bool> clientCheck;
+
+        /// <summary>
+        /// The Multiplayer mod's model in one hook: a guest (<c>true</c>)
+        /// follows every car, and the host simulates them all. Sets both
+        /// <see cref="GuestCheck"/> and <see cref="SimulatedHereCheck"/>;
+        /// reads back null once they have been set apart.
+        /// </summary>
+        internal static Func<bool> ClientCheck
+        {
+            get => clientCheck != null && GuestCheck == clientCheck ? clientCheck : null;
+            set
+            {
+                clientCheck = value;
+                GuestCheck = value;
+                SimulatedHereCheck = value == null ? null : (Func<TrainCar, bool>)(_ => !value());
+            }
+        }
+
+ internal static bool PulsesByRequest;
+
+        /// <summary>Who simulates a loco this game follows, for the player's notices: "host", or "driver" under DvMp.</summary>
+        internal static string Simulator = "host";
 
         /// <summary>A connected host or client, excluding Multiplayer's single-player mode.</summary>
         internal static Func<bool> SessionCheck;
         public static bool InSession => SessionCheck != null && SessionCheck();
 
-        /// <summary>Sends a fire action to the host; set by the add-on.</summary>
+        /// <summary>Sends a fire action to the game simulating the car; set by the add-on.</summary>
         internal static Action<TrainCar, FireAction, int, int, float> Sender;
 
         /// <summary>
@@ -68,18 +104,17 @@ namespace RealisticFiring
         /// </summary>
         internal static Action<TrainCar, AutoFireDoorAir> DoorAirSender;
 
-        /// <summary>Sends a fire event to the players near a loco; set by the add-on, on the host.</summary>
+        /// <summary>Sends a fire event to the players near a loco; set by the add-on.</summary>
         internal static Action<TrainCar, FireEvent, float> Broadcaster;
 
-        /// <summary>On the host of a session: tells the players near <paramref name="car"/> what its fire did.</summary>
+        /// <summary>On the game simulating <paramref name="car"/>: tells the players near it what its fire did.</summary>
         public static void Broadcast(TrainCar car, FireEvent fireEvent, float value = 0f)
         {
-            if (car != null && Broadcaster != null && !IsClient)
+            if (car != null && Broadcaster != null && !Follows(car))
                 Broadcaster(car, fireEvent, value);
         }
 
-        /// <summary>On a client: what the host's fire did, shown and heard here.</summary>
-        public static void Receive(TrainCar car, FireEvent fireEvent, float value)
+ public static void Receive(TrainCar car, FireEvent fireEvent, float value)
         {
             if (car == null)
                 return;
@@ -99,11 +134,52 @@ namespace RealisticFiring
             }
         }
 
-        /// <summary>True on a multiplayer client, where the host simulates.</summary>
-        public static bool IsClient => ClientCheck != null && ClientCheck();
+        /// <summary>True on a game that joined another's session: the host keeps the world's state.</summary>
+        public static bool IsGuest => GuestCheck != null && GuestCheck();
 
-        /// <summary>Whether the Multiplayer mod shares world items between the players' games; set by the add-on.</summary>
+        /// <summary>
+        /// Whether the world loaded here is another game's (#204): joining it, joined as a guest, or left in it
+        /// after the session ended (the host stopped, or the guest left) until it unloads; set by the add-on.
+        /// </summary>
+        internal static Func<bool> HostsWorldCheck;
+
+        /// <summary>
+        /// True while the loaded world is another game's: its cars are the host's, and nothing here may delete,
+        /// rebuild or spawn them again (a guest whose own settings come back as its session ends saw the host's
+        /// coal S282s as due for oil, and rebuilt them).
+        /// </summary>
+        public static bool InHostsWorld => IsGuest || HostsWorldCheck != null && HostsWorldCheck();
+
+        /// <summary>
+        /// True when another game simulates <paramref name="car"/> and this
+        /// one shows it: every car on a Multiplayer guest, and under DvMp a
+        /// car another player drives. False outside a session.
+        /// </summary>
+        public static bool Follows(TrainCar car) => SimulatedHereCheck != null && !SimulatedHereCheck(car);
+
+        /// <summary>
+        /// Whether the players' games share world items; set by the add-on:
+        /// the Multiplayer mod's when it does (its 0.1.16 does not), DvMp's always.
+        /// </summary>
         internal static Func<bool> ItemsSharedCheck;
+
+        /// <summary>
+        /// Whether this game simulates a shared item; set by the DvMp add-on.
+        /// Under DvMp the host simulates an item at rest and a player one they
+        /// hold, until it settles; an item that is not shared is this game's.
+        /// Null under the Multiplayer mod, where the host keeps every item
+        /// (<see cref="ItemsRemote"/>).
+        /// </summary>
+        internal static Func<ItemBase, bool> ItemSimulatedHereCheck;
+
+        /// <summary>Whether the games share world items (<see cref="ItemsSharedCheck"/>).</summary>
+        public static bool ItemsShared => ItemsSharedCheck != null && ItemsSharedCheck();
+
+        /// <summary>
+        /// A guest whose world items are the host's to keep: neither its
+        /// Lost &amp; Found nor items lying loose are its own to clear.
+        /// </summary>
+        public static bool HostKeepsItems => IsGuest && ItemsShared;
 
         /// <summary>
         /// Whether a crate, tin, piece, or rag here is the host's, shown by
@@ -114,16 +190,34 @@ namespace RealisticFiring
         /// own, as in single player, and only what it lays in a fire goes to
         /// the host (<see cref="FireAction.Wood"/>, <see cref="FireAction.Rag"/>).
         /// </summary>
-        public static bool ItemsRemote => IsClient && ItemsSharedCheck != null && ItemsSharedCheck();
+        public static bool ItemsRemote => HostKeepsItems && ItemSimulatedHereCheck == null;
 
         /// <summary>
-        /// On a client, sends <paramref name="action"/> on <paramref name="car"/>
-        /// to the host and returns true, so the caller leaves its own copy alone;
-        /// in single player or on the host returns false, and the caller acts.
+        /// Whether another game simulates <paramref name="item"/>, so what is
+        /// done to it here goes there as a request (<see cref="Items.StartingFuelItem.SendAction"/>)
+        /// and its fuel and count come from there. Under DvMp, per item
+        /// (<see cref="ItemSimulatedHereCheck"/>); under the Multiplayer mod,
+        /// <see cref="ItemsRemote"/>: every item on a guest whose Multiplayer
+        /// shares them. False outside a session.
+        /// </summary>
+        public static bool ItemFollows(ItemBase item) =>
+            ItemSimulatedHereCheck != null ? ItemsShared && item != null && !ItemSimulatedHereCheck(item) : ItemsRemote;
+
+ internal static Func<TrainCar, double, bool> FeeSender;
+
+ internal static Func<TrainCar, float, float, bool> PlantFeeSender;
+
+ public static bool HostKeepsFees => InSession && FeeSender != null;
+
+        /// <summary>
+        /// On a game following <paramref name="car"/>, sends <paramref name="action"/>
+        /// on it to the game simulating it and returns true, so the caller leaves
+        /// its own copy alone; in single player or where the car is simulated
+        /// returns false, and the caller acts.
         /// </summary>
         public static bool TrySend(TrainCar car, FireAction action, int zone = -1, int direction = -1, float value = 0f)
         {
-            if (car == null || Sender == null || !IsClient)
+            if (car == null || Sender == null || !Follows(car))
                 return false;
             Sender(car, action, zone, direction, value);
             return true;
@@ -137,23 +231,43 @@ namespace RealisticFiring
         /// </summary>
         internal static string AddOnProblem;
 
-        /// <summary>Loads the add-on when the Multiplayer mod runs. Never throws.</summary>
+        /// <summary>
+        /// Loads the add-on for the multiplayer mod that runs: DvMp's
+        /// (RealisticFiring.DvMp) or the Multiplayer mod's
+        /// (RealisticFiring.Multiplayer). Only DvMp's when both run, which
+        /// is told. Never throws.
+        /// </summary>
         public static void TryStartAddOn(UnityModManager.ModEntry mod)
         {
             try
             {
+                var dvmp = UnityModManager.FindMod("DvMp");
                 var multiplayer = UnityModManager.FindMod("Multiplayer");
-                if (multiplayer == null || !multiplayer.Active)
+                var dvmpOn = dvmp != null && dvmp.Active;
+                var multiplayerOn = multiplayer != null && multiplayer.Active;
+                if (!dvmpOn && !multiplayerOn)
                     return;
-                var path = Path.Combine(mod.Path, AddOnFile);
+                var (modName, file, entry) = dvmpOn ? ("DvMp", DvMpAddOnFile, DvMpAddOnEntry) : ("Multiplayer", AddOnFile, AddOnEntry);
+                var path = Path.Combine(mod.Path, file);
                 if (!File.Exists(path))
                 {
-                    mod.Logger.Warning($"Multiplayer is running but {AddOnFile} is missing; the fire will not be shared in a session");
-                    AddOnProblem = $"{AddOnFile} is missing from the mod's folder";
+                    mod.Logger.Warning($"{modName} is running but {file} is missing; the fire will not be shared in a session");
+                    AddOnProblem = $"{file} is missing from the mod's folder";
                     return;
                 }
-                var start = Assembly.LoadFrom(path).GetType(AddOnEntry)?.GetMethod("Start", BindingFlags.Public | BindingFlags.Static);
-                start?.Invoke(null, new object[] { mod });
+                var start = Assembly.LoadFrom(path).GetType(entry)?.GetMethod("Start", BindingFlags.Public | BindingFlags.Static);
+                if (start == null)
+                {
+                    mod.Logger.Warning($"{file} has no Integration.Start; the fire will not be shared in a session");
+                    AddOnProblem = $"{file} is not this build's";
+                    return;
+                }
+                start.Invoke(null, new object[] { mod });
+                if (dvmpOn && multiplayerOn)
+                {
+                    mod.Logger.Warning("Both DvMp and the Multiplayer mod are running; the fire is shared through DvMp only");
+                    AddOnProblem = "both DvMp and the Multiplayer mod are running; turn one off";
+                }
             }
             catch (Exception e)
             {

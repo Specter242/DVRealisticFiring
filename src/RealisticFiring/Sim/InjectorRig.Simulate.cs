@@ -154,7 +154,7 @@ namespace RealisticFiring.Sim
             StepPump(vessel, delta, broken, tender, ref space, ref drawn);
 
             // Filling with no steam: the shed's hose from the mains, or the hand pump from the tender.
-            if (!Net.IsClient)
+            if (!Net.Follows(Car))
                 StepHose(broken);
             FillRate = 0f;
             var hotFed = 0f;

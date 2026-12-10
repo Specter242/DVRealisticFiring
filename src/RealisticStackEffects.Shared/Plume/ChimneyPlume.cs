@@ -334,6 +334,38 @@ namespace RealisticStackEffects
         /// the custom effects' cloud, its sooty core, the jet's streaks, and
         /// the engine's steam in front of it.
         /// </summary>
+        internal bool CanTileRender => custom && Active && rollingPuffs > 0 && smoke != null;
+        internal PlumeVolume Volume => volume;
+        internal ParticleSystem SmokeSystem => smoke;
+        internal ParticleSystem SootSystem => sootCore;
+        internal Material CloudMaterial => smoke != null && puffMaterials.TryGetValue(smoke, out var m) ? m : null;
+        internal ParticleSystemRenderer CloudRenderer => RendererOf(smoke);
+        internal float LastPuffAgeScale => lastPuffAgeScale;
+        internal List<Vector4> SmokeShapeData => shapeData;
+        internal List<Vector4> SmokeExtraData => extraData;
+        internal List<Vector4> SootShapeData => sootShapeData;
+        internal List<Vector4> SootExtraData => sootExtraData;
+
+        internal void SetTileHidden(bool hidden)
+        {
+            var allowShow = !hidden && Look.HidePlume <= 0f;
+            var rSmoke = RendererOf(smoke);
+            if (rSmoke != null && rSmoke.enabled != allowShow)
+                rSmoke.enabled = allowShow;
+            var rSoot = RendererOf(sootCore);
+            if (rSoot != null && rSoot.enabled != allowShow)
+                rSoot.enabled = allowShow;
+            if (vents != null)
+            {
+                var rDrawn = RendererOf(vents.Drawn);
+                if (rDrawn != null && rDrawn.enabled != !hidden)
+                    rDrawn.enabled = !hidden;
+                var rBehind = RendererOf(vents.Behind);
+                if (rBehind != null && rBehind.enabled != !hidden)
+                    rBehind.enabled = !hidden;
+            }
+        }
+
         internal void AddOffscreen(List<ParticleSystemRenderer> into)
         {
             if (!custom || !Active)
@@ -555,10 +587,33 @@ namespace RealisticStackEffects
             var start = Stopwatch.GetTimestamp();
             StackHost.Govern();
             using (StackHost.TimePhase(PlumePhase.OffscreenSetup))
+            {
+                PlumeTileRenderer.Decide();
                 PlumeOffscreen.Decide();
+            }
+#if !PUBLIC_RELEASE
+            DevUpdating = this;
+#endif
             UpdatePlume();
+#if !PUBLIC_RELEASE
+            DevUpdating = null;
+#endif
             StackHost.PlumeTimed?.Invoke(start);
+#if !PUBLIC_RELEASE
+            DevTicks += Stopwatch.GetTimestamp() - start;
+            DevFrames++;
+#endif
         }
+
+#if !PUBLIC_RELEASE
+        // This plume's own time and passes, for a performance check's helper (read by reflection; never shipped).
+        internal long DevTicks;
+        internal int DevFrames;
+        internal int DevPasses;
+        internal bool DevInView => inView;
+        // The plume whose update is running, so a phase's time can be told to it.
+        internal static ChimneyPlume DevUpdating;
+#endif
 
         private void UpdatePlume()
         {
@@ -675,6 +730,9 @@ namespace RealisticStackEffects
             }
             var passed = sinceCarried;
             sinceCarried = 0f;
+#if !PUBLIC_RELEASE
+            DevPasses++;
+#endif
             using (StackHost.TimePhase(PlumePhase.Motion))
             {
                 plumeTop = 0f;
@@ -863,12 +921,17 @@ namespace RealisticStackEffects
             var seen = false;
             if (camera != null)
             {
-                foreach (var renderer in renderers)
+                if (PlumeTileRenderer.Active && hasTileBounds && InView(camera, tileBounds))
+                    seen = true;
+                else
                 {
-                    if (renderer != null && renderer.gameObject.activeInHierarchy && InView(camera, renderer.bounds))
+                    foreach (var renderer in renderers)
                     {
-                        seen = true;
-                        break;
+                        if (renderer != null && renderer.gameObject.activeInHierarchy && InView(camera, renderer.bounds))
+                        {
+                            seen = true;
+                            break;
+                        }
                     }
                 }
             }

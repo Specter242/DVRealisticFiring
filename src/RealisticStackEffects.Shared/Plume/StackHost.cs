@@ -69,6 +69,11 @@ namespace RealisticStackEffects
         /// <summary>The materials that draw the smoke at half resolution (<see cref="PlumeOffscreen"/>).</summary>
         Material CompositeMaterial { get; }
         Material DepthMaterial { get; }
+
+        /// <summary>Assets for the compute-shader tiled plume renderer (<see cref="PlumeTileRenderer"/>).</summary>
+        ComputeShader PlumeTileShader { get; }
+        Material PlumeTileCompositeMaterial { get; }
+        TextAsset PlumeHullAsset { get; }
     }
 
  internal static class StackHost

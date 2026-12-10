@@ -333,8 +333,8 @@ namespace RealisticFiring.Sim
                 standCheck = 1f;
                 standReaches = StandReachesOf(Car);
             }
-            // On a multiplayer client the host simulates; its ports carry the host's values.
-            if (Net.IsClient)
+            // On a game following the loco another simulates; its ports carry that game's values.
+            if (Net.Follows(Car))
             {
                 Model.SetSteamLine(LinePressure, boilerPressure.Value);
                 return;

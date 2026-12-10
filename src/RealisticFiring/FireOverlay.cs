@@ -144,6 +144,7 @@ namespace RealisticFiring
         // ---- Reading ----
 
         private static string P0(float v) => $"{Mathf.RoundToInt(v * 100f)}%";
+        private static string P1(float v) => $"{v * 100f:F1}%";
 
         private static string FireWord(float x) => x < 0.15f ? "low" : x < 0.4f ? "light" : x < 0.65f ? "working" : x < 0.9f ? "hard" : "flat out";
 
@@ -446,7 +447,7 @@ namespace RealisticFiring
                 var scale = BoilerFouling.ScaleLossOf(waterRig.Fouling.ScaleMass, waterRig.HeatingSurface);
                 c.Rows.Add(new Row
                 {
-                    Label = "Tubes, scale", Value = $"soot {P0(soot)} · scale {P0(scale)} of the heat",
+                    Label = "Tubes, scale", Value = $"soot {P1(soot)} · scale {P1(scale)} of the heat · {waterRig.Fouling.ScaleMass:F1} kg scale",
                     Level = soot + scale >= 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null,
                 });
                 var shock = waterRig.ThermalShock;

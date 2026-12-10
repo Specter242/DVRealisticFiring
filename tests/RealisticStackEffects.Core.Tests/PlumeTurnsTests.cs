@@ -66,8 +66,8 @@ public class PlumeTurnsTests
     [Fact]
     public void APlumeWorkedLessOftenSpacesItsTurnsByItsOwnPeriod()
     {
-        // Out of view within a kilometre at 40 frames a second: a pass every 4th frame, 100 ms.
-        var every = PlumeTurns.FramesApart(false, 500f);
+        // In view beyond a kilometre at 40 frames a second: a pass every 4th frame, 100 ms.
+        var every = PlumeTurns.FramesApart(true, 1500f);
         Assert.Equal(4, every);
         var turns = PlumeTurns.Plan(PlumeTurns.NewestEvery * every, 0.025f * every);
         Assert.Equal(1, turns.Apart(0.5f));
@@ -79,8 +79,8 @@ public class PlumeTurnsTests
     [InlineData(true, 299f, 1)]
     [InlineData(true, 300f, 2)]
     [InlineData(true, 5000f, 4)]
-    [InlineData(false, 10f, 4)]
-    [InlineData(false, 999f, 4)]
+    [InlineData(false, 10f, 8)]
+    [InlineData(false, 999f, 8)]
     [InlineData(false, 1000f, 8)]
     public void APlumeInViewCloseByIsCarriedEveryFrameAndOthersLessOften(bool inView, float away, int frames) =>
         Assert.Equal(frames, PlumeTurns.FramesApart(inView, away));

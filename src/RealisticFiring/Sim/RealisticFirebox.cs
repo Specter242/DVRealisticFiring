@@ -613,7 +613,7 @@ namespace RealisticFiring.Sim
         {
             RefreshFittings();
             FollowCoal(delta);
-            if (Net.IsClient)
+            if (Net.Follows(Car))
             {
                 // The host's fire runs the speedup; a guest works out the same one (the Multiplayer mod gives it the
                 // host's Steam Startup, the boiler's pressure and the engine's speed), for its shovelfuls and its overlay.
@@ -765,7 +765,11 @@ namespace RealisticFiring.Sim
             // decides what lights. Cleared here as the host's sim clears its
             // own, or a second request would not change it and never be sent.
             if (ignitionExtIn.Value != 0f)
+            {
+                if (Net.PulsesByRequest && ignitionExtIn.Value == 1f)
+                    Net.TrySend(Car, FireAction.Ignite);
                 ignitionExtIn.Value = 0f;
+            }
             if (!(delta > 0f))
                 return;
             var hostFireOn = fireOnReadOut.Value == 1f;
@@ -813,16 +817,21 @@ namespace RealisticFiring.Sim
         // The stock ignition request (the lighter, the light-fire key, or a
         // guest's lighter through the Multiplayer mod) lights laid coal only
         // with the setting on; otherwise the wood and rag light the fire.
+        /// <summary>A lighter at the open door: lights laid coal where the setting allows (<see cref="LighterLightsCoal"/>).</summary>
+        internal void IgniteFromRequest()
+        {
+            if (!LighterLightsCoal)
+                return;
+            Model.Ignite();
+            fireOnReadOut.Value = 1f;
+            Main.Mod?.Logger.Log($"{Car?.ID}: the lighter lit {Model.CoalMass:F1} kg of laid coal");
+        }
+
         private void CheckIgnition()
         {
             if (ignitionExtIn.Value == 1f)
             {
-                if (LighterLightsCoal)
-                {
-                    Model.Ignite();
-                    fireOnReadOut.Value = 1f;
-                    Main.Mod?.Logger.Log($"{Car?.ID}: the lighter lit {Model.CoalMass:F1} kg of laid coal");
-                }
+                IgniteFromRequest();
                 ignitionExtIn.Value = 0f;
             }
             else if (extinguishExtIn.Value == 1f)
@@ -902,7 +911,7 @@ namespace RealisticFiring.Sim
         /// </summary>
         internal void EmptyAshpan(float opening, float delta, bool atServiceTrack)
         {
-            if (Net.IsClient)
+            if (Net.Follows(Car))
                 return;
             var emptied = Model.OpenAshpan(opening, delta);
             if (!atServiceTrack && emptied > 0f)

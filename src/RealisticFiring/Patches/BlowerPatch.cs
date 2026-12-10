@@ -17,8 +17,7 @@ namespace RealisticFiring.Patches
     {
         private static bool Prefix(SteamExhaust __instance)
         {
-            // The host's ports stand on a guest, whichever prefix runs first.
-            if (Net.IsClient)
+            if (Net.Follows(SimCars.Of(__instance)))
                 return true;
             if (!BlowerFit.TryGet(__instance, out var draft))
                 return true;
@@ -45,9 +44,17 @@ namespace RealisticFiring.Patches
     [HarmonyPatch(typeof(SteamCompressor), nameof(SteamCompressor.Tick))]
     internal static class AirPumpPatch
     {
+        // Before the game's tick: an S282's second air pump bought or taken off refits it at once
+        // (on a game following the loco, once it runs it itself).
+        private static void Prefix(SteamCompressor __instance)
+        {
+            if (!Net.Follows(SimCars.Of(__instance)))
+                BlowerFit.EnsureAirPumps(__instance);
+        }
+
         private static void Postfix(SteamCompressor __instance)
         {
-            if (Net.IsClient)
+            if (Net.Follows(SimCars.Of(__instance)))
                 return;
             if (BlowerFit.TryGetPump(__instance, out var maxSteam))
                 __instance.steamConsumptionReadOut.Value = Mathf.Clamp01(__instance.productionRateNormalizedReadOut.Value) * maxSteam;

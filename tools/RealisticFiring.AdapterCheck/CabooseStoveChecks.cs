@@ -377,11 +377,13 @@ namespace RealisticFiring.AdapterCheck
 
         private static void CheckMultiplayerConsistency(Action<bool, string> check)
         {
-            // CabooseStoveTarget.Place handles Net.ItemsRemote like FuelFireboxIntake.Place.
+            // CabooseStoveTarget.Place handles an item another game simulates like FuelFireboxIntake.Place.
             var place = typeof(CabooseStoveTarget).GetMethod("Place", Declared);
             var placeIl = PatchProcessor.GetOriginalInstructions(place);
-            check(FindCallIndex(placeIl, typeof(Net), "get_ItemsRemote") >= 0,
-                "CabooseStoveTarget.Place checks Net.ItemsRemote to release shared world items for the host");
+            var intakePlace = typeof(FuelFireboxIntake).GetMethod("Place", Declared);
+            check(FindCallIndex(placeIl, typeof(StartingFuelItem), "get_Remote") >= 0
+                  && FindCallIndex(PatchProcessor.GetOriginalInstructions(intakePlace), typeof(StartingFuelItem), "get_Remote") >= 0,
+                "CabooseStoveTarget.Place, as FuelFireboxIntake.Place, asks whether another game simulates the item, to release it for that game");
 
             // Cold empty closed stove produces NO ClientMirror packet.
             var cold = new CabooseStoveModel();
@@ -455,7 +457,7 @@ namespace RealisticFiring.AdapterCheck
             }
 
             // Multiplayer GuestActions sanitizes & rate-limits all stove actions including StoveDoorToggle.
-            var actions = new Multiplayer.GuestActions();
+            var actions = new GuestActions();
             const uint rate = 24;
             var w1 = actions.Accept(1, FireAction.StoveWood, 0f, 1, 100, rate);
             var wFast = actions.Accept(1, FireAction.StoveWood, 0f, 2, 101, rate);

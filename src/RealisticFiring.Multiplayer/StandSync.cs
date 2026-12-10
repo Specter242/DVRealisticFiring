@@ -12,8 +12,8 @@ namespace RealisticFiring.Multiplayer
         {
             ShedNet.SessionCheck = InSession;
             ShedNet.LocalPlayerId = () => MultiplayerAPI.Client != null ? MultiplayerAPI.Client.PlayerId : (byte?)null;
-            ShedNet.CarId = car => car != null && MultiplayerAPI.Instance != null && MultiplayerAPI.Instance.TryGetNetId(car, out ushort id) ? id : (ushort)0;
-            ShedNet.CarOf = id => MultiplayerAPI.Instance != null && MultiplayerAPI.Instance.TryGetObjectFromNetId(id, out TrainCar car) ? car : null;
+            ShedNet.CarId = car => car != null && MultiplayerAPI.Instance != null && MultiplayerAPI.Instance.TryGetNetId(car, out ushort id) ? id : 0u;
+            ShedNet.CarOf = id => id <= ushort.MaxValue && MultiplayerAPI.Instance != null && MultiplayerAPI.Instance.TryGetObjectFromNetId((ushort)id, out TrainCar car) ? car : null;
             ShedNet.PlugSender = SendPlug;
             ShedNet.ValveSender = SendValve;
         }
@@ -103,7 +103,8 @@ namespace RealisticFiring.Multiplayer
             Stand = key,
             Place = (byte)report.Place,
             Holder = report.Holder,
-            Car = report.Car,
+            // The Multiplayer mod's IDs are ushort, so its reports' are too.
+            Car = (ushort)report.Car,
             Position = report.Position,
             Rotation = report.Rotation,
             Settled = report.Settled,

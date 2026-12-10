@@ -221,10 +221,24 @@ namespace RealisticFiring.Sim
     /// <summary>Cab and exterior visual placements for a locomotive.</summary>
     internal sealed class CabProfile
     {
+        /// <summary>
+        /// The stoker manifold's seat in a cab laid out for two (the S282's two-person cab upgrade), from the same
+        /// anchor as <see cref="StokerManifold"/>; null where there is no such layout.
+        /// </summary>
+        public Visuals.StokerCab.Placement? StokerManifoldTwoPerson { get; set; }
+
+        /// <summary>The stoker's operating lever's move in a cab laid out for two, as <see cref="StokerLeverMove"/>.</summary>
+        public Vector3? StokerLeverMoveTwoPerson { get; set; }
         public Vector3? AshpanPull { get; set; }
         public bool AshpanNoHanger { get; set; }
         public Vector3? DropGrateOffset { get; set; }
+
+        /// <summary>The drop grate lever's seat in a cab laid out for two, as <see cref="DropGrateOffset"/>.</summary>
+        public Vector3? DropGrateOffsetTwoPerson { get; set; }
         public Visuals.FeedPumpCab.Spot? FeedPumpSpot { get; set; }
+
+        /// <summary>The feed pump's valve and gauge in a cab laid out for two, as <see cref="FeedPumpSpot"/> (valve in the car's frame).</summary>
+        public Visuals.FeedPumpCab.Spot? FeedPumpSpotTwoPerson { get; set; }
         public (Vector3 Move, Vector3 Turns)? InjectorSteamSeat { get; set; }
         public Vector3? InjectorSteamFixedSeat { get; set; }
         public Vector3? InjectorSteamSideSeat { get; set; }

@@ -1,18 +1,8 @@
 using System.Collections.Generic;
 
-namespace RealisticFiring.Multiplayer
+namespace RealisticFiring
 {
-    /// <summary>
-    /// Which of a guest's fire actions the host carries out (audit
-    /// 2026-11-09). A guest in a public session is not trusted, and the
-    /// Multiplayer mod delivers reliably but not in order. So: a value that
-    /// is no number is dropped; a hand pump's On and Off are taken in the
-    /// order they were sent (a quick tap landing Off first left the host
-    /// pumping); and the fire iron, the shovel, the grate, the sand, and a
-    /// guest's own wood and rags are taken no faster than a hand works them. Kept apart from the
-    /// Multiplayer mod's types, so the checks run it without a session.
-    /// </summary>
-    internal sealed class GuestActions
+ internal sealed class GuestActions
     {
         /// <summary>The least time between two of the same action from one guest, in s.</summary>
         public const float LeastInterval = 0.2f;
@@ -51,6 +41,7 @@ namespace RealisticFiring.Multiplayer
                 case FireAction.StoveRag:
                 case FireAction.StoveIgnite:
                 case FireAction.StoveDoorToggle:
+                case FireAction.Ignite:
                     var key = player << 8 | (byte)action;
                     var least = (uint)(LeastInterval * (ticksPerSecond > 0u ? ticksPerSecond : 1u));
                     if (lastAt.TryGetValue(key, out var last) && tick - last < least)

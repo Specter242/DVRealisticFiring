@@ -39,6 +39,26 @@ namespace RealisticFiring
         public bool S282OilBurner { get; private set; }
 
         /// <summary>
+        /// This session with each S282 retrofit that <paramref name="wanted"/> builds built from now on as well: its
+        /// stoker, feed pump, booster and oil conversion. One is never taken out of the session mid-game: switched to
+        /// Never fitted, it is no longer fitted to any engine (<see cref="Upgrades.Fittings"/>), as one not bought.
+        /// </summary>
+        internal Session WithS282Retrofits(Session wanted)
+        {
+            var next = (Session)MemberwiseClone();
+            next.RetrofitS282Stoker |= wanted.RetrofitS282Stoker;
+            next.S282FeedPump |= wanted.S282FeedPump && RealisticInjectors;
+            next.S282Booster |= wanted.S282Booster;
+            next.S282OilBurner |= wanted.S282OilBurner && RealisticOilBurners;
+            return next;
+        }
+
+        /// <summary>Whether <paramref name="other"/> builds the same S282 retrofits.</summary>
+        internal bool SameS282Retrofits(Session other) =>
+            RetrofitS282Stoker == other.RetrofitS282Stoker && S282FeedPump == other.S282FeedPump
+            && S282Booster == other.S282Booster && S282OilBurner == other.S282OilBurner;
+
+        /// <summary>
         /// Whether every shed water stand is a repair stand, with hot water and
         /// the plant's steam, not only each roundhouse's repair stall's (tracker
         /// #182). Shared from the host, so every player's stands are the same.

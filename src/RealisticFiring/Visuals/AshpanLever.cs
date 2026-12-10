@@ -230,6 +230,7 @@ namespace RealisticFiring.Visuals
             // The rod out from the side, its pull at the end, pointing away
             // from the loco: its own z runs from its root to the pull.
             var handle = Object.Instantiate(source.gameObject, holderRoot.transform, false).transform;
+            CopiedMaterials.Own(handle.gameObject);
             handle.name = RealisticFirebox.AshpanControl.Id;
             handle.SetPositionAndRotation(frame.TransformPoint(new Vector3(pull + RodLength, y, z)),
                 Quaternion.LookRotation(-frame.right, frame.up));

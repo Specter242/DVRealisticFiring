@@ -48,7 +48,8 @@ namespace RealisticFiring.Visuals
 
         /// <summary>
         /// Every surface of <paramref name="car"/> along a ray, nearest first,
-        /// skipping triggers and layers outside <paramref name="layers"/>. The
+        /// skipping triggers, layers outside <paramref name="layers"/>, and
+        /// the fire door's invisible plate for thrown pieces. The
         /// ray and the hits are in the car's drawn pose; each collider is
         /// cast in the pose its body has in the physics.
         /// </summary>
@@ -64,7 +65,10 @@ namespace RealisticFiring.Visuals
             foreach (var collider in Colliders(car))
             {
                 if (!collider.enabled || collider.isTrigger || !collider.gameObject.activeInHierarchy
-                    || (layers & (1 << collider.gameObject.layer)) == 0 || TrainCar.Resolve(collider.gameObject) != car)
+                    || (layers & (1 << collider.gameObject.layer)) == 0 || TrainCar.Resolve(collider.gameObject) != car
+                    // The invisible plate round the fire door that keeps thrown pieces in the cab: it reaches past
+                    // the backhead, and a steam lever stood on it, off the S060's boiler by the window (#195).
+                    || collider.gameObject.name == Items.FuelFireboxIntake.FrameName)
                     continue;
                 var pose = PhysicsPose(car, collider);
                 if (!collider.Raycast(new Ray(pose.At + pose.Turn * localFrom, pose.Turn * localWay), out var hit, reach))

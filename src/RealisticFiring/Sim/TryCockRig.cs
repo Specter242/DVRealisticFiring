@@ -17,6 +17,17 @@ namespace RealisticFiring.Sim
             new StokerJetControls.Valve("rfGlassCockBottom", "Glass bottom cock", null, 0f),
         };
 
+        /// <summary>
+        /// The fireman's glass's two cocks, at its top and foot (#159, the S282's two-person cab): a second glass on
+        /// the fireman's side of the backhead, its cocks blowing it through as the stock glass's do. In every graph
+        /// that has try cocks, unsaved; worked only where the cab draws that glass.
+        /// </summary>
+        public static readonly IReadOnlyList<StokerJetControls.Valve> FiremanGlassValves = new[]
+        {
+            new StokerJetControls.Valve("rfFiremanGlassTop", "Fireman's glass top cock", null, 0f),
+            new StokerJetControls.Valve("rfFiremanGlassBottom", "Fireman's glass bottom cock", null, 0f),
+        };
+
         /// <summary>How many of <see cref="Valves"/> are try cocks; the rest are the glass's.</summary>
         public const int TryCocks = 3;
 
@@ -51,6 +62,7 @@ namespace RealisticFiring.Sim
         private static readonly Dictionary<TrainCar, TryCockRig> ByCar = new Dictionary<TrainCar, TryCockRig>();
 
         private readonly Port[] ports;
+        private Port[] firemanPorts;
         private readonly BoilerWaterRig water;
         private readonly Boiler boiler;
 
@@ -100,6 +112,8 @@ namespace RealisticFiring.Sim
             if (ports.Any(p => p == null))
                 return "try cocks' controls missing from the sim; none fitted";
             var rig = new TryCockRig(car, water, boiler, fit, ports);
+            var fireman = FiremanGlassValves.Select(v => flow.TryGetPort(v.PortId, out var port, canBeNullOrEmpty: true) ? port : null).ToArray();
+            rig.firemanPorts = fireman.All(p => p != null) ? fireman : null;
             ByCar[car] = rig;
             water.TryCocks = rig;
             return $"try cocks at {string.Join(", ", fit.Levels.Take(TryCocks).Select(l => l.ToString("F2")))} of the boiler, the glass's cocks at " +
@@ -115,6 +129,26 @@ namespace RealisticFiring.Sim
         /// <summary>How far cock <paramref name="index"/> is open, 0 to 1.</summary>
         public float Opening(int index) => Smoothing.Clamp01(Smoothing.Finite(ports[index].Value));
 
+        /// <summary>Whether the sim has the fireman's glass's cocks (<see cref="FiremanGlassValves"/>).</summary>
+        public bool HasFiremanGlass => firemanPorts != null;
+
+        /// <summary>The fireman's glass's cock <paramref name="index"/> (0 top, 1 foot)'s control port, or null.</summary>
+        public Port FiremanPortOf(int index) => firemanPorts?[index];
+
+        /// <summary>How far the fireman's glass's cock <paramref name="index"/> (0 top, 1 foot) is open, 0 to 1.</summary>
+        public float FiremanOpening(int index) => firemanPorts != null ? Smoothing.Clamp01(Smoothing.Finite(firemanPorts[index].Value)) : 0f;
+
+        /// <summary>
+        /// How far the glass cocks at the glasses' top (or foot) are open, the wider of the two glasses': both
+        /// glasses stand on the same water and steam connections' heights, and the standing column they show is
+        /// one (<see cref="BoilerWaterRig.GlassChoke"/>), so blowing either through flushes it.
+        /// </summary>
+        public float GlassCockOpening(bool bottom) =>
+            System.Math.Max(Opening(bottom ? GlassBottom : GlassTop), FiremanOpening(bottom ? 1 : 0));
+
+        /// <summary>What the fireman's glass's cock <paramref name="index"/> (0 top, 1 foot) lets out now: as the stock glass's at its height.</summary>
+        public TryCockFlow FiremanFlow(int index) => FlowAt(FiremanOpening(index), Levels[index == 0 ? GlassTop : GlassBottom]);
+
         /// <summary>Whether any cock is open.</summary>
         public bool AnyOpen
         {
@@ -126,6 +160,12 @@ namespace RealisticFiring.Sim
                     if (ports[i].Value > 0f)
                         return true;
                 }
+                if (firemanPorts != null)
+                    for (var i = 0; i < firemanPorts.Length; i++)
+                    {
+                        if (firemanPorts[i].Value > 0f)
+                            return true;
+                    }
                 return false;
             }
         }
@@ -136,11 +176,13 @@ namespace RealisticFiring.Sim
         /// swell, and foam, unaffected by a choked gauge glass), on both host
         /// and multiplayer guests (mirrored via <see cref="ClientMirror"/>).
         /// </summary>
-        public TryCockFlow Flow(int index)
+        public TryCockFlow Flow(int index) => FlowAt(Opening(index), Levels[index]);
+
+        private TryCockFlow FlowAt(float opening, float level)
         {
             var foam = water.FoamNow;
             var surface = water.HasTrueSurface ? water.TrueSurfaceLevel : boiler.waterLevelReadOut.Value;
-            return TryCock.Flow(Opening(index), surface - Levels[index], foam,
+            return TryCock.Flow(opening, surface - level, foam,
                 boiler.pressureReadOut.Value, boiler.temperatureReadOut.Value);
         }
 
@@ -166,6 +208,15 @@ namespace RealisticFiring.Sim
                 water += flow.Water;
                 steam += flow.Steam;
             }
+            if (firemanPorts != null)
+                for (var i = 0; i < firemanPorts.Length; i++)
+                {
+                    if (!(firemanPorts[i].Value > 0f))
+                        continue;
+                    var flow = FiremanFlow(i);
+                    water += flow.Water;
+                    steam += flow.Steam;
+                }
             return (water, steam);
         }
     }

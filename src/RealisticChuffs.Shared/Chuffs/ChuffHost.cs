@@ -9,8 +9,8 @@ namespace RealisticChuffs
     /// <summary>
     /// What the chuffs need from the mod hosting them, Realistic Firing or
     /// Realistic Chuffs: which engines they take and voice, each engine's
-    /// figures, the pressure on its pistons and its cut-off, whether this
-    /// player is a multiplayer guest, the player's settings, and its log.
+    /// figures, the pressure on its pistons and its cut-off, whether another
+    /// game simulates an engine, the player's settings, and its log.
     /// Realistic Firing answers from its own simulation; Realistic Chuffs from
     /// the game's ports and <see cref="ChuffEngines"/>.
     /// </summary>
@@ -22,8 +22,11 @@ namespace RealisticChuffs
         /// <summary>The "Chuff volume, %" setting, 100 normal.</summary>
         float VolumePercent { get; }
 
-        /// <summary>Whether this game is a multiplayer guest, whose engines the host simulates.</summary>
-        bool IsClient { get; }
+        /// <summary>
+        /// Whether another game simulates <paramref name="car"/>'s engine and this one follows it: on a Multiplayer
+        /// guest, every car (the host simulates them); under DvMp, a car another player's game simulates.
+        /// </summary>
+        bool Follows(TrainCar car);
 
         /// <summary>Whether the chuffs take over <paramref name="engine"/>'s beats on <paramref name="car"/>.</summary>
         bool Takes(TrainCar car, ReciprocatingSteamEngine engine);
@@ -37,8 +40,8 @@ namespace RealisticChuffs
         /// <summary>The stacks <paramref name="livery"/> is given; 0 counts them on the car.</summary>
         int GivenStacks(string livery);
 
-        /// <summary>The pressure on <paramref name="engine"/>'s pistons, bar absolute.</summary>
-        float Chest(ReciprocatingSteamEngine engine);
+        /// <summary>The pressure on <paramref name="engine"/>'s pistons, on <paramref name="car"/>, bar absolute.</summary>
+        float Chest(TrainCar car, ReciprocatingSteamEngine engine);
 
         /// <summary>
         /// Steam leaking out of <paramref name="engine"/>'s cylinders after cut-off (open cocks, blowing rings and
@@ -78,7 +81,7 @@ namespace RealisticChuffs
         /// <summary>The player's chuff volume, a share: 0 to 2, 1 normal.</summary>
         public static float Volume => Current != null ? Mathf.Clamp(Current.VolumePercent, 0f, 200f) / 100f : 1f;
 
-        public static bool IsClient => Current != null && Current.IsClient;
+        public static bool Follows(TrainCar car) => Current != null && Current.Follows(car);
 
         public static void Fault(string place, TrainCar car, Exception e)
         {

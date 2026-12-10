@@ -63,11 +63,18 @@ namespace RealisticStackEffects
         /// only its size and fade (the caller moves it). False when it is
         /// retired.
         /// </summary>
-        public bool Work(ref ParticleSystem.Particle particle, float height, float least, float widest, bool inStack, float away = 0f)
+        public bool Work(ref ParticleSystem.Particle particle, float height, float least, float widest, bool inStack, float away = 0f) =>
+            WorkDirect(ref particle, turnRecord, turnAge, height, least, widest, inStack, away, ref stats, ref cycleTop, parallel: false);
+
+        /// <summary>
+        /// Thread-safe per-particle work entry point for parallel chunks in
+        /// <see cref="ChimneyPlume"/> (writes only to <paramref name="particle"/>,
+        /// its own unique <paramref name="record"/>, and chunk-local accumulators).
+        /// </summary>
+        internal bool WorkDirect(ref ParticleSystem.Particle particle, Record record, float age, float height, float least, float widest,
+            bool inStack, float away, ref Stats localStats, ref float localTop, bool parallel)
         {
-            var age = turnAge;
             var seed = particle.randomSeed;
-            var record = turnRecord;
             record.Height = height;
             ref var parcel = ref record.Parcel;
             // Once a cycle, for the cycle's figures.
@@ -87,10 +94,11 @@ namespace RealisticStackEffects
             // Off the jet's shear, the same drag (×1 exact): one exponential.
             var keep = dragScale == 1f ? keepHoriz : Mathf.Exp(-air.Drag * dragScale * since);
 
-            var grown = parcel.Size * growth.Evaluate(nominalLife > 0f ? Mathf.Clamp01(age / nominalLife) : 1f);
+            var grown = parcel.Size * EvaluateGrowth(age);
             var shown = 1f;
             var color = parcel.Color;
             var leaving = 1f;
+            var tail = 1f;
             var cloud = parcel.Cloud ?? air.Cloud;
             if (inStack)
             {
@@ -114,16 +122,16 @@ namespace RealisticStackEffects
                 if (whole > 1e-4f)
                     color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / whole), parcel.Mix, age, air.UnmixTime));
                 if (onTurn)
-                    stats.InStack++;
+                    localStats.InStack++;
             }
             else
             {
                 // Under a tunnel's roof, a train in the bore pushes its air along.
                 var roof = default(TunnelRoof.Sample);
-                var under = air.Roof != null && air.Roof.TryFind(particle.position, out roof);
+                var under = hasRoof && air.Roof.TryFind(particle.position, out roof);
                 // In a tunnel no weather's wind blows: over the moment it
                 // comes in at a portal, and back over the moment it is out.
-                var inBore = under ? !roof.Hall : air.Roof != null && air.Roof.RunsOver(particle.position);
+                var inBore = under ? !roof.Hall : hasRoof && air.Roof.RunsOver(particle.position);
                 parcel.Shelter = parcel.CarriedAt > 0f ? TunnelSmoke.Shelter(parcel.Shelter, inBore, since) : inBore ? 1f : air.Shelter;
                 // Surface-layer wind strengthens smoothly with height aloft (skipped inside tunnels).
                 var shear = under || inBore ? 1f : PlumeWind.ShearFactor(height);
@@ -159,8 +167,7 @@ namespace RealisticStackEffects
                     : 0f;
                 // Out its own way, evenly over the plume's breadth as it widens,
                 // with its rise and the air's turbulence.
-                var angle = Hash(particle.randomSeed ^ 0x5bd1e995u) * 2f * Mathf.PI;
-                var share = air.Disperse * Mathf.Sqrt(Hash(particle.randomSeed ^ 0x27d4eb2du));
+                var share = air.Disperse * record.DisperseRoot;
                 var smokeAtLip = record.SmokeAtLip;
                 var asSteam = AsSteam(smokeAtLip);
                 // Spread on from where it was, so a train that slows leaves it as spread.
@@ -177,7 +184,7 @@ namespace RealisticStackEffects
                 var survival = PlumeRise.SurvivalAt(width);
                 var smokeHere = PlumeRise.OpacityAt(parcel.Thickness.SmokeDepth, dilution);
                 var widening = PlumeRise.WideningRate(rise, speedAtHeight, air.Spread, inversionSpread);
-                var outwardDir = across * Mathf.Cos(angle) + along * Mathf.Sin(angle);
+                var outwardDir = across * record.OutwardCos + along * record.OutwardSin;
                 // In the near-stack jet shear layer, keep the fast core tight on
                 // the centerline while outer rim billows peel gently outward
                 // only within the lower shear zone (0.2–3 m) so they form the
@@ -216,7 +223,7 @@ namespace RealisticStackEffects
                 if (depth > 1e-4f)
                     color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
 #if !PUBLIC_RELEASE
-                if (depth > 1e-4f)
+                if (!parallel && depth > 1e-4f)
                     UnmixProbe.Note(parcel.Mix, steam / depth, PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth),
                         PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
 #endif
@@ -381,9 +388,12 @@ namespace RealisticStackEffects
                 // out as well (Air.Faint), unless its white is still forming.
                 // (Whether its white has formed is asked only of one faint
                 // enough to go: it decides nothing else.)
-                var faint = age > FadeIn && plumeShown < Mathf.Max(air.Faint, PlumeRise.Invisible);
-                var formedAll = faint && (parcel.Thickness.SteamDepth < 1e-3f || cloud == null
-                                          || cloud.PastThickest(age, mouthSpeed, air.Mixing, air.Forming));
+                // One thinning toward that (its tail) fades as it thins, once its white has formed, so it has
+                // already faded when it goes.
+                var thinning = age > FadeIn && plumeShown < Mathf.Max(air.Faint, PlumeRise.Invisible) * PlumeRetirement.TailBand;
+                var formedAll = thinning && (parcel.Thickness.SteamDepth < 1e-3f || cloud == null
+                                             || cloud.PastThickest(age, mouthSpeed, air.Mixing, air.Forming));
+                tail = formedAll ? PlumeRetirement.Tail(plumeShown, air.Faint) : 1f;
                 leaving = parcel.Retirement.Fade(now,
                     PlumeRetirement.ShouldRetire(age, FadeIn, plumeShown, air.Faint, formedAll,
                         Hash(seed) <= survival && (streamKeep >= 1f || Hash(seed ^ 0xd1b54a32u) <= streamKeep)), FadeOut);
@@ -396,27 +406,28 @@ namespace RealisticStackEffects
                 {
                     particle.remainingLifetime = 0f;
                     if (onTurn)
-                        stats.Retired++;
+                        localStats.Retired++;
                     return false;
                 }
-                cycleTop = Mathf.Max(cycleTop, height);
+                if (height > localTop)
+                    localTop = height;
                 if (onTurn)
                 {
-                    stats.Aloft++;
-                    stats.SizeSum += particle.startSize;
-                    stats.AlphaSum += shown;
-                    if (particle.startSize > stats.Widest)
+                    localStats.Aloft++;
+                    localStats.SizeSum += particle.startSize;
+                    localStats.AlphaSum += shown;
+                    if (particle.startSize > localStats.Widest)
                     {
-                        stats.Widest = particle.startSize;
-                        stats.WidestDrawn = particle.GetCurrentSize(system);
-                        stats.WidestHeight = height;
+                        localStats.Widest = particle.startSize;
+                        localStats.WidestDrawn = particle.startSize;
+                        localStats.WidestHeight = height;
                     }
                 }
             }
             var fade = parcel.FromStack ? 1f : Mathf.Clamp01(age / FadeIn);
-            particle.startColor = new Color(color.r, color.g, color.b, shown * fade * leaving);
-            if (onTurn && shadowTurn)
-                casters.Add(new Caster { Position = particle.position, Size = particle.startSize, Opacity = shown * fade * leaving, Record = record });
+            particle.startColor = new Color(color.r, color.g, color.b, shown * fade * leaving * tail);
+            if (!parallel && onTurn && shadowTurn)
+                casters.Add(new Caster { Position = particle.position, Size = particle.startSize, Opacity = shown * fade * leaving * tail, Record = record });
             return true;
         }
 
@@ -531,7 +542,7 @@ namespace RealisticStackEffects
             {
                 var u = Vector3.Dot(position, across);
                 var w = Vector3.Dot(position, along);
-                PlumeTurbulence.Curl(u, height, w, now, out var cx, out var cy, out var cz);
+                PlumeTurbulence.Curl(u, height, w, curlClock, out var cx, out var cy, out var cz);
                 eddy = (across * cx + air.Up * cy + along * cz) * eddySpeed;
             }
             if (!under)

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using RealisticStackEffects.Core;
 using UnityEngine;
 
@@ -149,10 +150,19 @@ namespace RealisticStackEffects
             // Drawn before the plume, as behind it from the eye (PlumeOrder), once placed.
             public bool Behind;
             public bool Placed;
+            // Precomputed seed constants (avoids 7 Hash() calls per parcel per frame)
+            public float WispRowPhase;
+            public float TurnFrom;
+            public float TurnWay;
+            public float RollFrom;
+            public float RollPace;
+            public float PuffRand;
+            public float PuffMirror;
         }
 
         private readonly List<Source> sources = new List<Source>();
         private Parcel[] parcels = new Parcel[256];
+        private bool[] parcelAlive = new bool[256];
         private int count;
         private ParticleSystem.Particle[] buffer = new ParticleSystem.Particle[256];
         private readonly List<Vector4> shapeData = new List<Vector4>();
@@ -162,6 +172,8 @@ namespace RealisticStackEffects
         private ParticleSystem.Particle[] frontBuffer = new ParticleSystem.Particle[256];
         private readonly List<Vector4> behindShape = new List<Vector4>();
         private readonly List<Vector4> behindExtra = new List<Vector4>();
+        private readonly List<Vector4> tileShape = new List<Vector4>();
+        private readonly List<Vector4> tileExtra = new List<Vector4>();
         // The plume's line this pass, in the parcels' space: the stack's
         // lip, then its middle at each age, as far as the engine's steam
         // reaches (the youngest this many, half a second apart). Then each
@@ -207,6 +219,9 @@ namespace RealisticStackEffects
         /// <summary>The parcels as particles, the first <see cref="Count"/> of them, for the plume's volume.</summary>
         public ParticleSystem.Particle[] Buffer => buffer;
         public int Count { get; private set; }
+        internal List<Vector4> TileShapeData => tileShape;
+        internal List<Vector4> TileExtraData => tileExtra;
+        internal Transform SimSpace => Drawn != null ? PlumeVolume.SpaceOf(Drawn) : null;
 
         /// <summary>What was found, for the log.</summary>
         public string Setup { get; private set; } = "";
@@ -274,14 +289,17 @@ namespace RealisticStackEffects
             if (count == 0)
             {
                 Count = 0;
+                tileShape.Clear();
+                tileExtra.Clear();
                 Upload(0, 0);
                 return;
             }
 
+            var tiled = PlumeTileRenderer.Active;
             // The plume's line and the eye, in the parcels' space (the cloud's own).
             var lineCount = 0;
             var eyeIn = Vector3.zero;
-            if (plume != null && eye.HasValue && Behind != null)
+            if (!tiled && plume != null && eye.HasValue && Behind != null)
             {
                 plumeLine[0] = space != null ? space.InverseTransformPoint(lip) : lip;
                 lineCount = 1 + plume.Middles(plumeLine, 1);
@@ -299,32 +317,111 @@ namespace RealisticStackEffects
             }
 
             var ground = car != null ? car.transform.position.y - GroundBelow : float.NegativeInfinity;
+            var hasSpace = space != null;
+            var toWorld = hasSpace ? space.localToWorldMatrix : Matrix4x4.identity;
+            var toLocal = hasSpace ? space.worldToLocalMatrix : Matrix4x4.identity;
+            var activeRoof = roof != null && roof.HasAny ? roof : null;
             var kept = 0;
-            for (var i = 0; i < count; i++)
+            if (count >= 512 && activeRoof == null)
             {
-                // In its place, and drawn straight into the buffer: copied
-                // out and back, each parcel and its particle cost as much
-                // again as its working out.
-                ref var parcel = ref parcels[i];
-                if (!Advance(ref parcel, dt, wind, weather, carVelocity, air, mixing, look, space, ground, roof, out buffer[kept]))
-                    continue;
-                // Before the plume or after it: placed as it leaves, then
-                // looked at again every eighth pass.
-                if (lineCount == 0)
-                    parcel.Behind = parcel.Placed = false;
-                else if (!parcel.Placed || ((parcel.Seed + (uint)pass) & 7u) == 0u)
+                if (parcelAlive.Length < count)
+                    parcelAlive = new bool[parcels.Length];
+                var n = count;
+                var workers = Math.Max(2, Math.Min(4, Environment.ProcessorCount));
+                var chunkSize = Math.Max(32, (n + workers - 1) / workers);
+                var chunks = (n + chunkSize - 1) / chunkSize;
+                Parallel.For(0, chunks, c =>
                 {
-                    parcel.Behind = BehindPlume(parcel.Position, eyeIn, lineCount, parcel.Placed && parcel.Behind);
-                    parcel.Placed = true;
+                    var start = c * chunkSize;
+                    var end = Math.Min(n, start + chunkSize);
+                    for (var i = start; i < end; i++)
+                    {
+                        ref var parcel = ref parcels[i];
+                        var alive = Advance(ref parcel, dt, wind, weather, carVelocity, air, mixing, look, hasSpace, in toWorld, in toLocal, ground, null, out buffer[i]);
+                        parcelAlive[i] = alive;
+                        if (alive && !tiled)
+                        {
+                            if (lineCount == 0)
+                                parcel.Behind = parcel.Placed = false;
+                            else if (!parcel.Placed || ((parcel.Seed + (uint)pass) & 7u) == 0u)
+                            {
+                                parcel.Behind = BehindPlume(parcel.Position, eyeIn, lineCount, parcel.Placed && parcel.Behind);
+                                parcel.Placed = true;
+                            }
+                        }
+                    }
+                });
+                for (var i = 0; i < n; i++)
+                {
+                    if (!parcelAlive[i])
+                        continue;
+                    if (kept != i)
+                    {
+                        parcels[kept] = parcels[i];
+                        buffer[kept] = buffer[i];
+                    }
+                    kept++;
                 }
-                if (kept != i)
-                    parcels[kept] = parcel;
-                kept++;
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    // In its place, and drawn straight into the buffer: copied
+                    // out and back, each parcel and its particle cost as much
+                    // again as its working out.
+                    ref var parcel = ref parcels[i];
+                    if (!Advance(ref parcel, dt, wind, weather, carVelocity, air, mixing, look, hasSpace, in toWorld, in toLocal, ground, activeRoof, out buffer[kept]))
+                        continue;
+                    if (!tiled)
+                    {
+                        // Before the plume or after it: placed as it leaves, then
+                        // looked at again every eighth pass.
+                        if (lineCount == 0)
+                            parcel.Behind = parcel.Placed = false;
+                        else if (!parcel.Placed || ((parcel.Seed + (uint)pass) & 7u) == 0u)
+                        {
+                            parcel.Behind = BehindPlume(parcel.Position, eyeIn, lineCount, parcel.Placed && parcel.Behind);
+                            parcel.Placed = true;
+                        }
+                    }
+                    if (kept != i)
+                        parcels[kept] = parcel;
+                    kept++;
+                }
             }
             count = kept;
             Count = kept;
             if (kept == 0)
             {
+                tileShape.Clear();
+                tileExtra.Clear();
+                Upload(0, 0);
+                return;
+            }
+            tileShape.Clear();
+            tileExtra.Clear();
+            var ventRollRate = look.RollRate * look.VentRoll;
+            var rollSlows = look.RollSlows;
+            var wispSpin = look.WispSpin;
+            var wispSpinEase = look.WispSpinEase;
+            var ventEdge = look.VentEdge;
+            if (tiled)
+            {
+                for (var i = 0; i < kept; i++)
+                {
+                    ref var parcel = ref parcels[i];
+                    ref var particle = ref buffer[i];
+                    var age = parcel.Age;
+                    var turned = wispSpinEase > 0f ? wispSpinEase * Mathf.Log(1f + age / wispSpinEase) : age;
+                    tileShape.Add(new Vector4(parcel.WispRowPhase, parcel.TurnFrom + parcel.TurnWay * wispSpin * turned,
+                        parcel.Hard, Mathf.Clamp01(age * (1f / WispTime))));
+                    var puff = Mathf.Min(puffs - 1, Mathf.Floor(parcel.PuffRand * puffs)) + parcel.PuffMirror;
+                    var roll = parcel.RollFrom + PlumeAloft.Rolled(age, ventRollRate, rollSlows) * parcel.RollPace;
+                    var alpha = particle.startColor.a * (1f / 255f);
+                    var thick = Mathf.Max(alpha, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(PuffUntil, WispBy, age)));
+                    tileExtra.Add(new Vector4(thick, ventEdge, roll, puff));
+                }
                 Upload(0, 0);
                 return;
             }
@@ -350,22 +447,18 @@ namespace RealisticStackEffects
                 else
                     frontBuffer[front++] = particle;
                 var age = parcel.Age;
-                // The rolling steam's own data (ChimneyPlume.Carry): its wisp
-                // and turn, how hard it left, and how far to a wisp it is;
-                // then how thick the steam is here, its edge's fraying, how
-                // far it has rolled, and which puff it is.
-                // (By the particle's seed and age, as the plume's own: PlumeAloft.)
-                var seed = particle.randomSeed;
-                shapes.Add(new Vector4(PlumeAloft.WispRow(seed) + 0.49f * PlumeAloft.WispPhase(seed),
-                    PlumeAloft.WispTurn(seed, particle.startLifetime - particle.remainingLifetime, look.WispSpin, look.WispSpinEase),
-                    parcel.Hard, Mathf.Clamp01(age / WispTime)));
-                var puff = Mathf.Min(puffs - 1, Mathf.Floor(Hash(parcel.Seed ^ 0x68e31da4u) * puffs))
-                           + (Hash(parcel.Seed ^ 0xb5297a4du) < 0.5f ? 0.5f : 0f);
-                var roll = Hash(parcel.Seed ^ 0x1b56c4e9u)
-                           + PlumeAloft.Rolled(age, look.RollRate * look.VentRoll, look.RollSlows) * (0.7f + 0.6f * Hash(parcel.Seed ^ 0x2545f491u));
-                // Thick enough to be a puff while young, whatever its opacity.
-                var thick = Mathf.Max(((Color)particle.startColor).a, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(PuffUntil, WispBy, age)));
-                extras.Add(new Vector4(thick, look.VentEdge, roll, puff));
+                var turned = wispSpinEase > 0f ? wispSpinEase * Mathf.Log(1f + age / wispSpinEase) : age;
+                var s = new Vector4(parcel.WispRowPhase, parcel.TurnFrom + parcel.TurnWay * wispSpin * turned,
+                    parcel.Hard, Mathf.Clamp01(age * (1f / WispTime)));
+                var puff = Mathf.Min(puffs - 1, Mathf.Floor(parcel.PuffRand * puffs)) + parcel.PuffMirror;
+                var roll = parcel.RollFrom + PlumeAloft.Rolled(age, ventRollRate, rollSlows) * parcel.RollPace;
+                var alpha = particle.startColor.a * (1f / 255f);
+                var thick = Mathf.Max(alpha, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(PuffUntil, WispBy, age)));
+                var e = new Vector4(thick, ventEdge, roll, puff);
+                shapes.Add(s);
+                extras.Add(e);
+                tileShape.Add(s);
+                tileExtra.Add(e);
             }
             Upload(front, behind);
         }
@@ -455,6 +548,7 @@ namespace RealisticStackEffects
             var speed = through.magnitude;
             // Left that long ago in this frame, the engine that far back.
             var world = from - carVelocity * lead;
+            var seed = (uint)UnityEngine.Random.Range(int.MinValue, int.MaxValue);
             var parcel = new Parcel
             {
                 Position = space != null ? space.InverseTransformPoint(world) : world,
@@ -471,16 +565,23 @@ namespace RealisticStackEffects
                 // The clear core is the valve's own, however far it is open.
                 ClearCore = source.Spec.Clear * source.Spec.Bore,
                 Hard = 0.6f * Mathf.Clamp01(strength * Mathf.InverseLerp(10f, VentSpec.Sonic, source.Spec.Speed)),
-                Seed = (uint)UnityEngine.Random.Range(int.MinValue, int.MaxValue),
+                Seed = seed,
                 Cloud = cloud,
                 Shelter = shelter,
+                WispRowPhase = PlumeAloft.WispRow(seed) + 0.49f * PlumeAloft.WispPhase(seed),
+                TurnFrom = unchecked((seed ^ 0x9e3779b9u) * 2654435761u) / 4294967296f * 2f * Mathf.PI,
+                TurnWay = 2f * (unchecked((seed ^ 0x7f4a7c15u) * 2654435761u) / 4294967296f) - 1f,
+                RollFrom = Hash(seed ^ 0x1b56c4e9u),
+                RollPace = 0.7f + 0.6f * Hash(seed ^ 0x2545f491u),
+                PuffRand = Hash(seed ^ 0x68e31da4u),
+                PuffMirror = Hash(seed ^ 0xb5297a4du) < 0.5f ? 0.5f : 0f,
             };
             parcels[count++] = parcel;
         }
 
         // A parcel a frame on, and as it is drawn; false once it is gone.
         private bool Advance(ref Parcel parcel, float dt, Vector3 wind, Vector3 weather, Vector3 carVelocity, PlumeAir air, float mixing, PlumeLook look,
-            Transform space, float ground, TunnelRoof roof, out ParticleSystem.Particle particle)
+            bool hasSpace, in Matrix4x4 toWorld, in Matrix4x4 toLocal, float ground, TunnelRoof roof, out ParticleSystem.Particle particle)
         {
             particle = default;
             parcel.Age += dt;
@@ -558,7 +659,7 @@ namespace RealisticStackEffects
 
             var rise = VentSteam.Rise(VentSteam.Excess(air.Temperature, dilution, liquid), air.Temperature, size) * look.VentRise;
             var move = parcel.Direction * step + (wind + Vector3.up * rise + parcel.Wander * (0.5f * growth)) * dt;
-            var world = (space != null ? space.TransformPoint(parcel.Position) : parcel.Position) + move;
+            var world = (hasSpace ? toWorld.MultiplyPoint3x4(parcel.Position) : parcel.Position) + move;
             // Along the ground, not through it.
             var floor = ground + GroundClearance * size;
             if (world.y < floor)
@@ -570,7 +671,7 @@ namespace RealisticStackEffects
                     parcel.Direction = level.sqrMagnitude > 1e-6f ? level.normalized : parcel.Direction;
                 }
             }
-            parcel.Position = space != null ? space.InverseTransformPoint(world) : world;
+            parcel.Position = hasSpace ? toLocal.MultiplyPoint3x4(world) : world;
             var drawn = size * Mathf.Pow(breadth, BreadthWidth) * look.VentFill / VisibleShare;
             if (under)
             {

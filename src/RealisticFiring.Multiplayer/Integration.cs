@@ -21,20 +21,12 @@ namespace RealisticFiring.Multiplayer
 {
  public static class Integration
     {
-        // A player this close to a loco, in m, may work its fire.
-        private const float Reach = 30f;
-
-        // Flue sand in one throw, and coal in one shovelful, at most, in kg.
-        private const float MostSand = 20f;
-        private const float MostCoal = 60f;
-
         // Clients' views get each loco's state this often, a second, while a
         // player is within this of it, in m.
         private const int SnapshotsPerSecond = 4;
         private const float SnapshotReach = 250f;
 
         private static UnityModManager.ModEntry mod;
-        private static readonly Dictionary<byte, InjectorRig> PumpingBy = new Dictionary<byte, InjectorRig>();
 
         public static void Start(UnityModManager.ModEntry modEntry)
         {
@@ -139,7 +131,7 @@ namespace RealisticFiring.Multiplayer
                 Items.FiringManual.RegisterAsGameItem();
                 Items.ChecklistBooklet.RegisterAsGameItem();
                 Items.FireStartingItems.Register();
-                PumpingBy.Clear();
+                NetActions.Forget();
                 Guests.Clear();
                 Hellos.Clear();
                 server.RegisterSerializablePacket<HelloPacket>(OnHello);
@@ -169,9 +161,7 @@ namespace RealisticFiring.Multiplayer
                 Hellos.Clear();
                 Leaving.Clear();
                 Guests.Clear();
-                foreach (var pumping in PumpingBy)
-                    pumping.Value?.RemotePump(pumping.Key, false);
-                PumpingBy.Clear();
+                NetActions.LetGoAll();
                 lastHudPolicy = null;
                 ForgetSessionSettingsSent();
                 ForgetFittingsSent();
@@ -1311,96 +1301,7 @@ namespace RealisticFiring.Multiplayer
                 mod.Logger.Warning($"{sender.DisplayName} tried to work {car.ID}'s fire from too far away");
                 return;
             }
-            var action = (FireAction)packet.Action;
-            var zone = packet.Zone >= 0 && packet.Zone < GrateLayout.ZoneCount ? (GrateZone?)packet.Zone : null;
-            FireboxRegistry.TryGet(car, out var firebox);
-            InjectorRig.TryGet(car, out var rig);
-            switch (action)
-            {
-                case FireAction.Shake:
-                    firebox?.ShakeGrate();
-                    break;
-                case FireAction.Wiggle:
-                    firebox?.ShakeGrate(ShakeStroke.Wiggle);
-                    break;
-                case FireAction.Rake when zone.HasValue:
-                    firebox?.Rake(zone.Value);
-                    break;
-                case FireAction.Slice when zone.HasValue:
-                    firebox?.Slice(zone.Value);
-                    break;
-                case FireAction.Push when zone.HasValue && Enum.IsDefined(typeof(GrateDirection), (int)packet.Direction):
-                    firebox?.Push(zone.Value, (GrateDirection)packet.Direction);
-                    break;
-                case FireAction.HandPumpOn:
-                case FireAction.HandPumpOff:
-                    // A player pumps one boiler at a time: any other they were
-                    // pumping is let go, and only their own hand comes off.
-                    if (PumpingBy.TryGetValue(sender.PlayerId, out var pumped) && (pumped != rig || action == FireAction.HandPumpOff))
-                    {
-                        pumped.RemotePump(sender.PlayerId, false);
-                        PumpingBy.Remove(sender.PlayerId);
-                    }
-                    if (action == FireAction.HandPumpOn && rig != null)
-                    {
-                        rig.RemotePump(sender.PlayerId, true);
-                        PumpingBy[sender.PlayerId] = rig;
-                        // Why it does nothing, if it does, as the host's own press is told.
-                        Tell(sender, HandPump.Notice(rig.HandPumpStop, InjectorRig.HandPumpMaxPressure - 1f, rig.OwnTanks));
-                    }
-                    break;
-                case FireAction.Hydrant:
-                    // An old client's key: the stand's water hose does it now.
-                    Tell(sender, FireController.HydrantHint);
-                    break;
-                case FireAction.SteamLine:
-                    if (RealisticOilFirebox.TryGet(car, out var lined))
-                        Tell(sender, FireController.ToggleSteamLine(lined));
-                    break;
-                case FireAction.Shovelful:
-                    firebox?.DeliverShovelful(Mathf.Clamp(packet.Value, 0f, MostCoal), zone);
-                    break;
-                // A guest's own piece of wood or rag, its Multiplayer sharing no items (0.1.16).
-                case FireAction.Wood when zone.HasValue:
-                    FuelFireboxIntake.Take(car, StartingFuelKind.Wood, 0f, false, zone.Value);
-                    break;
-                case FireAction.Rag when zone.HasValue:
-                    FuelFireboxIntake.Take(car, StartingFuelKind.Rag, Mathf.Clamp(packet.Value, 0f, RagFuel.OilCapacity), packet.Direction == 1, zone.Value);
-                    break;
-                case FireAction.StoveWood:
-                    if (CabooseStoveRig.TryGet(car, out var stoveWood))
-                        stoveWood.TakeFuel(StartingFuelKind.Wood, 0f, false);
-                    break;
-                case FireAction.StoveRag:
-                    if (CabooseStoveRig.TryGet(car, out var stoveRag))
-                        stoveRag.TakeFuel(StartingFuelKind.Rag, Mathf.Clamp(packet.Value, 0f, RagFuel.OilCapacity), packet.Direction == 1);
-                    break;
-                case FireAction.StoveIgnite:
-                    if (CabooseStoveRig.TryGet(car, out var stoveIgnite))
-                        stoveIgnite.TryIgniteFromHost();
-                    break;
-                case FireAction.StoveDoorToggle:
-                    if (CabooseStoveRig.TryGet(car, out var stoveDoor) && stoveDoor.ToggleFallbackDoorFromHost())
-                        Tell(sender, stoveDoor.FallbackDoorOpen ? "Caboose stove door opened" : "Caboose stove door shut");
-                    break;
-                case FireAction.FiremanMode when FiremanRig.TryGet(car, out var fireman)
-                                                 && Enum.IsDefined(typeof(FiremanMode), (int)packet.Value):
-                    fireman.SetMode((FiremanMode)(int)packet.Value);
-                    Tell(sender, $"Fireman: {(FiremanMode)(int)packet.Value}");
-                    break;
-                case FireAction.FiremanCall when FiremanRig.TryGet(car, out var called)
-                                                 && Enum.IsDefined(typeof(FiremanCall), (int)packet.Value):
-                    called.Fireman.Call = (FiremanCall)(int)packet.Value;
-                    break;
-                case FireAction.Sand:
-                    if (RealisticOilFirebox.TryGet(car, out var oil))
-                    {
-                        var thrown = TakeSand(car, Mathf.Clamp(packet.Value, 0f, MostSand));
-                        if (thrown > 0f)
-                            oil.ThrowSand(thrown);
-                    }
-                    break;
-            }
+            NetActions.Apply(car, sender.PlayerId, (FireAction)packet.Action, packet.Zone, packet.Direction, packet.Value, text => Tell(sender, text));
         }
 
         private static void Tell(IPlayer player, string text)
@@ -1410,28 +1311,7 @@ namespace RealisticFiring.Multiplayer
         }
 
         // On the loco, on a car coupled to it (its tender), or within reach.
-        private static bool Near(IPlayer player, TrainCar car)
-        {
-            var on = player.OccupiedCar;
-            if (on == car)
-                return true;
-            if (on != null && new[] { car.frontCoupler, car.rearCoupler }.Any(c => c != null && c.coupledTo != null && c.coupledTo.train == on))
-                return true;
-            return (player.Position - car.transform.position).sqrMagnitude <= Reach * Reach;
-        }
-
-        // The loco's own sand, taken on the host for a client's throw.
-        private static float TakeSand(TrainCar car, float kg)
-        {
-            var flow = car.SimController != null ? car.SimController.SimulationFlow : null;
-            var sand = flow?.OrderedSimComps.OfType<ResourceContainer>().FirstOrDefault(c => c.resourceType == ResourceContainerType.SAND);
-            if (sand == null)
-                return 0f;
-            var taken = Mathf.Min(kg, Mathf.Max(0f, sand.amountReadOut.Value));
-            if (taken > 0f)
-                sand.consumeExtIn.Value = taken;
-            return taken;
-        }
+        private static bool Near(IPlayer player, TrainCar car) => NetActions.Near(player.Position, player.OccupiedCar, car);
 
         // A player who leaves lets go of the hand pump.
         private static void OnPlayerLeft(IPlayer player)
@@ -1448,11 +1328,7 @@ namespace RealisticFiring.Multiplayer
                 Hellos.Left(player.PlayerId);
                 Guests.Forget(player.PlayerId);
                 StartingFuelSync.Forget(player.PlayerId);
-                if (PumpingBy.TryGetValue(player.PlayerId, out var rig))
-                {
-                    rig.RemotePump(player.PlayerId, false);
-                    PumpingBy.Remove(player.PlayerId);
-                }
+                NetActions.LetGo(player.PlayerId);
             }
             catch (Exception e)
             {

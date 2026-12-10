@@ -88,7 +88,7 @@ namespace RealisticStackEffects
                 return;
             decided = Time.frameCount;
             var viewer = Viewer();
-            var drawing = StackHost.Settings.HalfResolutionAllowed && SmokeDetail.HalfResolution(StackHost.Quality)
+            var drawing = !PlumeTileRenderer.Active && StackHost.Settings.HalfResolutionAllowed && SmokeDetail.HalfResolution(StackHost.Quality)
                           && StackHost.Assets.CompositeMaterial != null && StackHost.Assets.DepthMaterial != null && Fits(viewer)
                           && LargeEnough(viewer);
             if (drawing != Drawing)

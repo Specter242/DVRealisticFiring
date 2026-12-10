@@ -211,6 +211,12 @@ namespace RealisticStackEffects
         /// </summary>
         public float OffscreenDebug = 0f;
 
+        /// <summary>Front-to-back tiled compute renderer for rolling six-way smoke (1 on, 0 rasterizer fallback).</summary>
+        public float TileRender = 1f;
+
+        /// <summary>Adaptive VRS shading (1 auto: 1x1 &lt;900K px, 2x2 at 1080p-1440p, 4x4 indirect at &gt;1440p/4K; 2 force 2x2; 3 force 4x4; 0 force 1x1).</summary>
+        public float TileVrs = 1f;
+
         /// <summary>
         /// Screens of at least this many million pixels draw Medium's and
         /// Low's smoke at half resolution (<see cref="PlumeOffscreen"/>);

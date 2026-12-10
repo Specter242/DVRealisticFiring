@@ -8,11 +8,14 @@ namespace RealisticFiring.Visuals
 {
  internal static class JetBlowback
     {
-        // Blowback under this, kg/s, shows nothing: a whiff at the door.
-        private const float Least = 0.1f;
+        private const float Least = 0.2f;
 
         // A burst at the most every this long, s, at Full kg/s of blowback; sparser below.
-        private const float Shortest = 1.5f;
+        private const float Shortest = 4f;
+
+        // Its sound as it starts, from this loud at Least to Loudest at Full.
+        private const float Quietest = 0.35f;
+        private const float Loudest = 0.7f;
         private const float Full = 1f;
 
         // The door open at least this far, as the game's own blowback asks.
@@ -67,7 +70,7 @@ namespace RealisticFiring.Visuals
                     if (clip == null)
                         clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == ClipName);
                     if (clip != null)
-                        AudioSource.PlayClipAtPoint(clip, at, Mathf.Lerp(0.5f, 1f, Mathf.Clamp01(blowback / Full)));
+                        AudioSource.PlayClipAtPoint(clip, at, Mathf.Lerp(Quietest, Loudest, Mathf.Clamp01(blowback / Full)));
                     if (car == PlayerManager.Car)
                         FireController.Announce(Notice);
                     Main.Mod?.Logger.Log($"{car.ID}: the jets blowing back {blowback:F2} kg/s out of the door");

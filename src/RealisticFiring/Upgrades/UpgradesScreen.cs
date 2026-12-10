@@ -67,7 +67,7 @@ namespace RealisticFiring.Upgrades
             public Func<TrainCar, string, string> NotOffered = (_, __) => null;
 
             /// <summary>Whether its row is on <paramref name="car"/>'s page (null: the fleet's list).</summary>
-            public bool ShownFor(TrainCar car) => !Reverts || (!Net.IsClient && Fittings.CanRevert(Flag, car));
+            public bool ShownFor(TrainCar car) => !Reverts || (!Net.IsGuest && Fittings.CanRevert(Flag, car));
 
             public UpgradeRule Rule() => Main.Settings != null ? Fittings.Spec(Id).Rule(Main.Settings) : UpgradeRule.BuyInCareer;
             public bool Bought() => !Reverts && Fittings.IsBought(Id);
@@ -89,8 +89,8 @@ namespace RealisticFiring.Upgrades
             public bool CanBuyFor(TrainCar car)
             {
                 if (Reverts)
-                    return !Net.IsClient && Fittings.CanRevert(Flag, car) && WaitingReason(car) == null;
-                if (Net.IsClient || !Fittings.InCareer || Rule() != UpgradeRule.BuyInCareer || NotFor(car) != null)
+                    return !Net.IsGuest && Fittings.CanRevert(Flag, car) && WaitingReason(car) == null;
+                if (Net.IsGuest || !Fittings.InCareer || Rule() != UpgradeRule.BuyInCareer || NotFor(car) != null)
                     return false;
                 if (Fittings.IsPerLocomotive && Fittings.CarGuidOf(car) == null)
                     return false;
@@ -110,11 +110,11 @@ namespace RealisticFiring.Upgrades
             public string Value => ValueFor(null);
 
             public string ValueFor(TrainCar car) =>
-                Reverts ? (CanBuyFor(car) ? $"${Price:N0}" : WaitingReason(car) != null ? "later" : "not sold")
+                Reverts ? (CanBuyFor(car) ? PriceText : WaitingReason(car) != null ? "later" : "not sold")
                 : NotFor(car) != null ? "coal only"
-                : Net.IsClient ? (IsFittedFor(car) ? "fitted" : "not fitted")
+                : Net.IsGuest ? (IsFittedFor(car) ? "fitted" : "not fitted")
                 : PendingFor(car) != null ? "in shops"
-                : CanBuyFor(car) ? $"${Price:N0}"
+                : CanBuyFor(car) ? PriceText
                 : Fittings.InCareer && Rule() == UpgradeRule.BuyInCareer && !IsBoughtFor(car) ? "later"
                 : IsFittedFor(car) ? "fitted" : "not fitted";
 
@@ -125,11 +125,11 @@ namespace RealisticFiring.Upgrades
                 var perLoco = Fittings.IsPerLocomotive && !string.IsNullOrEmpty(targetId);
                 var fitted = IsFittedFor(car);
                 if (Reverts)
-                    return Net.IsClient ? "The host buys it."
+                    return Net.IsGuest ? "The host buys it."
                         : WaitingReason(car) is string wait ? wait
-                        : CanBuyFor(car) ? $"${Price:N0}."
+                        : CanBuyFor(car) ? PriceLine
                         : $"Not offered: {NotOffered(car, targetId) ?? "it can't be bought here"}.";
-                if (Net.IsClient)
+                if (Net.IsGuest)
                 {
                     if (perLoco)
                         return fitted ? $"The host's {targetId} has it." : $"The host's {targetId} does not have it; the host buys it.";
@@ -151,9 +151,14 @@ namespace RealisticFiring.Upgrades
                                 ? ((UpgradeKeys.Alternatives & Flag) != 0 ? "Not fitted: in sandbox an engine stays as it came, unless the mod's menu sets this always fitted."
                                     : missing == null ? "Fitted: in sandbox there is nothing to buy." : $"Not fitted: {missing}.")
                             : IsBoughtFor(car) ? (missing == null ? $"Bought: {(perLoco ? targetId : Engines)} has it." : $"Bought, but not fitted: {missing}.")
-                            : $"${Price:N0}.";
+                            : PriceLine;
                 }
             }
+
+            /// <summary>Its price on the list, or "free" for one sold at no cost.</summary>
+            public string PriceText => Price > 0 ? $"${Price:N0}" : "free";
+
+            private string PriceLine => Price > 0 ? $"${Price:N0}." : "Free.";
 
             public string PageFor(bool perLoco) => perLoco && !string.IsNullOrEmpty(PerLocoPage) ? PerLocoPage : Page;
 
@@ -455,7 +460,78 @@ namespace RealisticFiring.Upgrades
             Engines = "every S282",
         };
 
-        internal static readonly Upgrade[] All = { Arch, Jets, AutoFireDoor, Snifting, DriftingValve, ByPass, Stoker, FeedPump, Booster, OilBurner, BackToCoal };
+ public const double TwoPersonCabPrice = 0;
+
+        internal static readonly Upgrade TwoPersonCab = new Upgrade
+        {
+            Id = UpgradeId.S282TwoPersonCab,
+            Flag = UpgradeMask.S282TwoPersonCab,
+            Name = "S282 two-person cab",
+            Price = TwoPersonCabPrice,
+            Page = "The S282's cab laid out for a fireman and an engineer, as on the big stoker-fired engines: the stoker's jet manifold, its STOKER valve and gauges " +
+                   "left of the fire door at the fireman's hand, its reverse lever in the corner left of the backhead, and the boiler pressure gauge moved to the middle " +
+                   "where both of them read it, the fire temperature gauge beside it turned to the fireman. The throttle, reverser and brakes stay with the engineer. " +
+                   "Each S282's cab is rebuilt where it stands. Bought once, every S282 has it; Back to the one-person cab takes it out again.",
+            PerLocoPage = "This S282's cab laid out for a fireman and an engineer: the stoker's jet manifold, valve, gauges and reverse lever on the fireman's side, " +
+                          "the boiler pressure gauge in the middle where both read it. Its cab is rebuilt where it stands. " +
+                          "Bought for this locomotive, it stays fitted to this locomotive; Back to the one-person cab, on its page, takes it out again.",
+            BoughtLine = "Bought. Every S282's cab is laid out for two now: the stoker's controls are left of the fire door.",
+            BoughtLineForLoco = id => $"Bought. {id}'s cab is laid out for two now: the stoker's controls are left of the fire door.",
+            Engines = "every S282",
+        };
+
+        // Why the page (an engine's, or the fleet's for a null car) doesn't offer the way back.
+        private static string OnePersonCabNotOffered(TrainCar car, string id)
+        {
+            switch (TwoPersonCab.Rule())
+            {
+                case UpgradeRule.AlwaysFitted: return "the mod's menu sets the two-person cab always fitted";
+                case UpgradeRule.NeverFitted: return "the mod's menu sets the two-person cab never fitted";
+            }
+            if (!Fittings.InCareer)
+                return "in sandbox an engine stays as it came";
+            if (!Fittings.IsPerLocomotive)
+                return "the S282s have no two-person cab bought for them all";
+            if (Fittings.IsBought(UpgradeId.S282TwoPersonCab))
+                return "the two-person cab was bought for every S282: the way back for them all is on the fleet-wide Upgrades screen (Career upgrade scope, in the mod's settings)";
+            return $"{id ?? "this engine"} has no two-person cab bought for it";
+        }
+
+        /// <summary>The way back from the two-person cab, free as it is, as Back to coal is from the oil burner.</summary>
+        internal static readonly Upgrade OnePersonCab = new Upgrade
+        {
+            Id = UpgradeId.S282TwoPersonCab,
+            Flag = UpgradeMask.S282TwoPersonCab,
+            Reverts = true,
+            Name = "Back to the one-person cab",
+            Price = TwoPersonCabPrice,
+            Page = "Every S282's cab back as it came: the stoker's manifold, valve and gauges on the engineer's side, its reverse lever on the floor by the fire door, " +
+                   "and both gauges turned to the engineer. Each S282's cab is rebuilt where it stands.",
+            PerLocoPage = "This S282's cab back as it came: the stoker's controls on the engineer's side, and both gauges turned to the engineer. Its cab is rebuilt where it stands.",
+            NotOffered = OnePersonCabNotOffered,
+            BoughtLine = "Done. Every S282's cab is back as it came.",
+            BoughtLineForLoco = id => $"Done. {id}'s cab is back as it came.",
+            Engines = "every S282",
+        };
+
+ public const double SecondAirPumpPrice = 15_000;
+
+ internal static readonly Upgrade SecondAirPump = new Upgrade
+        {
+            Id = UpgradeId.S282SecondAirPump,
+            Flag = UpgradeMask.S282SecondAirPump,
+            Name = "S282 second air pump",
+            Price = SecondAirPumpPrice,
+            Page = "A second 9½-in. Westinghouse single-stage air pump beside the first: twice the air for the brakes, so the main reservoir fills in half the time " +
+                   "and recovers twice as fast after an application, for twice the pump's steam while they run. Bought once, every S282 has two.",
+            PerLocoPage = "A second 9½-in. Westinghouse single-stage air pump beside the first: twice the air for the brakes, for twice the pump's steam while they run. " +
+                          "Bought for this locomotive, it stays fitted to this locomotive.",
+            BoughtLine = "Bought. Every S282 has two air pumps now: twice the air for the brakes.",
+            BoughtLineForLoco = id => $"Bought. {id} has two air pumps now: twice the air for the brakes.",
+            Engines = "every S282",
+        };
+
+        internal static readonly Upgrade[] All = { Arch, Jets, AutoFireDoor, Snifting, DriftingValve, ByPass, Stoker, FeedPump, Booster, OilBurner, BackToCoal, TwoPersonCab, OnePersonCab, SecondAirPump };
 
         static UpgradesScreen()
         {
@@ -484,7 +560,7 @@ namespace RealisticFiring.Upgrades
         /// of a host who sells them so. In sandbox every engine has them (nothing is bought), so it stays as
         /// fleet-wide.
         /// </summary>
-        private static bool PerLocoNow => Fittings.IsPerLocomotive && (Fittings.InCareer || Net.IsClient);
+        private static bool PerLocoNow => Fittings.IsPerLocomotive && (Fittings.InCareer || Net.IsGuest);
 
         private bool ViewPerLoco => builtPerLoco == true;
         private bool OnList => ViewPerLoco && picker.OnList;
@@ -627,7 +703,7 @@ namespace RealisticFiring.Upgrades
             if (!ViewPerLoco)
             {
                 lines.Title.text = UpgradesMenu.Entry;
-                lines.Info.text = Net.IsClient ? "The host's engines"
+                lines.Info.text = Net.IsGuest ? "The host's engines"
                     : Fittings.InCareer ? $"You have ${Money:N0}"
                     : "Sandbox: set in the mod's menu";
                 return;
@@ -635,16 +711,16 @@ namespace RealisticFiring.Upgrades
             if (picker.Picked is OwnedLocomotive picked)
             {
                 lines.Title.text = $"Upgrades: {picked.Id}";
-                lines.Info.text = Net.IsClient ? $"The host's {picked.Id}" : $"You have ${Money:N0}";
+                lines.Info.text = Net.IsGuest ? $"The host's {picked.Id}" : $"You have ${Money:N0}";
                 return;
             }
             lines.Title.text = UpgradesMenu.Entry;
             if (picker.Engines.Count > 0)
             {
-                lines.Info.text = Net.IsClient ? "The host's locomotives" : "Pick a locomotive";
+                lines.Info.text = Net.IsGuest ? "The host's locomotives" : "Pick a locomotive";
                 return;
             }
-            var none = Net.IsClient ? "The host owns no S282 or S060" : "You own no S282 or S060";
+            var none = Net.IsGuest ? "The host owns no S282 or S060" : "You own no S282 or S060";
             if (lines.Paragraph != null)
             {
                 Paragraph(none + ".");
@@ -784,7 +860,7 @@ namespace RealisticFiring.Upgrades
 
         private void ShowNoneOwned() =>
             Show("No locomotive",
-                (Net.IsClient
+                (Net.IsGuest
                     ? "Upgrades here go on each S282 and S060 the host owns, as the host's Owned Vehicles lists them. The host owns none yet."
                     : "Upgrades here go on each S282 and S060 you own, as Owned Vehicles lists them: an engine you have restored. You own none yet.") +
                 "\n\nRestore one, or set Career upgrade scope to Fleet-wide in the mod's settings to fit every engine.");

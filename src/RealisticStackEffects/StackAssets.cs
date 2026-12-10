@@ -18,11 +18,17 @@ namespace RealisticStackEffects
         public const string PrefabName = "ChimneyPlumeFX";
         public const string CompositeMaterialName = "PlumeComposite";
         public const string DepthMaterialName = "PlumeDepth";
+        public const string TileCompositeMaterialName = "PlumeTileComposite";
+        public const string TileShaderName = "PlumeTile";
+        public const string HullAssetName = "plume_hull";
 
         private static bool loaded;
         private static GameObject prefab;
         private static Material compositeMaterial;
         private static Material depthMaterial;
+        private static Material tileCompositeMaterial;
+        private static ComputeShader tileShader;
+        private static TextAsset hullAsset;
 
         /// <summary>The plume prefab, or null when the bundle is missing or unreadable.</summary>
         public static GameObject Prefab
@@ -54,12 +60,39 @@ namespace RealisticStackEffects
             }
         }
 
+        public static ComputeShader PlumeTileShader
+        {
+            get
+            {
+                Ensure();
+                return tileShader;
+            }
+        }
+
+        public static Material PlumeTileCompositeMaterial
+        {
+            get
+            {
+                Ensure();
+                return tileCompositeMaterial;
+            }
+        }
+
+        public static TextAsset PlumeHullAsset
+        {
+            get
+            {
+                Ensure();
+                return hullAsset;
+            }
+        }
+
         // SceneSwitcher destroys all loaded bundles and their assets on the
         // way back to the menu. Detach ours after reading it; unused-asset
         // protection alone cannot stop UnloadAllAssetBundles(true).
         private static void Ensure()
         {
-            if (!loaded || Lost(prefab) || Lost(compositeMaterial) || Lost(depthMaterial))
+            if (!loaded || Lost(prefab) || Lost(compositeMaterial) || Lost(depthMaterial) || Lost(tileCompositeMaterial) || Lost(tileShader) || Lost(hullAsset))
                 Load();
         }
 
@@ -70,7 +103,9 @@ namespace RealisticStackEffects
         {
             loaded = true;
             prefab = null;
-            compositeMaterial = depthMaterial = null;
+            compositeMaterial = depthMaterial = tileCompositeMaterial = null;
+            tileShader = null;
+            hullAsset = null;
             var path = Path.Combine(StackHost.Mod.Path, BundleFile);
             if (!File.Exists(path))
             {
@@ -89,6 +124,9 @@ namespace RealisticStackEffects
                 prefab = Keep(bundle.LoadAsset<GameObject>(PrefabName));
                 compositeMaterial = Keep(bundle.LoadAsset<Material>(CompositeMaterialName));
                 depthMaterial = Keep(bundle.LoadAsset<Material>(DepthMaterialName));
+                tileCompositeMaterial = Keep(bundle.LoadAsset<Material>(TileCompositeMaterialName));
+                tileShader = Keep(bundle.LoadAsset<ComputeShader>(TileShaderName));
+                hullAsset = Keep(bundle.LoadAsset<TextAsset>(HullAssetName));
                 StackHost.Mod.Logger.Log(prefab != null
                     ? "Custom smoke effects loaded"
                     : $"The smoke bundle has no '{PrefabName}'; using the game's smoke systems");

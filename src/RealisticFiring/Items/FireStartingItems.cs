@@ -208,25 +208,39 @@ namespace RealisticFiring.Items
             return item != null ? $"a full {name} is in front of you" : $"no {name}: the shovel to make it from is missing";
         }
 
-        internal static void Register()
+        /// <summary>Lists every kind among the game's items, where a multiplayer mod finds an item's prefab by name; whether all are listed.</summary>
+        internal static bool Register()
         {
             var items = DV.Globals.G?.Items?.items;
-            if (items == null) return;
+            if (items == null) return false;
+            var all = true;
             foreach (StartingFuelKind kind in Enum.GetValues(typeof(StartingFuelKind)))
             {
                 var spec = Template(kind)?.GetComponent<InventoryItemSpec>();
-                if (spec != null && !items.Contains(spec)) items.Add(spec);
+                if (spec == null) { all = false; continue; }
+                if (!items.Contains(spec)) items.Add(spec);
             }
+            return all;
         }
     }
 
     internal sealed class StartingFuelItem : MonoBehaviour, IIgnitable, IInventoryItemLocalizer
     {
         internal static readonly HashSet<StartingFuelItem> Live = new HashSet<StartingFuelItem>();
+        /// <summary>
+        /// The multiplayer bridge: asks the game simulating this item (<see cref="Remote"/>)
+        /// to carry out one of the actions below.
+        /// </summary>
         internal static Action<StartingFuelItem, int> SendAction;
         /// <summary>The Multiplayer bridge: whether another player holds or carries this item.</summary>
         internal static Func<StartingFuelItem, bool> HeldRemotely;
-        internal const int OilAction = 0, IgniteAction = 1, UseAction = 2, TakeAction = 3;
+        // FillAction (DvMp alone): a crate or tin set down by a supply place on a game that does not simulate it, filled.
+        // TookAction (DvMp alone): a player took a piece out into its own hand; the crate's count goes down by one.
+        internal const int OilAction = 0, IgniteAction = 1, UseAction = 2, TakeAction = 3, FillAction = 4, TookAction = 5;
+        internal const int LastAction = TookAction;
+
+        /// <summary>Another game simulates this item: what is done to it here goes there (<see cref="Net.ItemFollows"/>).</summary>
+        internal bool Remote => Net.ItemFollows(Item);
         private void OnEnable() => Live.Add(this);
         private void OnDisable()
         {
@@ -258,7 +272,7 @@ namespace RealisticFiring.Items
         private float seed;
         private float lastShown = -1f;
         private Collider reach;
-        private readonly float[] actionAt = new float[4];
+        private readonly float[] actionAt = new float[LastAction + 1];
 
         /// <summary>
         /// Its rigidbody: the game's item's, or its own until the game has
@@ -289,7 +303,7 @@ namespace RealisticFiring.Items
         // (FuelFireboxIntake.Strike). The host decides, as for every entry.
         private void OnCollisionEnter(Collision collision)
         {
-            if (Consumed || Held || Net.ItemsRemote || collision == null) return;
+            if (Consumed || Held || Remote || collision == null) return;
             FuelFireboxIntake.Strike(this);
             if (!Consumed) Visuals.CabooseStoveTarget.Strike(this);
         }
@@ -311,22 +325,60 @@ namespace RealisticFiring.Items
         public bool Ignite(float strength)
         {
             if (!IgnitionAllowed) return false;
-            if (Net.ItemsRemote) { Request(IgniteAction); return true; }
+            if (Remote) { Request(IgniteAction); return true; }
             return Rag.Ignite();
         }
         internal void Oil()
         {
-            if (Net.ItemsRemote) { Request(OilAction); return; }
+            if (Remote) { Request(OilAction); return; }
             if (Kind == StartingFuelKind.Rag) Rag.Soak(RagFuel.OilCapacity);
         }
         internal void ApplyClientTake() => Request(TakeAction);
+
+        /// <summary>
+        /// Under DvMp a player reaching into a crate another game simulates makes the piece in its
+        /// own hand, as from its own crate, and the crate's game takes one from its count: the
+        /// piece made at that game's copy of the crate came out on top of it, not in the hand,
+        /// and fell through a cab whose floor that game had not loaded (session 2026-12-06).
+        /// Not throttled, so every piece taken is counted.
+        /// </summary>
+        internal StartingFuelItem TakeOutRemote(Vector3 at)
+        {
+            if (!FireStartingItems.IsContainer(Kind) || !Remote) return null;
+            if (Count <= 0)
+            {
+                FireController.Announce(FireStartingItems.EmptyNotice(Kind));
+                return null;
+            }
+            var piece = FireStartingItems.Spawn(FireStartingItems.Content(Kind), at, transform.rotation);
+            if (piece == null) return null;
+            // Shown at once; the crate's game sends the count it keeps.
+            Count--;
+            SendAction?.Invoke(this, TookAction);
+            return piece;
+        }
+
+        /// <summary>
+        /// A crate or tin set down by a supply place filled (<see cref="StartingSupplySite"/>):
+        /// here, or by the game simulating it.
+        /// </summary>
+        internal void Fill()
+        {
+            if (!FireStartingItems.IsContainer(Kind) || Count >= FireStartingItems.ContainerCapacity) return;
+            if (Remote) { Request(FillAction); return; }
+            Count = FireStartingItems.ContainerCapacity;
+        }
+
+        /// <summary>Another player's request, carried out where the item is simulated.</summary>
         internal void ApplyAction(int action)
         {
-            if (Net.IsClient) return;
+            if (Remote) return;
             if (action == OilAction) Oil();
             else if (action == IgniteAction) Ignite(1f);
             else if (action == UseAction) Use();
             else if (action == TakeAction) TakeOut(null);
+            else if (action == FillAction) Fill();
+            else if (action == TookAction && FireStartingItems.IsContainer(Kind) && Count > 0) Count--;
         }
         private void Awake()
         {
@@ -375,7 +427,7 @@ namespace RealisticFiring.Items
         private void OnGrabbed(ControlImplBase _)
         {
             var spec = GetComponent<InventoryItemSpec>();
-            if (spec == null || spec.BelongsToPlayer || Net.ItemsRemote) return;
+            if (spec == null || spec.BelongsToPlayer || Remote) return;
             spec.BelongsToPlayer = true;
             SingletonBehaviour<StorageController>.Instance.AddItemToWorldStorage(item);
         }
@@ -413,7 +465,7 @@ namespace RealisticFiring.Items
         /// </summary>
         internal void Clear()
         {
-            if (Consumed || Net.ItemsRemote) return;
+            if (Consumed || Remote) return;
             Consumed = true;
             var storage = SingletonBehaviour<StorageController>.Instance;
             if (storage != null && item != null && storage.GetBelongingStorage(item) != null)
@@ -427,14 +479,14 @@ namespace RealisticFiring.Items
         private void Use()
         {
             if (!FireStartingItems.IsContainer(Kind)) return;
-            if (Net.ItemsRemote) { Request(UseAction); return; }
+            if (Remote) { Request(UseAction); return; }
             TakeOut(null);
         }
 
         /// <summary>Takes one piece out, at the container's mouth; null when it is empty (not for the host's items on a guest).</summary>
         internal StartingFuelItem TakeOut(Vector3? at)
         {
-            if (!FireStartingItems.IsContainer(Kind) || Net.ItemsRemote) return null;
+            if (!FireStartingItems.IsContainer(Kind) || Remote) return null;
             if (Count <= 0)
             {
                 FireController.Announce(FireStartingItems.EmptyNotice(Kind));
@@ -452,7 +504,7 @@ namespace RealisticFiring.Items
             if (Consumed) return;
             if (Kind == StartingFuelKind.Rag)
             {
-                if (!Net.ItemsRemote)
+                if (!Remote)
                 {
                     if (LevelInfo.IsUnderWater(transform.position)) Rag.Extinguish();
                     Rag.Burn(Time.deltaTime);

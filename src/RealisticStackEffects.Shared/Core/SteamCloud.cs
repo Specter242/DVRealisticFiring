@@ -26,7 +26,9 @@ namespace RealisticStackEffects.Core
         // Dilutions tabulated: from this many kg of air a kg of steam, each
         // this many times the last, to about 100,000.
         private const double FirstDilution = 0.25;
+        private const double InvFirstDilution = 1.0 / FirstDilution;
         private const double DilutionStep = 1.2;
+        private static readonly double InvLogStep = 1.0 / Math.Log(DilutionStep);
         private const int Points = 72;
 
         /// <summary>
@@ -38,7 +40,10 @@ namespace RealisticStackEffects.Core
         public const float ReferenceFlueGas = 1.2f;
 
         private readonly float[] liquid = new float[Points];
+        private readonly float[] formedLut = new float[Points];
+        private readonly float[] remainingLut = new float[Points];
         private readonly int thickest;
+        private readonly float thickestDilution;
 
         private SteamCloud(PlumeAir air, float flueGas, float wetness)
         {
@@ -60,6 +65,18 @@ namespace RealisticStackEffects.Core
                 }
             }
             Thickness = (float)best;
+            thickestDilution = (float)DilutionAt(thickest);
+            var mostLiquid = liquid[thickest];
+            for (var i = 0; i < Points; i++)
+            {
+                var d = DilutionAt(i);
+                formedLut[i] = best > 0.0
+                    ? (i >= thickest ? 1f : (float)Math.Max(0.0, Math.Min(1.0, liquid[i] / Math.Pow(d, 2.0 / 3.0) / best)))
+                    : 0f;
+                remainingLut[i] = mostLiquid > 0f
+                    ? (i <= thickest ? 1f : Math.Max(0f, Math.Min(1f, liquid[i] / mostLiquid)))
+                    : 0f;
+            }
         }
 
         public PlumeAir Air { get; }
@@ -77,19 +94,31 @@ namespace RealisticStackEffects.Core
         public float Whiteness => Thickness / Reference.Thickness;
 
         /// <summary>The dilution at which the cloud is thickest, kg of air a kg of steam.</summary>
-        public float ThickestDilution => (float)DilutionAt(thickest);
+        public float ThickestDilution => thickestDilution;
 
         /// <summary>The kg of water condensed a kg of steam at <paramref name="dilution"/> kg of air a kg of steam.</summary>
         public float Liquid(float dilution)
         {
             if (!(dilution > FirstDilution))
                 return liquid[0];
-            var at = Math.Log(dilution / FirstDilution) / Math.Log(DilutionStep);
+            var at = Math.Log(dilution * InvFirstDilution) * InvLogStep;
             if (at >= Points - 1)
                 return liquid[Points - 1];
             var i = (int)at;
             var t = (float)(at - i);
             return liquid[i] + (liquid[i + 1] - liquid[i]) * t;
+        }
+
+        private static float SampleLut(float[] lut, float dilution)
+        {
+            if (!(dilution > FirstDilution))
+                return lut[0];
+            var at = Math.Log(dilution * InvFirstDilution) * InvLogStep;
+            if (at >= Points - 1)
+                return lut[Points - 1];
+            var i = (int)at;
+            var t = (float)(at - i);
+            return lut[i] + (lut[i + 1] - lut[i]) * t;
         }
 
         /// <summary>
@@ -103,10 +132,9 @@ namespace RealisticStackEffects.Core
         {
             if (!(Thickness > 0f))
                 return 0f;
-            if (dilution >= ThickestDilution)
+            if (dilution >= thickestDilution)
                 return 1f;
-            var d = Math.Max((float)FirstDilution, dilution);
-            return Math.Max(0f, Math.Min(1f, Liquid(d) / (float)Math.Pow(d, 2.0 / 3.0) / Thickness));
+            return SampleLut(formedLut, dilution);
         }
 
         /// <summary>
@@ -116,17 +144,44 @@ namespace RealisticStackEffects.Core
         /// </summary>
         public float Remaining(float dilution)
         {
-            var most = liquid[thickest];
-            if (!(most > 0f))
+            if (!(liquid[thickest] > 0f))
                 return 0f;
-            if (dilution <= ThickestDilution)
+            if (dilution <= thickestDilution)
                 return 1f;
-            return Math.Max(0f, Math.Min(1f, Liquid(dilution) / most));
+            return SampleLut(remainingLut, dilution);
         }
 
         private const float MixingAtOneSecond = 12f;
         private const float MixingPower = 1.3f;
         private const float CalmAir = 1f;
+        private const int AgePowLutSize = 512;
+        private const float AgePowMaxSqrt = 8f; // covers age up to 64 s
+        private static readonly float[] AgePowLut = BuildAgePowLut();
+
+        private static float[] BuildAgePowLut()
+        {
+            var lut = new float[AgePowLutSize];
+            var scale = AgePowMaxSqrt / (AgePowLutSize - 1);
+            for (var i = 0; i < AgePowLutSize; i++)
+            {
+                var s = i * scale;
+                lut[i] = (float)Math.Pow(s * s, MixingPower);
+            }
+            return lut;
+        }
+
+        private static float AgePowMixing(float age)
+        {
+            if (!(age > 0f))
+                return 0f;
+            var s = (float)Math.Sqrt(age);
+            if (s >= AgePowMaxSqrt)
+                return (float)Math.Pow(age, MixingPower);
+            var idx = s * ((AgePowLutSize - 1) / AgePowMaxSqrt);
+            var i = (int)idx;
+            var f = idx - i;
+            return AgePowLut[i] + (AgePowLut[i + 1] - AgePowLut[i]) * f;
+        }
 
         /// <summary>
         /// The kg of air mixed into each kg of exhaust <paramref name="age"/>
@@ -134,12 +189,12 @@ namespace RealisticStackEffects.Core
         /// m/s, × <paramref name="mixing"/>.
         /// </summary>
         public static float Dilution(float age, float airSpeed, float mixing) =>
-            MixingAtOneSecond * (float)Math.Pow(Math.Max(CalmAir, airSpeed), 1.0 / 3.0)
-                              * (float)Math.Pow(Math.Max(0f, age), MixingPower) * Math.Max(0.01f, mixing);
+            MixingAtOneSecond * (float)PlumeRise.Cbrt(Math.Max(CalmAir, airSpeed))
+                              * AgePowMixing(age) * Math.Max(0.01f, mixing);
 
         /// <summary>The age at which the mixing reaches <paramref name="dilution"/> (<see cref="Dilution"/> inverted), s.</summary>
         public static float AgeAt(float dilution, float airSpeed, float mixing) =>
-            (float)Math.Pow(Math.Max(0f, dilution) / (MixingAtOneSecond * Math.Pow(Math.Max(CalmAir, airSpeed), 1.0 / 3.0) * Math.Max(0.01f, mixing)),
+            (float)Math.Pow(Math.Max(0f, dilution) / (MixingAtOneSecond * PlumeRise.Cbrt(Math.Max(CalmAir, airSpeed)) * Math.Max(0.01f, mixing)),
                 1.0 / MixingPower);
 
         /// <summary>
@@ -147,8 +202,16 @@ namespace RealisticStackEffects.Core
         /// s on (<see cref="Left(float)"/>), forming with the mixing ×
         /// <paramref name="forming"/> (<see cref="PlumeTuning.SteamForming"/>).
         /// </summary>
-        public float Left(float age, float airSpeed, float mixing, float forming = 1f) =>
-            Math.Min(Formed(Dilution(age, airSpeed, mixing * forming)), Remaining(Dilution(age, airSpeed, mixing)));
+        public float Left(float age, float airSpeed, float mixing, float forming = 1f)
+        {
+            if (!(Thickness > 0f))
+                return 0f;
+            var baseTerm = MixingAtOneSecond * (float)PlumeRise.Cbrt(Math.Max(CalmAir, airSpeed))
+                                             * AgePowMixing(age);
+            var mixDil = baseTerm * Math.Max(0.01f, mixing);
+            var formDil = baseTerm * Math.Max(0.01f, mixing * forming);
+            return Math.Min(Formed(formDil), Remaining(mixDil));
+        }
 
         /// <summary>
         /// As <see cref="Left(float, float, float, float)"/>, the white
@@ -157,10 +220,14 @@ namespace RealisticStackEffects.Core
         /// </summary>
         public float Left(float age, float airSpeed, float mixing, float forming, float sheath)
         {
-            var formed = Formed(Dilution(age, airSpeed, mixing * forming));
-            if (Thickness > 0f)
-                formed = Math.Max(formed, Math.Min(1f, Math.Max(0f, sheath)));
-            return Math.Min(formed, Remaining(Dilution(age, airSpeed, mixing)));
+            if (!(Thickness > 0f))
+                return 0f;
+            var baseTerm = MixingAtOneSecond * (float)PlumeRise.Cbrt(Math.Max(CalmAir, airSpeed))
+                                             * AgePowMixing(age);
+            var mixDil = baseTerm * Math.Max(0.01f, mixing);
+            var formDil = baseTerm * Math.Max(0.01f, mixing * forming);
+            var formed = Math.Max(Formed(formDil), Math.Min(1f, Math.Max(0f, sheath)));
+            return Math.Min(formed, Remaining(mixDil));
         }
 
         /// <summary>

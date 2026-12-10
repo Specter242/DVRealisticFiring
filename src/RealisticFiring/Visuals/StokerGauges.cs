@@ -13,7 +13,9 @@ namespace RealisticFiring.Visuals
     /// blue hand right), and the fine-coal jet's; the back jets had none.
     /// Each is the stock S282's boiler pressure gauge at half size with its
     /// printed dial swapped for a blank face and our own bar scale, its needle
-    /// driven from the stoker's last tick instead of a sim port.
+    /// driven from the stoker's last tick instead of a sim port. Each hand is
+    /// a solid tapered needle with a boss, on its own layer over the face
+    /// (#201, <see cref="GaugeHandMesh"/>).
     /// </summary>
     internal static class StokerGauges
     {
@@ -36,10 +38,15 @@ namespace RealisticFiring.Visuals
         private static readonly Color Ink = new Color(0.1f, 0.09f, 0.08f);
         private static readonly Color RedHand = new Color(0.75f, 0.08f, 0.05f);
         private static readonly Color BlueHand = new Color(0.1f, 0.35f, 0.85f);
+        private static readonly Color BlackHand = new Color(0.05f, 0.05f, 0.05f);
+
+        /// <summary>The solid hand each of our gauges' needles wears (#201).</summary>
+        internal const string HandName = "RealisticFiring hand";
 
         private static Mesh disc;
         private static Material faceMaterial;
         private static readonly Dictionary<Color, Material> handMaterials = new Dictionary<Color, Material>();
+        private static readonly Dictionary<(int, int), Mesh> handMeshes = new Dictionary<(int, int), Mesh>();
 
         internal enum Reading
         {
@@ -150,6 +157,7 @@ namespace RealisticFiring.Visuals
             string title, float fullScale, float step, Color?[] tints)
         {
             var gauge = Object.Instantiate(source.gameObject, frame, false).transform;
+            CopiedMaterials.Own(gauge.gameObject);
             gauge.name = "gauge " + title.Split('\n')[0];
             gauge.localPosition = at;
             gauge.localRotation = Quaternion.identity;
@@ -166,6 +174,7 @@ namespace RealisticFiring.Visuals
             {
                 needles[i].minValue = 0f;
                 needles[i].maxValue = fullScale;
+                // The stock needle's tint, for a gauge whose solid hands can't be built.
                 if (tints[i] is Color tint)
                     foreach (var renderer in needles[i].GetComponentsInChildren<Renderer>(true))
                         renderer.sharedMaterial = HandMaterial(tint);
@@ -177,6 +186,7 @@ namespace RealisticFiring.Visuals
             if (dialFilter != null && dialFilter.sharedMesh != null)
             {
                 BlankFace(dial, dialFilter.sharedMesh.bounds);
+                SolidHands(gauge, dial, dialFilter.sharedMesh.bounds, needles, tints);
                 if (font != null)
                 {
                     var needle = needles[0];
@@ -202,6 +212,54 @@ namespace RealisticFiring.Visuals
             face.gameObject.AddComponent<MeshRenderer>().sharedMaterial = FaceMaterial();
         }
 
+        // Gives each hand a solid tapered needle with a boss in place of the stock flat one (#201), each on
+        // its own layer over the face (GaugeHandMesh), so two hands on a dial never share a plane. Built in
+        // the stock gauge's units, under the hand's pivot so the game's gauge still turns it.
+        private static void SolidHands(Transform gauge, Transform dial, Bounds bounds, List<IndicatorGauge> needles, Color?[] tints)
+        {
+            var reader = -dial.forward;
+            var face = dial.TransformPoint(bounds.center - new Vector3(0f, 0f, 0.0006f));
+            var unit = gauge.lossyScale.x;
+            for (var i = 0; i < needles.Count; i++)
+            {
+                var pivot = needles[i].needle != null ? needles[i].needle : needles[i].transform;
+                var along = Vector3.ProjectOnPlane(NeedleTip(pivot) - pivot.position, reader);
+                if (along.sqrMagnitude < 1e-10f)
+                    continue;
+                var hand = new GameObject(HandName).transform;
+                hand.SetParent(pivot, false);
+                hand.position = pivot.position + reader * Vector3.Dot(face - pivot.position, reader);
+                hand.rotation = Quaternion.LookRotation(reader, Vector3.Cross(reader, along.normalized));
+                hand.localScale = Vector3.one * (unit / pivot.lossyScale.x);
+                foreach (var renderer in pivot.GetComponentsInChildren<Renderer>(true))
+                    renderer.enabled = false;
+                hand.gameObject.AddComponent<MeshFilter>().sharedMesh = HandMesh(i, along.magnitude / unit);
+                hand.gameObject.AddComponent<MeshRenderer>().sharedMaterial = HandMaterial(tints[i] ?? BlackHand);
+            }
+        }
+
+        private static Mesh HandMesh(int layer, float length)
+        {
+            var key = (layer, Mathf.RoundToInt(length * 10000f));
+            if (handMeshes.TryGetValue(key, out var mesh) && mesh != null)
+                return mesh;
+            var built = GaugeHandMesh.Build(GaugeHandMesh.ForLayer(layer, key.Item2 / 10000f));
+            var vertices = new Vector3[built.VertexCount];
+            var normals = new Vector3[built.VertexCount];
+            for (var v = 0; v < built.VertexCount; v++)
+            {
+                vertices[v] = new Vector3(built.Positions[3 * v], built.Positions[3 * v + 1], built.Positions[3 * v + 2]);
+                normals[v] = new Vector3(built.Normals[3 * v], built.Normals[3 * v + 1], built.Normals[3 * v + 2]);
+            }
+            mesh = new Mesh { name = $"RealisticFiring gauge hand {layer}" };
+            mesh.vertices = vertices;
+            mesh.normals = normals;
+            mesh.triangles = built.Triangles;
+            mesh.RecalculateBounds();
+            handMeshes[key] = mesh;
+            return mesh;
+        }
+
         // Writes the scale where the needle actually points at each value, and
         // the title below the pivot.
         private static void WriteScale(Transform gauge, Transform dial, Bounds bounds, IndicatorGauge needle, Spec spec, TextMeshPro font)
@@ -222,10 +280,10 @@ namespace RealisticFiring.Visuals
             Text(gauge, font, spec.Title, center - dial.up * worldRadius * TitleDrop, dial, worldRadius * 0.95f, worldRadius * 0.34f);
         }
 
-        // The needle's tip: the far end of its mesh along its longest axis.
+        // The stock needle's tip: the far end of its mesh along its longest axis.
         private static Vector3 NeedleTip(Transform pivot)
         {
-            var filter = pivot.GetComponentInChildren<MeshFilter>(true);
+            var filter = pivot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.name != HandName);
             if (filter == null || filter.sharedMesh == null)
                 return pivot.position + pivot.up;
             var b = filter.sharedMesh.bounds;

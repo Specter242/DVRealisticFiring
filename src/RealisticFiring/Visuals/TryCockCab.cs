@@ -248,6 +248,7 @@ namespace RealisticFiring.Visuals
             (float Min, float Max) life, float angle, float gravity, float offset)
         {
             var copy = Instantiate(source.gameObject, parent, false);
+            CopiedMaterials.Own(copy);
             copy.name = name;
             copy.transform.localPosition = Vector3.zero;
             copy.transform.localRotation = Quaternion.identity;

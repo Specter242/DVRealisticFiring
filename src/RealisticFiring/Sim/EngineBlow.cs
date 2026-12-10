@@ -23,6 +23,9 @@ namespace RealisticFiring.Sim
 
         public CylinderBlow Model { get; } = new CylinderBlow();
 
+        /// <summary>The wear last logged with its causes (#230).</summary>
+        internal float ReportedWear { get; set; }
+
         /// <summary>Whether the wear is on: the setting, as the host has it on a guest.</summary>
         public static bool Enabled => Main.Settings == null || Main.Settings.CylinderWear;
 
@@ -74,7 +77,11 @@ namespace RealisticFiring.Sim
                 return;
             var wear = data != null ? data.GetFloat(SaveKey) ?? 0f : 0f;
             if (wear > 0f || TryGet(engine, out _))
-                Of(engine).Model.Restore(wear);
+            {
+                var blow = Of(engine);
+                blow.Model.Restore(wear);
+                blow.ReportedWear = blow.Model.Wear;
+            }
         }
     }
 }

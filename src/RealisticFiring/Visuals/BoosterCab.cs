@@ -281,6 +281,7 @@ namespace RealisticFiring.Visuals
         private static Transform PlaceLatch(Transform source, Transform frame, Port port, RealisticBooster booster)
         {
             var holder = Object.Instantiate(source.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = BoosterFit.Latch.Id;
             var control = holder.Find(SourceLatchControl);
             holder.rotation = frame.rotation * LatchOnWall * Quaternion.Inverse(control.localRotation);

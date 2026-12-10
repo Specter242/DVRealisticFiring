@@ -84,7 +84,7 @@ namespace RealisticFiring.Shed
             // In a session the host's plug decides, and one following
             // another machine's hand is where that player has it.
             if (plug == null || stand == null || held || plug.IsHeldInHand || plug.State != PluggableObject.PluggableState.Free
-                || Net.IsClient || ShedNet.IsFollowing(plug))
+                || Net.IsGuest || ShedNet.IsFollowing(plug))
                 return;
             var at = plug.transform.position;
             var buried = false;

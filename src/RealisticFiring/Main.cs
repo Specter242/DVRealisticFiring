@@ -25,6 +25,22 @@ namespace RealisticFiring
         /// <summary>The active session settings: the host's override while a multiplayer guest, else this game's own.</summary>
         internal static Session Session => hostSession ?? session ?? Session.From(Settings);
 
+ internal static void FollowS282Retrofits()
+        {
+            if (session == null || hostSession != null || Settings == null || Net.InSession || Net.IsGuest)
+                return;
+            var next = session.WithS282Retrofits(Session.From(Settings));
+            if (next.SameS282Retrofits(session))
+                return;
+            var added = new System.Collections.Generic.List<string>();
+            if (next.RetrofitS282Stoker && !session.RetrofitS282Stoker) added.Add("stoker");
+            if (next.S282FeedPump && !session.S282FeedPump) added.Add("feed pump");
+            if (next.S282Booster && !session.S282Booster) added.Add("booster");
+            if (next.S282OilBurner && !session.S282OilBurner) added.Add("oil burner");
+            session = next;
+            Mod?.Logger.Log($"The S282 {string.Join(", ", added)} no longer never fitted: S282s are built with it from now on, without a restart");
+        }
+
         /// <summary>This player's own session settings (ignoring any active multiplayer host override).</summary>
         internal static Session OwnSession => session ?? Session.From(Settings);
 
@@ -138,6 +154,10 @@ namespace RealisticFiring
             var failed = new List<string>();
             foreach (var type in types)
             {
+                // Only classes Harmony would patch: Harmony 2.4.3 threw on two plain components
+                // instead of passing over them, a false "patches failed" (a player's log, 2026-12-09).
+                if (!type.IsDefined(typeof(HarmonyAttribute), false))
+                    continue;
                 // A patch class whose game fields are gone would throw on
                 // every call of what it patches: it stays off.
                 if (unbound != null && GameMembers.Within(type, unbound))

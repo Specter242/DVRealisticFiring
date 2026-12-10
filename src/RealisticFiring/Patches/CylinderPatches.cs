@@ -108,19 +108,23 @@ namespace RealisticFiring.Patches
     [HarmonyPatch(typeof(ReciprocatingSteamEngine), nameof(ReciprocatingSteamEngine.Tick))]
     internal static class SuperheaterTickPatch
     {
-        // On a guest too (Net.IsClient): the steam path shows the host's
-        // mirrored state from BeginTick, the superheater is stepped as the
-        // guest's own estimate for its overlay, and the cylinders are worked
-        // out from the host's ports; none writes a port the host sends.
-        private static void Prefix(ReciprocatingSteamEngine __instance, float delta)
+        // On a game following the loco too (Net.Follows): the steam path shows
+        // the simulating game's mirrored state from BeginTick, the superheater
+        // is stepped as this game's own estimate for its overlay, and the
+        // cylinders are worked out from the simulating game's ports; none
+        // writes a port that game sends.
+        private static void Prefix(ReciprocatingSteamEngine __instance, float delta) => Run(__instance, delta);
+
+        /// <summary>The steam path, superheater and followed cylinders a tick; also for a followed loco whose sim is off (<see cref="FollowerTick"/>).</summary>
+        internal static void Run(ReciprocatingSteamEngine engine, float delta)
         {
-            EngineSteamPath.BeginTick(__instance, delta);
-            if (!EngineCylinders.Works(__instance))
+            EngineSteamPath.BeginTick(engine, delta);
+            if (!EngineCylinders.Works(engine))
                 return;
-            if (EngineSuperheater.TryGet(__instance, out var superheater))
-                superheater.Step(__instance, delta);
-            if (Net.IsClient)
-                EngineCylinders.Of(__instance).FollowHost();
+            if (EngineSuperheater.TryGet(engine, out var superheater))
+                superheater.Step(engine, delta);
+            if (Net.Follows(SimCars.Of(engine)))
+                EngineCylinders.Of(engine).FollowHost();
         }
     }
 
@@ -135,7 +139,7 @@ namespace RealisticFiring.Patches
         // Before the tick, on the host: the game's water-damage meter, so the rings' wear sees what priming adds.
         private static void Prefix(ReciprocatingSteamEngine __instance)
         {
-            if (!Net.IsClient && EngineCylinders.Leaky(__instance))
+            if (!Net.Follows(SimCars.Of(__instance)) && EngineCylinders.Leaky(__instance))
                 EngineBlow.Of(__instance).BeforeTick(__instance);
         }
 
@@ -145,7 +149,7 @@ namespace RealisticFiring.Patches
             // skips it), but a postfix still runs: from the admission
             // pressure of an engine that never ran, it wrote over the host's
             // exhaust pressure each tick (audit 2026-11-09).
-            if (Net.IsClient)
+            if (Net.Follows(SimCars.Of(__instance)))
                 return;
             if (!EngineCylinders.Works(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
                 return;
@@ -221,7 +225,7 @@ namespace RealisticFiring.Patches
     {
         private static void Postfix(ReciprocatingSteamEngine __instance, bool steamInjectedToAnyCylinder, ref float __result)
         {
-            if (Net.IsClient || !EngineCylinders.Leaky(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
+            if (Net.Follows(SimCars.Of(__instance)) || !EngineCylinders.Leaky(__instance) || !EngineCylinders.TryGet(__instance, out var cylinders))
                 return;
             var leaks = cylinders.Leaks;
             if (leaks.Leak <= 0f && leaks.CockRate <= 0f && leaks.BlowRate <= 0f)

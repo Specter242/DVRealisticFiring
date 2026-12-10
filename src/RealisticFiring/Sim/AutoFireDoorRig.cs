@@ -221,7 +221,7 @@ namespace RealisticFiring.Sim
         {
             var used = Cycle.TakeAirUsed();
             var brakes = car != null ? car.brakeSystem : null;
-            if (used <= 0f || brakes == null || brakes.mainResVolume <= 0f || Net.IsClient)
+            if (used <= 0f || brakes == null || brakes.mainResVolume <= 0f || Net.Follows(car))
                 return;
             ref var reservoir = ref ReservoirUnsmoothed(brakes);
             reservoir = Math.Max(1f, reservoir - used / brakes.mainResVolume);

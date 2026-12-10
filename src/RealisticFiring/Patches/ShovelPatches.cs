@@ -15,6 +15,21 @@ namespace RealisticFiring.Patches
     /// the player's own, as the mouse wheel picked it (<see cref="Items.ShovelfulWheel"/>).
     /// Coal piles elsewhere keep the stock size.
     /// </summary>
+    /// <summary>
+    /// A shovel's coal component destroyed before its Start ran: the game's OnDestroy unsubscribes from an item it
+    /// never found and threw (players' logs, 2026-12-09, several a session). The mod's tools built from the shovel
+    /// strip that component at once, and other mods may too. Unstarted, it subscribed to nothing and made no visual,
+    /// so there is nothing to undo.
+    /// </summary>
+    [HarmonyPatch(typeof(ShovelNonPhysicalCoal), "OnDestroy")]
+    internal static class ShovelUnstartedDestroyPatch
+    {
+        private static readonly AccessTools.FieldRef<ShovelNonPhysicalCoal, DV.CabControls.ItemBase> Item =
+            AccessTools.FieldRefAccess<ShovelNonPhysicalCoal, DV.CabControls.ItemBase>("item");
+
+        private static bool Prefix(ShovelNonPhysicalCoal __instance) => __instance == null || Item(__instance) != null;
+    }
+
     [HarmonyPatch(typeof(ShovelNonPhysicalCoal), "ShovelCapacityForPile")]
     internal static class ShovelCapacityPatch
     {

@@ -23,7 +23,26 @@ namespace RealisticFiring.Sim
         private sealed class FittedPump
         {
             public float MaxSteam;
+
+            /// <summary>
+            /// The period pump and how many the engine has as built; Count how many are working
+            /// now, with an S282's second pump once fitted.
+            /// </summary>
+            public AirPump Period;
+            public int Pumps;
+            public float Count;
+
+            /// <summary>The S282 the second air pump goes on (<see cref="Upgrades.Fittings.HasS282SecondAirPump"/>); null for any other engine.</summary>
+            public TrainCar UpgradeCar;
+            public int CheckedVersion = -1;
+            public string CheckedGuid;
+
+            /// <summary>Whether the second pump was fitted when last checked.</summary>
+            public bool SecondFitted;
         }
+
+        /// <summary>A pump count that counts as changed, so a refit to the same count does nothing.</summary>
+        internal const float CountTolerance = 0.005f;
 
         private static readonly ConditionalWeakTable<SteamExhaust, Fitted> ByExhaust = new ConditionalWeakTable<SteamExhaust, Fitted>();
         private static readonly ConditionalWeakTable<SteamCompressor, FittedPump> ByPump = new ConditionalWeakTable<SteamCompressor, FittedPump>();
@@ -66,7 +85,9 @@ namespace RealisticFiring.Sim
                 return null;
             var working = SafetyValveOpeningPressure(boiler);
             var pump = flow.OrderedSimComps.OfType<SteamCompressor>().FirstOrDefault();
-            var maxPump = fit.Pump.Steam * fit.Pumps;
+            var secondPump = TakesSecondAirPump(livery) ? car : null;
+            var pumps = fit.Pumps + (secondPump != null && Upgrades.Fittings.HasS282SecondAirPump(car) ? 1f : 0f);
+            var maxPump = fit.Pump.Steam * pumps;
             Fit(exhaust, new SteamDraft(fit.MaxBlower, fit.Natural, exhaust.entrainmentRatio, working), pump, maxPump,
                 flow.OrderedSimComps.OfType<RealisticFirebox>().FirstOrDefault());
             var note = $"period blower: {fit.MaxBlower:F2} kg/s at {working:F1} bar (the mod's {exhaust.maxBlowerFlow:F2} at {exhaust.pressureForMaxBlowerFlow:F1}), " +
@@ -78,11 +99,14 @@ namespace RealisticFiring.Sim
             var modSteam = pump.maxSteamConsumption;
             var modReservoir = pump.mainResVolumeReadOut.Value;
             var reservoir = fit.MainReservoir > 0f ? fit.MainReservoir : modReservoir;
-            FitAirPump(pump, fit.Pump, fit.Pumps, reservoir);
+            FitAirPump(pump, fit.Pump, pumps, reservoir);
+            NotePumps(pump, fit.Pump, fit.Pumps, pumps, secondPump);
             // The brake system took the reservoir's size as the sim started, before this fit.
             if (car.brakeSystem != null)
                 car.brakeSystem.mainResVolume = reservoir;
-            return note + $"{fit.Pumps} {fit.Pump.Name} air pump{(fit.Pumps > 1 ? "s" : "")}: {fit.Pump.Air * fit.Pumps:F0} L/s of free air " +
+            return note + $"{pumps:0.##} {fit.Pump.Name} air pump{(pumps > 1f ? "s" : "")}" +
+                   (secondPump != null ? $" (the second {(Upgrades.Fittings.HasS282SecondAirPump(car) ? "fitted" : "not fitted")}, on the stock pump's valve)" : "") +
+                   $": {fit.Pump.Air * pumps:F0} L/s of free air " +
                    $"from {fit.Pump.FullSpeedPressure:F1} bar (the mod's {modAir:F0} from {modFullAt:F1}), {maxPump:F2} kg/s of steam flat out " +
                    $"(the mod's {modSteam:F2}), into the blast pipe; main reservoir {reservoir:F0} L (the mod's {modReservoir:F0})";
         }
@@ -97,11 +121,80 @@ namespace RealisticFiring.Sim
         /// multiplies the air by its main reservoir fill time setting (by 1 at
         /// 1000 %, the period rate), as it does every pump's.
         /// </summary>
-        internal static void FitAirPump(SteamCompressor pump, AirPump period, int count, float mainReservoir)
+        internal static void FitAirPump(SteamCompressor pump, AirPump period, float count, float mainReservoir)
         {
             MaxProductionRate.SetValue(pump, period.Air * count);
             PressureForMaxProduction.SetValue(pump, period.FullSpeedPressure);
             pump.mainResVolumeReadOut.Value = mainReservoir;
+        }
+
+ internal static bool TakesSecondAirPump(string livery) => UpgradeKeys.Allows(livery, UpgradeMask.S282SecondAirPump);
+
+        /// <summary>
+        /// Each tick of a fitted pump, before the game's: an S282's second air pump
+        /// (<see cref="Upgrades.Fittings.HasS282SecondAirPump"/>) bought, set fitted, or taken off
+        /// since it was fitted, or its host's word changed, refits its pumps at once
+        /// (<see cref="RefitAirPumps"/>): two pumps while it is fitted, both on the stock pump's
+        /// valve (#228). The fittings are asked again only when their version or the car's GUID has
+        /// changed, so a still pump costs a lookup a tick. The brakes, the game's and Realistic Brakes', read the pump's rate as it runs
+        /// (<c>BrakeSystem.compressorProductionRate</c>), so they take the new air from the next tick.
+        /// </summary>
+        internal static void EnsureAirPumps(SteamCompressor pump)
+        {
+            if (pump == null || !ByPump.TryGetValue(pump, out var fitted) || fitted.UpgradeCar == null)
+                return;
+            var car = fitted.UpgradeCar;
+            var guid = Upgrades.Fittings.CarGuidOf(car);
+            var fittingsChanged = fitted.CheckedVersion != Upgrades.Fittings.Version || fitted.CheckedGuid != guid;
+            if (fittingsChanged)
+            {
+                fitted.CheckedVersion = Upgrades.Fittings.Version;
+                fitted.CheckedGuid = guid;
+                fitted.SecondFitted = Upgrades.Fittings.HasS282SecondAirPump(car);
+            }
+            var count = fitted.Pumps + (fitted.SecondFitted ? 1f : 0f);
+            if (!fittingsChanged && Mathf.Abs(count - fitted.Count) < CountTolerance)
+                return;
+            var line = RefitAirPumps(pump, count);
+            if (line != null)
+                Main.Mod?.Logger.Log($"{car.ID}: {line}");
+        }
+
+        /// <summary>
+        /// Refits a fitted pump to <paramref name="count"/> of its period pumps, their air and
+        /// their steam, keeping its reservoir. Returns a line for the log when the count changed, else null.
+        /// </summary>
+        internal static string RefitAirPumps(SteamCompressor pump, float count)
+        {
+            if (pump == null || !(count >= 1f) || !ByPump.TryGetValue(pump, out var fitted) || fitted.Period.Air <= 0f
+                || Mathf.Abs(fitted.Count - count) < CountTolerance)
+                return null;
+            fitted.Count = count;
+            FitAirPump(pump, fitted.Period, count, pump.mainResVolumeReadOut.Value);
+            fitted.MaxSteam = fitted.Period.Steam * count;
+            var whole = Mathf.Abs(count - Mathf.Round(count)) < CountTolerance ? Mathf.RoundToInt(count) : 0;
+            var pumps = whole == 1 ? "one air pump" : whole == 2 ? "two air pumps" : whole > 2 ? $"{whole} air pumps" : $"{count:0.00} air pumps' worth";
+            return $"{pumps}: {fitted.Period.Air * count:F1} bar·L/s of air for {fitted.MaxSteam:F2} kg/s of steam";
+        }
+
+        /// <summary>
+        /// Records the period pumps fitted to <paramref name="pump"/> (for <see cref="RefitAirPumps"/>):
+        /// <paramref name="built"/> as the engine is built, <paramref name="count"/> working now; with
+        /// <paramref name="upgradeCar"/>, the S282 whose second air pump <see cref="EnsureAirPumps"/> follows.
+        /// </summary>
+        internal static void NotePumps(SteamCompressor pump, AirPump period, int built, float count, TrainCar upgradeCar = null)
+        {
+            if (pump == null || !ByPump.TryGetValue(pump, out var fitted))
+                return;
+            fitted.Period = period;
+            fitted.Pumps = built;
+            fitted.Count = count;
+            fitted.UpgradeCar = upgradeCar;
+            if (upgradeCar == null)
+                return;
+            fitted.CheckedVersion = Upgrades.Fittings.Version;
+            fitted.CheckedGuid = Upgrades.Fittings.CarGuidOf(upgradeCar);
+            fitted.SecondFitted = Upgrades.Fittings.HasS282SecondAirPump(upgradeCar);
         }
 
         /// <summary>Fits a draft to <paramref name="exhaust"/> and, with <paramref name="pump"/>, the pump's steam and its exhaust into the blast pipe.</summary>

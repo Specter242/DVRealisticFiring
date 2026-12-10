@@ -309,7 +309,12 @@ namespace RealisticFiring.Items
     /// guests. The Multiplayer mod's 0.1.16 shares no world items (its item
     /// packets' handlers are empty), so there each guest's game stocks its
     /// own, as in single player (<see cref="Net.ItemsRemote"/>; Ace, DV
-    /// Discord, 2026-11-19).
+    /// Discord, 2026-11-19). Under DvMp, too, each game stocks its own
+    /// places: stock nobody has picked up is no player's item, which DvMp
+    /// leaves to each game, as it does a shop's display. Picked up, it is
+    /// the player's, and DvMp shares it; one set down here that another game
+    /// simulates (the host, for one at rest) is filled there
+    /// (<see cref="StartingFuelItem.Fill"/>).
     /// </summary>
     internal sealed class StartingSupplySite : MonoBehaviour
     {
@@ -423,7 +428,7 @@ namespace RealisticFiring.Items
         /// </summary>
         internal static string StockFor(string id, Vector3 spot, Quaternion turn, Vector3 guest)
         {
-            if (Net.IsClient || !StartingSupplies.SuppliesEnabled) return "not hosting with realistic fireboxes or caboose stove";
+            if (Net.IsGuest || !StartingSupplies.SuppliesEnabled) return "not hosting with realistic fireboxes or caboose stove";
             var site = SupplyPlaces.Find(id);
             if (site == null) return "no such place";
             var from = guest - WorldMover.currentMove;
@@ -619,11 +624,12 @@ namespace RealisticFiring.Items
             // here or from another place (a crate carried off never refilled).
             // Left lying here, it is cleared away once the player goes
             // (SupplyLitter), so none piles up.
+            // One another game simulates (DvMp: one at rest is the host's) is filled there.
             foreach (var item in SetDownHere(kind))
-                if (item != stock) item.Count = FireStartingItems.ContainerCapacity;
+                if (item != stock) item.Fill();
             if (stock != null)
             {
-                if (!stock.Held) stock.Count = FireStartingItems.ContainerCapacity;
+                if (!stock.Held) stock.Fill();
                 return;
             }
             stock = FireStartingItems.Spawn(kind, at, transform.rotation, belongsToPlayer: false);

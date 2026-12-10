@@ -49,7 +49,7 @@ namespace RealisticFiring.Patches
         /// </summary>
         internal static bool Start(TrainCar car)
         {
-            if (car == null || Net.IsClient)
+            if (car == null || Net.Follows(car))
                 return false;
             var lit = Paid(car).Any(c => FireboxRegistry.TryGet(c, out var coal) && coal.Model.FireOn
                                          || RealisticOilFirebox.TryGet(c, out var oil) && oil.Model.FireOn);

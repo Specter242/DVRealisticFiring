@@ -46,8 +46,10 @@ namespace RealisticFiring.Core
         S282FeedPump = 1 << 7,
         S282Booster = 1 << 8,
         S282OilBurner = 1 << 9,
+        S282TwoPersonCab = 1 << 10,
+        S282SecondAirPump = 1 << 11,
         All = BrickArch | OverFireJets | AutomaticFireDoor | SniftingValves | DriftingValve | ByPassValves | S282Stoker | S282FeedPump | S282Booster
-              | S282OilBurner,
+              | S282OilBurner | S282TwoPersonCab | S282SecondAirPump,
     }
 
     /// <summary>Canonical save keys and livery eligibility for career upgrades.</summary>
@@ -63,6 +65,8 @@ namespace RealisticFiring.Core
         public const string ByPassValves = "byPassValves";
         public const string AutomaticFireDoor = "automaticFireDoor";
         public const string S282OilBurner = "s282OilBurner";
+        public const string S282TwoPersonCab = "s282TwoPerson";
+        public const string S282SecondAirPump = "s282SecondAirPump";
         public const string Locomotives = "locomotives";
 
         public static readonly (UpgradeMask Flag, string Key)[] All =
@@ -77,15 +81,18 @@ namespace RealisticFiring.Core
             (UpgradeMask.ByPassValves, ByPassValves),
             (UpgradeMask.AutomaticFireDoor, AutomaticFireDoor),
             (UpgradeMask.S282OilBurner, S282OilBurner),
+            (UpgradeMask.S282TwoPersonCab, S282TwoPersonCab),
+            (UpgradeMask.S282SecondAirPump, S282SecondAirPump),
         };
 
         /// <summary>
         /// Upgrades that change what an engine is rather than improve it: the
-        /// S282's conversion to oil. Under Buy in career they are fitted only
-        /// once bought, in sandbox too, so an engine keeps the way it came
-        /// unless the rule is Always fitted.
+        /// S282's conversion to oil, and its cab laid out for two (the fireman's
+        /// controls on his side). Under Buy in career they are fitted only once
+        /// bought, in sandbox too, so an engine keeps the way it came unless the
+        /// rule is Always fitted, and each can be taken back.
         /// </summary>
-        public const UpgradeMask Alternatives = UpgradeMask.S282OilBurner;
+        public const UpgradeMask Alternatives = UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab;
 
         /// <summary>
         /// Coal firing's upgrades, which an engine converted to oil does without
@@ -148,7 +155,9 @@ namespace RealisticFiring.Core
             FittingRule s282Stoker,
             FittingRule s282FeedPump,
             FittingRule s282Booster,
-            FittingRule s282OilBurner = FittingRule.BuyInCareer)
+            FittingRule s282OilBurner = FittingRule.BuyInCareer,
+            FittingRule s282TwoPersonCab = FittingRule.BuyInCareer,
+            FittingRule s282SecondAirPump = FittingRule.BuyInCareer)
         {
             BrickArch = brickArch;
             OverFireJets = overFireJets;
@@ -160,6 +169,8 @@ namespace RealisticFiring.Core
             S282FeedPump = s282FeedPump;
             S282Booster = s282Booster;
             S282OilBurner = s282OilBurner;
+            S282TwoPersonCab = s282TwoPersonCab;
+            S282SecondAirPump = s282SecondAirPump;
         }
 
         public FittingRule BrickArch { get; }
@@ -172,6 +183,8 @@ namespace RealisticFiring.Core
         public FittingRule S282FeedPump { get; }
         public FittingRule S282Booster { get; }
         public FittingRule S282OilBurner { get; }
+        public FittingRule S282TwoPersonCab { get; }
+        public FittingRule S282SecondAirPump { get; }
 
         public FittingRule RuleFor(UpgradeMask upgrade)
         {
@@ -187,6 +200,8 @@ namespace RealisticFiring.Core
                 case UpgradeMask.S282FeedPump: return S282FeedPump;
                 case UpgradeMask.S282Booster: return S282Booster;
                 case UpgradeMask.S282OilBurner: return S282OilBurner;
+                case UpgradeMask.S282TwoPersonCab: return S282TwoPersonCab;
+                case UpgradeMask.S282SecondAirPump: return S282SecondAirPump;
                 default: return FittingRule.BuyInCareer;
             }
         }

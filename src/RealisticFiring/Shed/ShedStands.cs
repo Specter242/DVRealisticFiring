@@ -922,6 +922,7 @@ namespace RealisticFiring.Shed
             var holder = new GameObject("RealisticFiring valve (being built)");
             holder.SetActive(false);
             var valve = Object.Instantiate(source.gameObject, holder.transform, false).transform;
+            CopiedMaterials.Own(valve.gameObject);
             valve.name = "shed steam valve";
             var control = valve.Find(WheelControl);
             var body = valve.gameObject.AddComponent<Rigidbody>();

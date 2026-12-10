@@ -604,6 +604,11 @@ Shader "RealisticFiring/ChimneySmoke"
 
             fixed4 frag (v2f i) : SV_Target
             {
+                #if defined(USING_STEREO_MATRICES)
+                float3 fragEye = (unity_StereoWorldSpaceCameraPos[0] + unity_StereoWorldSpaceCameraPos[1]) * 0.5;
+                #else
+                float3 fragEye = _WorldSpaceCameraPos;
+                #endif
                 if (_SixWay > 0.5)
                 {
                     // Its thickness first: most of a particle's square is
@@ -619,13 +624,15 @@ Shader "RealisticFiring/ChimneySmoke"
                     half nearFade = 1;
                     if (_NearFadeTo > _NearFadeFrom)
                     {
-                        nearFade = saturate((distance(i.world.xyz, _WorldSpaceCameraPos) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
+                        nearFade = saturate((distance(i.world.xyz, fragEye) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
                         if (nearFade <= 0 && _DebugAlpha == 0)
                             discard;
                     }
                     half wispy = i.shape.w;
-                    float level = MipLevel(ddx(i.texcoord.xy), ddy(i.texcoord.xy), _LightB_TexelSize.zw);
-                    float wispLevel = MipLevel(ddx(i.wispUV.xy), ddy(i.wispUV.xy), _MainTex_TexelSize.zw);
+                    float2 puffDx = ddx(i.texcoord.xy);
+                    float2 puffDy = ddy(i.texcoord.xy);
+                    float2 wispDx = ddx(i.wispUV.xy);
+                    float2 wispDy = ddy(i.wispUV.xy);
                     half blend = i.onsetShade.z;
                     // Where in its square (the puff's frame is the square):
                     // a puff reaches no further than 0.77 of its half-width,
@@ -635,8 +642,16 @@ Shader "RealisticFiring/ChimneySmoke"
                     half wispOut = i.local.w;
                     bool readPuff = wispy < 0.995 && puffOut < 0.79;
                     half4 b = 0, bw = 0;
+                    float level = 0;
+                    bool blendPuff = blend > 0.01 && blend < 0.99;
                     if (readPuff)
-                        b = lerp(tex2Dlod(_LightB, float4(i.texcoord.xy, 0, level)), tex2Dlod(_LightB, float4(i.texcoord.zw, 0, level)), blend);
+                    {
+                        level = MipLevel(puffDx, puffDy, _LightB_TexelSize.zw);
+                        if (blendPuff)
+                            b = lerp(tex2Dlod(_LightB, float4(i.texcoord.xy, 0, level)), tex2Dlod(_LightB, float4(i.texcoord.zw, 0, level)), blend);
+                        else
+                            b = tex2Dlod(_LightB, float4(blend >= 0.5 ? i.texcoord.zw : i.texcoord.xy, 0, level));
+                    }
                     half rootPuff = saturate((b.a - _ThickFloor) / (1 - _ThickFloor));
 
 
@@ -652,10 +667,11 @@ Shader "RealisticFiring/ChimneySmoke"
                         * (1 - smoothstep(0, lerp(_FringeCore, _SmokeFringeCore, smoky), rootPuff)) * (1 - wispy) : 0;
                     half wispyHere = max(wispy, fringe);
                     bool readWisp = wispyHere > 0.005 && puffOut < wispOut;
-                    if (!readPuff && !readWisp)
+                    if ((!readPuff || rootPuff <= 0.001) && !readWisp)
                         discard;
                     if (readWisp)
                     {
+                        float wispLevel = MipLevel(wispDx, wispDy, _MainTex_TexelSize.zw);
 
 
 
@@ -678,39 +694,46 @@ Shader "RealisticFiring/ChimneySmoke"
                         if (_WispFadeFrom < 0.999)
                             bw.a *= 1 - smoothstep(_WispFadeFrom * wispOut, wispOut, puffOut);
                     }
-                    // Its optical depth through, the texture's thickness
-                    // being 1 - exp(-depth / 6).
-                    half depthPuff = -6 * log(max(1 - rootPuff * rootPuff, 1e-3));
                     // The wisp as the plume drew it: as the particle thins,
                     // its thin parts go first and its dense strands stay.
                     half cut = _Fray * (1 - i.color.a);
-                    half wispOpacity = saturate((bw.a - cut) / max(1 - cut, 0.05)) * i.volumePrevAt.w;
-                    half seenWisp = -log(max(1 - wispOpacity, 1e-3));
-                    // Thinning, the steam through it thins: its thin edges
-                    // clear first and stay soft, its lobes' middles last,
-                    // where cutting at a thickness drew each puff's edge as
-                    // a disc in thin dark smoke. The depth's share (the
-                    // texture's thickness is 1 - exp(-depth / 6)) is set so
-                    // the puff covers about its opacity's share of what it
-                    // does whole (fit to the puffs' mean). The thickness is
-                    // stored as its square root, below a floor taken as
-                    // none: the compression's error there, magnified by the
-                    // thinning and stacked over many particles, drew a faint
-                    // streaky fringe half the plume's width.
+                    half wispOpacity = readWisp ? saturate((bw.a - cut) / max(1 - cut, 0.05)) * i.volumePrevAt.w : 0;
                     half depthShare = i.volumeAt.w;
-                    // The fringe's strands add their own smoke to the puff's.
-                    half seenAs = lerp(depthShare * depthPuff, seenWisp, wispy);
-                    half seenFringe = -log(max(1 - wispOpacity * _FringeShare, 1e-3)) * fringe;
-                    half opacity = 1 - exp(-(seenAs + seenFringe));
-                    // Their light mixed by the smoke each holds here: by the
-                    // wispiness alone, where only one held any the other's
-                    // nothing darkened it (dark, sharp-edged streaks).
-                    half mixWisp = saturate((wispy * seenWisp + seenFringe) / max(seenAs + seenFringe, 1e-4));
+                    half opacity;
+                    half mixWisp;
+                    if (!readPuff || rootPuff <= 0.001)
+                    {
+                        // Pure wisp (no puff contribution): skip log/exp transcendentals.
+                        if (wispy >= 0.995)
+                        {
+                            opacity = wispOpacity;
+                        }
+                        else
+                        {
+                            half seenWisp = -log(max(1 - wispOpacity, 1e-3));
+                            half seenFringe = fringe > 0 ? -log(max(1 - wispOpacity * _FringeShare, 1e-3)) * fringe : 0;
+                            opacity = 1 - exp(-(wispy * seenWisp + seenFringe));
+                        }
+                        mixWisp = 1;
+                    }
+                    else if (wispOpacity <= 0)
+                    {
+                        // Pure puff (no wisp contribution): single pow replaces 3x log + exp.
+                        opacity = 1 - pow(max(1 - rootPuff * rootPuff, 1e-3), 6 * depthShare * (1 - wispy));
+                        mixWisp = 0;
+                    }
+                    else
+                    {
+                        // Mixed puff + wisp/fringe.
+                        half depthPuff = -6 * log(max(1 - rootPuff * rootPuff, 1e-3));
+                        half seenWisp = -log(max(1 - wispOpacity, 1e-3));
+                        half seenAs = lerp(depthShare * depthPuff, seenWisp, wispy);
+                        half seenFringe = fringe > 0 ? -log(max(1 - wispOpacity * _FringeShare, 1e-3)) * fringe : 0;
+                        opacity = 1 - exp(-(seenAs + seenFringe));
+                        mixWisp = saturate((wispy * seenWisp + seenFringe) / max(seenAs + seenFringe, 1e-4));
+                    }
                     if (opacity < _LeastOpacity)
                         discard;
-                    half4 a = 0;
-                    if (readPuff)
-                        a = lerp(tex2Dlod(_LightA, float4(i.texcoord.xy, 0, level)), tex2Dlod(_LightA, float4(i.texcoord.zw, 0, level)), blend);
                     half flip = i.onsetShade.w > 0.5 ? -1 : 1;
                     half3 toSun = _WorldSpaceLightPos0.xyz;
                     half3 sunWay = half3(dot(toSun, i.tangent.xyz) * flip, dot(toSun, i.binormal.xyz), dot(toSun, i.normal.xyz));
@@ -741,7 +764,6 @@ Shader "RealisticFiring/ChimneySmoke"
                     half sunBright = dot(sunColor, half3(0.299, 0.587, 0.114));
                     half3 skyHue = skyAbove / max(dot(skyAbove, half3(0.299, 0.587, 0.114)), 1e-3);
                     half3 scattered = lerp(sunColor, skyHue * sunBright, _ShadeSky);
-                    half direct = SixWays(a, b, sunWay) * reach;
                     // Lit as the steam is, by its own reflectance: black smoke's
                     // color was a fiftieth of white, so its lit lobes and its
                     // creases drew alike, one dark mass (photo 19: soot is gray
@@ -750,13 +772,26 @@ Shader "RealisticFiring/ChimneySmoke"
                     // scales with its reflectance: dark smoke's creases go black.
                     half3 albedo = lerp(i.color.rgb, 1, _SootAlbedo);
                     half fill = saturate(dot(albedo, half3(0.299, 0.587, 0.114)) / 0.85);
-                    half3 sun = (sunColor * (1 - _SixShade) * direct + scattered * _SixShade * fill) * _SunStrength;
-                    half allRound = (a.r + a.g + a.b + b.r + b.g + b.b) / 6;
-                    half fromAbove = SixWays(a, b, upWay);
-                    half fromBelow = SixWays(a, b, -upWay);
-                    half3 sky = (skyAbove * lerp(allRound, fromAbove, 0.5)
-                                 + half3(i.normal.w, i.tangent.w, i.binormal.w) * fromBelow * 0.5) * _SkyStrength;
-                    half3 light = min(sky + sun, _MaxLight);
+                    half3 light = 0;
+                    if (mixWisp < 0.999)
+                    {
+                        half4 a = 0;
+                        if (readPuff)
+                        {
+                            if (blendPuff)
+                                a = lerp(tex2Dlod(_LightA, float4(i.texcoord.xy, 0, level)), tex2Dlod(_LightA, float4(i.texcoord.zw, 0, level)), blend);
+                            else
+                                a = tex2Dlod(_LightA, float4(blend >= 0.5 ? i.texcoord.zw : i.texcoord.xy, 0, level));
+                        }
+                        half direct = SixWays(a, b, sunWay) * reach;
+                        half3 sun = (sunColor * (1 - _SixShade) * direct + scattered * _SixShade * fill) * _SunStrength;
+                        half allRound = (a.r + a.g + a.b + b.r + b.g + b.b) / 6;
+                        half fromAbove = SixWays(a, b, upWay);
+                        half fromBelow = SixWays(a, b, -upWay);
+                        half3 sky = (skyAbove * lerp(allRound, fromAbove, 0.5)
+                                     + half3(i.normal.w, i.tangent.w, i.binormal.w) * fromBelow * 0.5) * _SkyStrength;
+                        light = min(sky + sun, _MaxLight);
+                    }
 
 
 
@@ -892,7 +927,7 @@ Shader "RealisticFiring/ChimneySmoke"
                 // Smoke right at the camera fades, so a view inside the plume
                 // is a fog, not a wall of the particles nearest.
                 if (_NearFadeTo > _NearFadeFrom)
-                    col.a *= saturate((distance(i.world.xyz, _WorldSpaceCameraPos) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
+                    col.a *= saturate((distance(i.world.xyz, fragEye) - _NearFadeFrom) / (_NearFadeTo - _NearFadeFrom));
 
                 UNITY_APPLY_FOG(i.fogCoord, col);
                 return col;

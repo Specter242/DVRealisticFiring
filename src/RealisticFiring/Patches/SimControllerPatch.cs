@@ -48,6 +48,8 @@ namespace RealisticFiring.Patches
             }
 #endif
 
+            SimCars.Register(trainCar, __instance.simFlow);
+
             if (Main.RealisticInjectorsEnabled && __instance.simFlow != null)
                 SetupGuard.Logged(trainCar, "tender water valves", () => Visuals.TenderWaterValves.Attach(trainCar, __instance.simFlow));
 

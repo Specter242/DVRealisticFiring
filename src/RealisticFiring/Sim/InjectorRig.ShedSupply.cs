@@ -143,7 +143,7 @@ namespace RealisticFiring.Sim
         private void StepDirectSteam(WaterPressureVessel vessel, float delta, float space, bool broken)
         {
             SteamedLastStep = 0f;
-            if (Net.IsClient)
+            if (Net.Follows(Car))
                 return;
             if (!SteamFull && PhysicalWaterLevel >= SteamFullLevel && HoseIn && HoseSteam > 0f)
             {
@@ -166,12 +166,9 @@ namespace RealisticFiring.Sim
             Steaming = steaming;
         }
 
-        // The plant's steam and hot water go on the engine's bill, paid at
-        // the Career Manager (PlantFee), a few seconds' at a time. In game,
-        // on the host only.
         private void ChargePlant(float delta, float steamKg, float hotKg)
         {
-            if (Car == null || Net.IsClient)
+            if (Car == null || Net.Follows(Car) || Net.IsGuest && Net.PlantFeeSender == null)
                 return;
             plantSteamOwed += steamKg;
             plantHotOwed += hotKg;
@@ -185,7 +182,7 @@ namespace RealisticFiring.Sim
         {
             if (Car == null || !(plantSteamOwed > 0f) && !(plantHotOwed > 0f))
                 return;
-            var billed = PlantFee.Bill(Car, plantSteamOwed, plantHotOwed);
+            var billed = PlantFee.Charge(Car, plantSteamOwed, plantHotOwed);
             plantSteamOwed = plantHotOwed = 0f;
             PlantWaterBilled += billed.Water;
             PlantFuelBilled += billed.Fuel;

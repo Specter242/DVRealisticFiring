@@ -143,6 +143,21 @@ namespace RealisticFiring.Visuals
 #endif
             : DefaultPlacement;
 
+        /// <summary>
+        /// Where the manifold sits on <paramref name="car"/>: in a cab laid out for two (the S282's two-person cab),
+        /// its profile's seat for that layout; otherwise as <see cref="PlacementFor(string)"/>.
+        /// </summary>
+        internal static Placement PlacementFor(TrainCar car) =>
+            S282TwoPersonCab.Applies(car) && LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerManifoldTwoPerson is Placement two
+                ? two
+                : PlacementFor(car.carLivery.id);
+
+        /// <summary>The operating lever's move on <paramref name="car"/>, as <see cref="PlacementFor(TrainCar)"/>.</summary>
+        internal static Vector3 LeverMoveFor(TrainCar car) =>
+            S282TwoPersonCab.Applies(car) && LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerLeverMoveTwoPerson is Vector3 two
+                ? two
+                : LeverMoveFor(car.carLivery.id);
+
         /// <summary>Where the operating lever moves from its place under the manifold, for <paramref name="livery"/>, in the car frame, m.</summary>
         internal static Vector3 LeverMoveFor(string livery) =>
 #if PUBLIC_RELEASE
@@ -158,6 +173,7 @@ namespace RealisticFiring.Visuals
         private const float SupplyRadius = 0.014f;
         private const float SupplySearch = 0.6f;
         private const float SupplyInto = 0.02f;
+        private const float PlateInto = 0.003f;
         private const float FlangeRadius = 0.03f;
         private const float FlangeThickness = 0.012f;
 
@@ -241,14 +257,22 @@ namespace RealisticFiring.Visuals
 
             TrackInterior(car, interior);
 
+            // The S282's modeled manifold, on its seat box front (#158), in the cab laid out for two (#159): the
+            // fireman's side. Any other engine's, the one-person S282's on the engineer's side, or the S282's without
+            // its model, built from parts.
+            if (car.carLivery.id == S282ManifoldModel.Livery && S282TwoPersonCab.Applies(car) && S282ManifoldModel.TryLoad(out var model))
+                return AttachModel(car, interior, flow, livery, sourceValve, sourceControl, sourceLabel, model);
+
             // Built inactive, so nothing wakes before it is posed and rewired.
             var root = new GameObject(RootName);
             root.SetActive(false);
             root.transform.SetParent(interior, false);
-            root.AddComponent<ManifoldTracer>().Car = car;
+            var tracer = root.AddComponent<ManifoldTracer>();
+            tracer.Car = car;
+            tracer.TwoPerson = S282TwoPersonCab.Applies(car);
             // The wheel spins as it turns; its mount doesn't.
             var mount = anchor.parent != null ? anchor.parent : anchor;
-            var placement = PlacementFor(car.carLivery.id);
+            var placement = PlacementFor(car);
             var offset = placement.OffsetCm;
             var facing = mount.rotation * Quaternion.Euler(placement.Tilt, placement.Turn, 0f);
             var into = facing * Vector3.forward;
@@ -310,6 +334,106 @@ namespace RealisticFiring.Visuals
                    (lever != null ? $", operating lever {lever}" : "") +
                    (supply != null ? $", {supply}" : "") +
                    (copied != null ? $", {copied}" : "") +
+                   (feedPump.Note != null ? $"; {feedPump.Note}" : "");
+        }
+
+        /// <summary>
+        /// The S282's modeled manifold (S282ManifoldModel): the mesh at its seat, the cab's blower wheel on each valve
+        /// along its stem, a plate under each, the gauges on top, and the operating lever and feed pump as before.
+        /// </summary>
+        private static string AttachModel(TrainCar car, Transform interior, SimulationFlow flow, TrainCarLivery livery,
+            Transform sourceValve, Transform sourceControl, Transform sourceLabel, S282ManifoldModel model)
+        {
+            var root = new GameObject(RootName);
+            root.SetActive(false);
+            root.transform.SetParent(interior, false);
+            var tracer = root.AddComponent<ManifoldTracer>();
+            tracer.Car = car;
+            tracer.TwoPerson = true;
+            var frame = root.transform;
+            frame.localPosition = model.Origin;
+            frame.localRotation = model.Turn;
+
+            var material = interior.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
+                .FirstOrDefault(m => m != null && S282InjectorCab.Named(m.name, "LocoS282A_Interior"));
+            var body = new GameObject("model");
+            body.transform.SetParent(frame, false);
+            var near = model.Mesh(0);
+            body.AddComponent<MeshFilter>().sharedMesh = near;
+            var nearRenderer = body.AddComponent<MeshRenderer>();
+            nearRenderer.sharedMaterial = material;
+            var far = model.Mesh(1);
+            if (far != null)
+            {
+                var lod1 = new GameObject("model LOD1");
+                lod1.transform.SetParent(frame, false);
+                lod1.AddComponent<MeshFilter>().sharedMesh = far;
+                var farRenderer = lod1.AddComponent<MeshRenderer>();
+                farRenderer.sharedMaterial = material;
+                var group = root.AddComponent<LODGroup>();
+                group.SetLODs(new[] { new LOD(0.25f, new Renderer[] { nearRenderer }), new LOD(0.02f, new Renderer[] { farRenderer }) });
+                group.RecalculateBounds();
+            }
+
+            Port enginePort = null;
+            var engine = flow.OrderedSimComps.Any(c => c != null && c.id == StokerJetControls.Engine.Id)
+                         && flow.TryGetPort(StokerJetControls.Engine.PortId, out enginePort);
+            var valves = new Dictionary<string, StokerJetControls.Valve>
+            {
+                ["master"] = StokerJetControls.Valves[0],
+                ["leftBack"] = StokerJetControls.Valves[1],
+                ["rightBack"] = StokerJetControls.Valves[2],
+                ["leftFront"] = StokerJetControls.Valves[3],
+                ["rightFront"] = StokerJetControls.Valves[4],
+                ["fines"] = StokerJetControls.Valves[5],
+            };
+            if (engine)
+                valves["engine"] = StokerJetControls.Engine;
+            int wheels = 0, labels = 0;
+            Transform plateFacing = null;
+            foreach (var anchor in model.Valves)
+            {
+                if (!valves.TryGetValue(anchor.Valve, out var valve))
+                    continue;
+                var port = valve == StokerJetControls.Engine ? enginePort : flow.TryGetPort(valve.PortId, out var p) ? p : null;
+                if (port == null)
+                    continue;
+                // The wheel turns about its stem, facing out along it.
+                var seat = new GameObject("seat " + anchor.Valve).transform;
+                seat.SetParent(frame, false);
+                seat.localPosition = S282ManifoldModel.V(anchor.At);
+                seat.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(anchor.Axis));
+                var control = PlaceWheel(sourceValve, seat, Vector3.zero, valve, port, anchor.WheelScale ?? model.WheelScale);
+                wheels++;
+                var plate = new GameObject("plate " + anchor.Valve).transform;
+                plate.SetParent(frame, false);
+                plate.localPosition = S282ManifoldModel.V(anchor.Label);
+                plate.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(anchor.LabelFacing));
+                plateFacing = plate;
+                if (S282ManifoldModel.Plates.TryGetValue(anchor.Valve, out var text)
+                    && PlaceLabel(sourceControl, sourceLabel, plate, frame, plate.localPosition, text))
+                    labels++;
+            }
+
+            var gaugeSeats = S282ManifoldModel.GaugeOrder
+                .Select(r => model.Gauges?.FirstOrDefault(g => g.Reading == r))
+                .ToList();
+            var gauges = gaugeSeats.All(g => g != null)
+                ? StokerGauges.Build(frame, livery.interiorPrefab.transform, car, gaugeSeats.Select(g => S282ManifoldModel.V(g.At)).ToList())
+                : StokerGauges.Build(frame, livery.interiorPrefab.transform, car);
+            var lever = flow.TryGetPort(StokerJetControls.Reverse.PortId, out var leverPort)
+                ? PlaceLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel)
+                : null;
+            var feedPump = FeedPumpCab.BuildInManifold(car, flow, frame, livery.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, plateFacing,
+                plateDepth: model.PlateFront);
+
+            root.SetActive(true);
+            S282InteractionAreas.Attach(car, interior);
+            gauges.WriteScales();
+            feedPump.Gauge?.WriteScales();
+            return $"stoker jet manifold (modeled, {model.Place}) at ({model.Origin.x:F2}, {model.Origin.y:F2}, {model.Origin.z:F2}) m in the cab, " +
+                   $"{wheels} valves, {labels} labels, {gauges.Count} gauges" +
+                   (lever != null ? $", operating lever {lever}" : "") +
                    (feedPump.Note != null ? $"; {feedPump.Note}" : "");
         }
 
@@ -381,6 +505,15 @@ namespace RealisticFiring.Visuals
                     Main.Mod.Logger.Log($"{car.ID}: the stoker is no longer fitted; its manifold is taken out of the cab");
                     continue;
                 }
+                if (root != null && root.GetComponent<ManifoldTracer>() is ManifoldTracer built && built.TwoPerson != S282TwoPersonCab.Applies(car))
+                {
+                    // The two-person cab bought or taken back: the manifold and its lever move to the other side.
+                    Rebuilding = true;
+                    try { Object.DestroyImmediate(root.gameObject); }
+                    finally { Rebuilding = false; }
+                    root = null;
+                    Main.Mod.Logger.Log($"{car.ID}: the cab's layout changed; its stoker manifold is rebuilt");
+                }
                 if (root != null || !fitted)
                     continue;
                 var result = Attach(car, interior);
@@ -400,10 +533,12 @@ namespace RealisticFiring.Visuals
             return stoker == null || stoker.Fitted;
         }
 
-        internal static Transform PlaceWheel(Transform sourceValve, Transform frame, Vector3 at, StokerJetControls.Valve valve, Port port)
+        internal static Transform PlaceWheel(Transform sourceValve, Transform frame, Vector3 at, StokerJetControls.Valve valve, Port port, float scale = 1f)
         {
             var holder = Object.Instantiate(sourceValve.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = valve.Id;
+            holder.localScale *= scale;
             var control = holder.Find(SourceControl);
             // The wheel turns about the manifold's z, like the stoker valve's.
             holder.rotation = frame.rotation * Quaternion.Inverse(control.localRotation);
@@ -423,7 +558,7 @@ namespace RealisticFiring.Visuals
         // went, for the log, or null.
         internal static string PlaceLever(Transform cabPrefab, Transform frame, Port port, TrainCar car, Transform sourceControl, Transform sourceLabel)
         {
-            var move = LeverMoveFor(car.carLivery.id);
+            var move = LeverMoveFor(car);
             var above = frame.TransformPoint(LeverAbove) + car.transform.TransformVector(move);
             var qj = car.carLivery.id == QjStokerCab.Livery;
             Vector3 floor;
@@ -465,11 +600,27 @@ namespace RealisticFiring.Visuals
             var forward = car.transform.forward;
             var facing = Quaternion.LookRotation(forward, up);
             var holder = Object.Instantiate(source.gameObject, parent, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = name;
             var control = holder.Find(SourceLeverControl);
             holder.rotation = facing * Quaternion.Inverse(control.localRotation);
             holder.position += floor + up * PivotAboveFloor - control.position;
 
+            if (!RewireNotchedLever(control, portId, port, notches, hover))
+            {
+                Object.Destroy(holder.gameObject);
+                return null;
+            }
+            return holder;
+        }
+
+        /// <summary>
+        /// Turns a copied cab lever's control into one working <paramref name="port"/> with the given named notches:
+        /// its input components and own notch names dropped, its lever stepped, its feeder rekeyed and bound.
+        /// False when it has no feeder.
+        /// </summary>
+        internal static bool RewireNotchedLever(Transform control, string portId, Port port, string[] notches, System.Func<string> hover)
+        {
             foreach (var input in control.GetComponents<MonoBehaviour>()
                          .Where(c => InputComponents.Contains(c.GetType().Name) || c.GetType().Name == "PercentageControlNames")
                          .ToList())
@@ -487,14 +638,11 @@ namespace RealisticFiring.Visuals
             control.gameObject.AddComponent<DV.HUD.NotchedControlCustomNames>().customNames = notches;
             var feeder = control.GetComponent<InteractablePortFeeder>();
             if (feeder == null)
-            {
-                Object.Destroy(holder.gameObject);
-                return null;
-            }
+                return false;
             feeder.portId = portId;
             control.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
             control.gameObject.AddComponent<HoverName>().Source = hover;
-            return holder;
+            return true;
         }
 
         /// <summary>
@@ -554,6 +702,7 @@ namespace RealisticFiring.Visuals
                 return false;
             var turn = Quaternion.Inverse(sourceControl.rotation) * sourceLabel.rotation;
             var label = Object.Instantiate(sourceLabel.gameObject, frame, false).transform;
+            CopiedMaterials.Own(label.gameObject);
             label.name = "label " + text;
             label.SetPositionAndRotation(frame.TransformPoint(at), control.rotation * turn);
             label.localScale = sourceLabel.lossyScale * scale;
@@ -593,6 +742,7 @@ namespace RealisticFiring.Visuals
             if (source == null || !flow.TryGetPort(portId, out var port))
                 return $"no '{sourcePath}' working '{portId}' in its cab to copy";
             var holder = Object.Instantiate(source.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = "stoker engine valve";
             var feeder = holder.GetComponentsInChildren<InteractablePortFeeder>(true).FirstOrDefault(f => f.portId == portId);
             if (feeder == null)
@@ -645,12 +795,17 @@ namespace RealisticFiring.Visuals
         /// the frame. Returns a line for the log.
         /// </summary>
         internal static string PipeToBackhead(Transform frame, TrainCar car, Vector2 at, float fromDepth, float radius, float flangeRadius,
-            string name, float? panelDepth)
+            string name, float? panelDepth, float? plateDepth = null)
         {
             var from = new Vector3(at.x, at.y, fromDepth);
             float end;
             string reached;
-            if (CabRay.TryHit(car, frame.TransformPoint(from), frame.forward, SupplySearch, out var distance, out var surface))
+            if (plateDepth is float plate)
+            {
+                end = plate;
+                reached = "the manifold's plate";
+            }
+            else if (CabRay.TryHit(car, frame.TransformPoint(from), frame.forward, SupplySearch, out var distance, out var surface))
             {
                 end = fromDepth + distance;
                 reached = $"'{surface.name}'";
@@ -664,8 +819,11 @@ namespace RealisticFiring.Visuals
             {
                 return $"no backhead within {SupplySearch * 100f:F0} cm behind the manifold for its {name} pipe";
             }
-            Pipe(frame, name, from, new Vector3(at.x, at.y, end + SupplyInto), radius);
-            Pipe(frame, name + " flange", new Vector3(at.x, at.y, end - FlangeThickness), new Vector3(at.x, at.y, end + SupplyInto), flangeRadius);
+            // Into a plate only to its face's depth: a plate is thin, and the pipe's end behind it would show.
+            var into = plateDepth.HasValue && end == plateDepth.Value ? PlateInto : SupplyInto;
+            if (end + into > fromDepth)
+                Pipe(frame, name, from, new Vector3(at.x, at.y, end + into), radius);
+            Pipe(frame, name + " flange", new Vector3(at.x, at.y, end - FlangeThickness), new Vector3(at.x, at.y, end + into), flangeRadius);
             return $"{name} pipe {(end - fromDepth) * 100f:F0} cm back to {reached}";
         }
 
@@ -695,7 +853,7 @@ namespace RealisticFiring.Visuals
             return float.IsInfinity(wheel) ? front : Mathf.Min(front, wheel + 0.003f);
         }
 
-        internal static void Pipe(Transform frame, string name, Vector3 from, Vector3 to, float radius)
+        internal static Transform Pipe(Transform frame, string name, Vector3 from, Vector3 to, float radius)
         {
             var pipe = new GameObject(name).transform;
             pipe.SetParent(frame, false);
@@ -705,7 +863,72 @@ namespace RealisticFiring.Visuals
             pipe.localScale = new Vector3(radius, radius, along.magnitude);
             pipe.gameObject.AddComponent<MeshFilter>().sharedMesh = Cylinder();
             pipe.gameObject.AddComponent<MeshRenderer>().sharedMaterial = Steel();
+            return pipe;
         }
+
+        /// <summary>
+        /// A pipe in the cab's own iron: the interior atlas's pitted-steel patch on the cab's
+        /// material, as the modeled manifold's pipes (Steel where the cab's material is missing).
+        /// </summary>
+        internal static void CabPipe(Transform frame, string name, Vector3 from, Vector3 to, float radius, Material cab)
+        {
+            var pipe = Pipe(frame, name, from, to, radius);
+            if (cab == null)
+                return;
+            pipe.GetComponent<MeshFilter>().sharedMesh = IronCylinder();
+            pipe.GetComponent<MeshRenderer>().sharedMaterial = cab;
+        }
+
+ internal static string PipeToFloor(Transform frame, TrainCar car, Vector2 at, float fromDepth, float backTo, float radius,
+            float flangeRadius, string name, Material cab)
+        {
+            var corner = new Vector3(at.x, at.y, backTo);
+            float drop;
+            string reached;
+            if (TryFindFloor(car, frame.TransformPoint(corner), out var floor) && at.y - frame.InverseTransformPoint(floor).y is float found
+                && found > 0f && found <= PumpFloorSearch)
+            {
+                drop = found;
+                reached = "the floor";
+            }
+            else
+            {
+                // The S282's cab floor, by the cab's frame.
+                drop = at.y - frame.InverseTransformPoint(CabFrame.Of(car).TransformPoint(new Vector3(0f, CabFloorY, 0f))).y;
+                reached = "the floor (no surface found)";
+                if (drop <= 0f || drop > PumpFloorSearch)
+                    return $"no floor within {PumpFloorSearch * 100f:F0} cm below its {name}";
+            }
+            var foot = new Vector3(at.x, at.y - drop, backTo);
+            CabPipe(frame, name, new Vector3(at.x, at.y, fromDepth), corner + new Vector3(0f, 0f, radius), radius, cab);
+            CabPipe(frame, name + " down", corner + new Vector3(0f, radius, 0f), foot - new Vector3(0f, SupplyInto, 0f), radius, cab);
+            // The elbow, a fitting a size up, and the floor flange.
+            CabPipe(frame, name + " elbow", corner + new Vector3(0f, radius * 1.6f, 0f), corner - new Vector3(0f, radius * 1.6f, 0f), radius * 1.3f, cab);
+            CabPipe(frame, name + " floor flange", foot + new Vector3(0f, FlangeThickness, 0f), foot - new Vector3(0f, SupplyInto, 0f), flangeRadius, cab);
+            return $"{name} pipe {(backTo - fromDepth) * 100f:F0} cm back and {drop * 100f:F0} cm down to {reached}";
+        }
+
+        private const float PumpFloorSearch = 1.0f;
+        private const float CabFloorY = 1.37f;
+
+        // As Cylinder, its faces on the interior atlas's iron patch (tools/stoker-manifold IRON).
+        private static Mesh IronCylinder()
+        {
+            if (ironCylinder != null)
+                return ironCylinder;
+            ironCylinder = Object.Instantiate(Cylinder());
+            ironCylinder.name = "RealisticFiring iron cylinder";
+            var uv = new List<Vector2>();
+            foreach (var v in ironCylinder.vertices)
+            {
+                var around = (Mathf.Atan2(v.y, v.x) / (2f * Mathf.PI)) + 0.5f;
+                uv.Add(new Vector2(Mathf.Lerp(0.64f, 0.645f, around), Mathf.Lerp(0.36f, 0.365f, v.z)));
+            }
+            ironCylinder.SetUVs(0, uv);
+            return ironCylinder;
+        }
+
+        private static Mesh ironCylinder;
 
         // A unit cylinder: radius 1, from z = 0 to z = 1, with end caps.
         private static Mesh Cylinder()
@@ -777,6 +1000,9 @@ namespace RealisticFiring.Visuals
     internal sealed class ManifoldTracer : MonoBehaviour
     {
         public TrainCar Car { get; set; }
+
+        /// <summary>Whether it was built for a cab laid out for two (<see cref="S282TwoPersonCab"/>).</summary>
+        public bool TwoPerson { get; set; }
 
         private void OnDestroy()
         {

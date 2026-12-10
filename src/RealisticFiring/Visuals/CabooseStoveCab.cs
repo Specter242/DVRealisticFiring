@@ -839,7 +839,7 @@ namespace RealisticFiring.Visuals
         {
             if (item == null || item.Consumed || rig == null || !rig.FeatureEnabled || !DoorOpen || !CanTake(item))
                 return false;
-            if (Net.ItemsRemote)
+            if (item.Remote)
             {
                 // Shared world item on a multiplayer client: release it inside the
                 // open stove chamber so the host's CabooseStoveTarget.Track takes it.
@@ -867,7 +867,7 @@ namespace RealisticFiring.Visuals
         /// <summary>Checks whether a loose wood split or rag entered an open caboose stove.</summary>
         internal static bool Track(StartingFuelItem item)
         {
-            if (item == null || item.Consumed || item.Held || Net.ItemsRemote || !item.isActiveAndEnabled)
+            if (item == null || item.Consumed || item.Held || item.Remote || !item.isActiveAndEnabled)
                 return false;
             var now = item.transform.position;
             for (var i = 0; i < active.Count; i++)

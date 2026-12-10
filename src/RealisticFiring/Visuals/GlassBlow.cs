@@ -29,6 +29,10 @@ namespace RealisticFiring.Visuals
         private const float Loudest = 0.25f;
 
         private TryCockRig rig;
+        // This glass's own cocks: how far its foot (true) or top (false) cock is open, and what cock i of
+        // them (0 top, 1 foot) lets out.
+        private System.Func<bool, float> openingOf;
+        private System.Func<int, Core.TryCockFlow> flowOf;
         private IndicatorShaderValue glass;
         private MaterialPropertyBlock block;
         private float shown = float.NaN;
@@ -45,19 +49,41 @@ namespace RealisticFiring.Visuals
         {
             foreach (var gone in ByGlass.Keys.Where(g => g == null).ToList())
                 ByGlass.Remove(gone);
+            // The stock glass, not the fireman's copy of it (FiremanGlassCab).
             var glass = interior.GetComponentsInChildren<IndicatorPortReader>(true)
-                .Where(r => r.portId == rig.WaterLevelPortId)
+                .Where(r => r.portId == rig.WaterLevelPortId && r.GetComponentInParent<FiremanGlassCab.Mark>() == null)
                 .Select(r => r.GetComponent<IndicatorShaderValue>())
                 .FirstOrDefault(g => g != null && g.renderer != null);
             if (glass == null)
                 return "no shader glass to blow through";
+            var blow = Attach(car, rig, glass, root, cocks,
+                bottom => rig.Opening(bottom ? TryCockRig.GlassBottom : TryCockRig.GlassTop),
+                i => rig.Flow(TryCockRig.TryCocks + i));
+            return $"the glass '{glass.name}' ({blow.height * 100f:F0} cm) blown through by its cocks";
+        }
+
+        /// <summary>
+        /// Sets up <paramref name="glass"/> to be blown through by its own cocks <paramref name="cocks"/> (top, foot):
+        /// <paramref name="opening"/> says how far its foot (true) or top (false) cock is open, <paramref name="flow"/>
+        /// what cock i (0 top, 1 foot) lets out.
+        /// </summary>
+        internal static GlassBlow Attach(TrainCar car, TryCockRig rig, IndicatorShaderValue glass, Transform root, Transform[] cocks,
+            System.Func<bool, float> opening, System.Func<int, Core.TryCockFlow> flow)
+        {
+            foreach (var gone in ByGlass.Keys.Where(g => g == null).ToList())
+                ByGlass.Remove(gone);
             var holder = new GameObject("glass blow").transform;
             holder.SetParent(root, false);
             var blow = holder.gameObject.AddComponent<GlassBlow>();
+            blow.openingOf = opening;
+            blow.flowOf = flow;
             blow.Init(car, rig, glass, cocks);
             ByGlass[glass] = blow;
-            return $"the glass '{glass.name}' ({blow.height * 100f:F0} cm) blown through by its cocks";
+            return blow;
         }
+
+        /// <summary>The glass's drawn water's height, m.</summary>
+        internal float Height => height;
 
         private void Init(TrainCar car, TryCockRig owner, IndicatorShaderValue indicator, Transform[] glassCocks)
         {
@@ -122,8 +148,8 @@ namespace RealisticFiring.Visuals
                 return;
             var dt = Time.deltaTime;
             var level = glass.NormalizeValue(glass.Value, false);
-            var bottom = rig.Opening(TryCockRig.GlassBottom);
-            var top = rig.Opening(TryCockRig.GlassTop);
+            var bottom = openingOf(true);
+            var top = openingOf(false);
             // Shut and settled, the glass is the game's: it follows the standing
             // column level (which already carries choking lag/sticking).
             if (!overriding && bottom <= 0f && top <= 0f)
@@ -179,7 +205,7 @@ namespace RealisticFiring.Visuals
                 var source = hisses[i];
                 if (source == null)
                     continue;
-                var flow = rig.Flow(TryCockRig.TryCocks + i);
+                var flow = flowOf(i);
                 var share = Mathf.Clamp01((flow.Water + flow.Steam * 10f) / FullFlow);
                 source.volume = volume * Loudest * Mathf.Sqrt(share);
                 source.pitch = Mathf.Lerp(1.5f, 0.95f, flow.Wet);

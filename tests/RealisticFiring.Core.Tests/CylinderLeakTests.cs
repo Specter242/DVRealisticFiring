@@ -174,7 +174,7 @@ public class CylinderBlowTests
     public void Drifting_and_priming_add_their_shares()
     {
         Assert.Equal(2f * 0.003f, CylinderBlow.Added(new BlowInputs { Lubrication = 1f, DriftHarm = 0.003f }), 6);
-        Assert.Equal(0.5f * 0.2f, CylinderBlow.Added(new BlowInputs { Lubrication = 1f, PrimingHarm = 0.2f }), 6);
+        Assert.Equal(0.05f * 0.2f, CylinderBlow.Added(new BlowInputs { Lubrication = 1f, PrimingHarm = 0.2f }), 6);
         Assert.Equal(0f, CylinderBlow.Added(new BlowInputs { Lubrication = float.NaN, Distance = float.NaN, DriftHarm = -1f }));
     }
 
@@ -182,7 +182,7 @@ public class CylinderBlowTests
     public void Wear_tops_out_and_the_shed_repairs_its_share()
     {
         var blow = new CylinderBlow();
-        blow.Step(new BlowInputs { PrimingHarm = 10f, Lubrication = 1f });
+        blow.Step(new BlowInputs { PrimingHarm = 100f, Lubrication = 1f });
         Assert.Equal(1f, blow.Wear);
         blow.Repair(0.75f);
         Assert.Equal(0.25f, blow.Wear, 5);

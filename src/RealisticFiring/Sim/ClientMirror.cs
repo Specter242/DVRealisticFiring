@@ -106,8 +106,7 @@ namespace RealisticFiring.Sim
             return data;
         }
 
-        /// <summary>On a client: shows the host's state of <paramref name="car"/>.</summary>
-        public static void Apply(TrainCar car, byte[] data)
+ public static void Apply(TrainCar car, byte[] data, bool fittings = true)
         {
             if (car == null)
                 return;
@@ -124,7 +123,7 @@ namespace RealisticFiring.Sim
                 superheater,
                 onFittings: (mask, version) =>
                 {
-                    if (Upgrades.Fittings.HostPerLocomotive == true)
+                    if (fittings && Upgrades.Fittings.HostPerLocomotive == true)
                         Upgrades.Fittings.SetCarFromHost(car, mask, version);
                 },
                 stove: stove != null ? stove.Model : null,

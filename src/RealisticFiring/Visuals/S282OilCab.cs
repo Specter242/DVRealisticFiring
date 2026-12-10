@@ -15,7 +15,7 @@ namespace RealisticFiring.Visuals
  internal static class S282OilCab
     {
         internal const string RootName = "[RealisticFiring oil burner cab]";
-        private const string InteriorMaterialPath = "Static/Cab";
+        internal const string InteriorMaterialPath = "Static/Cab";
         private const string GaugeMaterialPath = "Static/Gauges";
         private static readonly Dictionary<S282OilTenderData.Piece, Mesh> Meshes = new Dictionary<S282OilTenderData.Piece, Mesh>();
         private static float nextCheck;
@@ -302,7 +302,11 @@ namespace RealisticFiring.Visuals
             // The stock doors are gone: their control (its keys still work it unseen) is held shut.
             var doorId = car.SimController != null && car.SimController.firebox != null ? car.SimController.firebox.fireboxDoorPortId : null;
             if (flow != null && !string.IsNullOrEmpty(doorId) && flow.TryGetPort(doorId, out var door, canBeNullOrEmpty: true) && door != null)
-                root.gameObject.AddComponent<DoorHeldShut>().Port = door;
+                {
+                var held = root.gameObject.AddComponent<DoorHeldShut>();
+                held.Port = door;
+                held.Car = car;
+            }
             var cabPrefab = Globals.G.Types.TryGetLivery(S282OilConversion.Livery, out var livery) && livery.interiorPrefab != null
                 ? livery.interiorPrefab.transform
                 : null;
@@ -435,6 +439,7 @@ namespace RealisticFiring.Visuals
             if (sourceHolder == null || sourceHolder.Find(c.Control ?? "") == null || modelMesh == null)
                 return null;
             var holder = Object.Instantiate(sourceHolder.gameObject, root, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = c.Name;
             var control = holder.Find(c.Control);
             // As the cab has it, turned from its own axis onto the fitting's, at the fitting's size.
@@ -516,6 +521,7 @@ namespace RealisticFiring.Visuals
             if (source == null || source.Find(StokerCab.SourceLeverControl) == null)
                 return null;
             var holder = Object.Instantiate(source.gameObject, root, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = S282OilConversion.FiringValve.Id;
             var control = holder.Find(StokerCab.SourceLeverControl);
             // The control upright at the pivot in the cab's frame.
@@ -613,6 +619,7 @@ namespace RealisticFiring.Visuals
             if (source == null || source.Find(StokerCab.SourceLeverControl) == null)
                 return null;
             var holder = Object.Instantiate(source.gameObject, root, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = OilBurnerFit.PeepHoleId;
             var control = holder.Find(StokerCab.SourceLeverControl);
             holder.localRotation = Quaternion.Inverse(control.localRotation);
@@ -748,6 +755,7 @@ namespace RealisticFiring.Visuals
             if (sourceLabel == null)
                 return false;
             var label = Object.Instantiate(sourceLabel.gameObject, root, false).transform;
+            CopiedMaterials.Own(label.gameObject);
             label.name = "label " + l.Text;
             // The stock plate faces the cab (-z in the car's frame); turned to face the fitting's way.
             var stockRotation = Quaternion.Inverse(root.rotation) * sourceLabel.rotation;
@@ -858,10 +866,11 @@ namespace RealisticFiring.Visuals
         private sealed class DoorHeldShut : MonoBehaviour
         {
             internal Port Port { get; set; }
+            internal TrainCar Car { get; set; }
 
             private void LateUpdate()
             {
-                if (Port != null && Port.Value != 0f && !Net.IsClient)
+                if (Port != null && Port.Value != 0f && !Net.Follows(Car))
                     Port.ExternalValueUpdate(0f);
             }
         }

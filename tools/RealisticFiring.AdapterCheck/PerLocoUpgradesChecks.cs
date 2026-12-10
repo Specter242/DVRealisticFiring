@@ -51,6 +51,8 @@ namespace RealisticFiring.AdapterCheck
                 Fittings.LoadLocalForTests(UpgradeMask.None);
                 CheckFittingsPacket(check);
                 CheckFittingsBeforeSpawn(check);
+                CheckSecondAirPumpFromHost(check);
+                CheckUnlistedFleetWideFittings(check);
                 CheckLeftOverWord(check);
                 CheckSpawnedCarGuid(multiplayer, check);
                 CheckNestedSpawns(check);
@@ -214,6 +216,75 @@ namespace RealisticFiring.AdapterCheck
             check(kept && Fittings.HostBuiltOil(CoalGuid) == null && Fittings.HostPerLocomotive == null && Fittings.GetHostOverride(UpgradeId.S282OilBurner) == null
                   && asked.Count == 0 && Fittings.HasForGuid(UpgradeMask.S282OilBurner, CoalGuid) && Spawn(CoalGuid).Oil,
                 "an older word of the host's is dropped, and leaving the session clears every one: the guest's own rule stands again");
+        }
+
+        private static void CheckSecondAirPumpFromHost(Action<bool, string> check)
+        {
+            Fittings.ClearHost();
+            var prevRule = Main.Settings.S282SecondAirPump;
+            Main.Settings.S282SecondAirPump = UpgradeRule.AlwaysFitted;
+            try
+            {
+                Multiplayer.Integration.OnFittings(Word(false, UpgradeMask.S282Stoker,
+                    new HostLocomotive(new Guid(CoalGuid), UpgradeMask.S282Stoker | UpgradeMask.S282SecondAirPump, false),
+                    new HostLocomotive(new Guid(OilGuid), UpgradeMask.S282OilBurner, true)));
+                var coal = Spawn(CoalGuid).Car;
+                var oil = Spawn(OilGuid).Car;
+                var fleetWide = Fittings.HasS282SecondAirPump(coal) && !Fittings.HasS282SecondAirPump(oil)
+                                && Fittings.GetHostOverride(UpgradeId.S282SecondAirPump) == null && Fittings.HasStoker(coal);
+                Multiplayer.Integration.OnFittings(Word(true, UpgradeMask.None,
+                    new HostLocomotive(new Guid(CoalGuid), UpgradeMask.None, false),
+                    new HostLocomotive(new Guid(OilGuid), UpgradeMask.S282OilBurner | UpgradeMask.S282SecondAirPump, true)));
+                var perLoco = !Fittings.HasS282SecondAirPump(coal) && Fittings.HasS282SecondAirPump(oil)
+                              && Fittings.HasForGuid(UpgradeMask.S282SecondAirPump, OilGuid);
+                check(fleetWide && perLoco && (Fittings.FromHostPerLocomotiveOnly & UpgradeMask.S282SecondAirPump) != 0,
+                    "a guest's S282 has its second air pump by the host's word on that locomotive, fleet-wide and per locomotive, whatever the guest's own rule");
+            }
+            finally
+            {
+                Main.Settings.S282SecondAirPump = prevRule;
+                Multiplayer.Integration.OnClientStopped();
+            }
+        }
+
+        // DvMp, fleet-wide (#236): the host's flags leave out the two-person cab and second air pump, so the guest takes the
+        // fleet's from the engines the host lists. An engine the list doesn't name, such as a copy built again since, and
+        // a GUID asked before its car is built, have the fleet's too, as the engines listed have.
+        private static void CheckUnlistedFleetWideFittings(Action<bool, string> check)
+        {
+            Fittings.ClearHost();
+            var prevRule = Main.Settings.S282SecondAirPump;
+            Main.Settings.S282SecondAirPump = UpgradeRule.NeverFitted;
+            try
+            {
+                var listed = MakeCar("LocoS282A", "L-054", "aaaa0000-0000-4000-8000-000000000054");
+                var rebuilt = MakeCar("LocoS282A", "L-054", "aaaa0000-0000-4000-8000-000000000054");
+                const string unbuilt = "aaaa0000-0000-4000-8000-000000000071";
+                // As SessionRules.HeardFittings: the ten flags, then the two from the listed engines' common mask.
+                foreach (var spec in Fittings.All)
+                    Fittings.SetHostOverride(spec.Id, spec.Id == UpgradeId.S282Stoker);
+                Fittings.SetHostOverride(UpgradeId.S282TwoPersonCab, true);
+                Fittings.SetHostOverride(UpgradeId.S282SecondAirPump, true);
+                Fittings.HostPerLocomotive = false;
+                Fittings.ApplyHostPerCar(new[] { (listed, UpgradeMask.S282Stoker | Fittings.FromHostPerLocomotiveOnly) }, 1, replaceAll: true);
+                var fitted = Fittings.HasS282SecondAirPump(listed) && Fittings.HasS282SecondAirPump(rebuilt) && Fittings.HasTwoPersonCab(rebuilt)
+                             && Fittings.HasForGuid(UpgradeMask.S282SecondAirPump, unbuilt) && Fittings.HasForGuid(UpgradeMask.S282TwoPersonCab, unbuilt)
+                             && (Fittings.EffectiveMask(rebuilt) & Fittings.FromHostPerLocomotiveOnly) == Fittings.FromHostPerLocomotiveOnly;
+                // The fleet without them: none has them, whatever the guest's own rule.
+                Main.Settings.S282SecondAirPump = UpgradeRule.AlwaysFitted;
+                Fittings.SetHostOverride(UpgradeId.S282TwoPersonCab, false);
+                Fittings.SetHostOverride(UpgradeId.S282SecondAirPump, false);
+                Fittings.ApplyHostPerCar(new[] { (listed, UpgradeMask.S282Stoker) }, 2, replaceAll: true);
+                var bare = !Fittings.HasS282SecondAirPump(listed) && !Fittings.HasS282SecondAirPump(rebuilt) && !Fittings.HasTwoPersonCab(rebuilt)
+                           && !Fittings.HasForGuid(UpgradeMask.S282SecondAirPump, unbuilt);
+                check(fitted && bare,
+                    "fleet-wide under DvMp, an engine the host's list doesn't name (rebuilt, or not built yet) has the fleet's two-person cab and second air pump (#236)");
+            }
+            finally
+            {
+                Main.Settings.S282SecondAirPump = prevRule;
+                Multiplayer.Integration.OnClientStopped();
+            }
         }
 
         // Another session's word, left by one that never ended: off a guest it decides nothing, and each session's start and end forgets it (#124).
@@ -1493,7 +1564,7 @@ namespace RealisticFiring.AdapterCheck
                 var has = AccessTools.Method(typeof(UpgradesScreen), "Has");
                 var a = (string)has.Invoke(null, new object[] { new OwnedLocomotive("guid-loco-a", "S282-042", "LocoS282A"), s282 });
                 var b = (string)has.Invoke(null, new object[] { new OwnedLocomotive("guid-loco-b", "S060-012", "LocoS060"), s060 });
-                check(a == "3/10 fitted" && b == "1/6 fitted",
+                check(a == "3/12 fitted" && b == "1/6 fitted",
                     $"the owned list shows each engine's upgrades fitted of those it can take (S282 {a}, S060 {b})");
             }
             finally
@@ -1583,7 +1654,7 @@ namespace RealisticFiring.AdapterCheck
                 var offered = row.ShownFor(oilCar) && row.CanBuyFor(oilCar) && row.ValueFor(oilCar) == "$10,000"
                               && row.Price == 10_000 && !row.IsFittedFor(oilCar) && !row.IsBoughtFor(oilCar)
                               && !row.ShownFor(coalCar) && !row.ShownFor(null) && !row.CanBuyFor(null)
-                              && UpgradesScreen.All.Count(u => u.Reverts) == 1
+                              && UpgradesScreen.All.Count(u => u.Reverts) == 2
                               && Array.IndexOf(UpgradesScreen.All, row) == Array.IndexOf(UpgradesScreen.All, UpgradesScreen.OilBurner) + 1
                               && UpgradesScreen.Stoker.NotFor(oilCar) != null && !UpgradesScreen.OilBurner.CanBuyFor(oilCar);
                 Main.Settings.S282OilBurner = UpgradeRule.AlwaysFitted;
@@ -1668,7 +1739,7 @@ namespace RealisticFiring.AdapterCheck
 
         private static int nextObjectId = 100;
 
-        private static TrainCar MakeCar(string liveryId, string id, string guid)
+        internal static TrainCar MakeCar(string liveryId, string id, string guid)
         {
             var car = (TrainCar)FormatterServices.GetUninitializedObject(typeof(TrainCar));
             var carId = ++nextObjectId;

@@ -23,6 +23,9 @@ namespace RealisticFiring.Sim
         internal static Action<string> NoticeOverride;
 
         private readonly TrainCar car;
+
+        /// <summary>The engine whose fees these are; null in the offline checks.</summary>
+        internal TrainCar Car => car;
         private readonly PenaltyBill bill = new PenaltyBill();
         private OwnedEngineDebt debt;
         private double clock;
@@ -57,12 +60,31 @@ namespace RealisticFiring.Sim
             {
                 if (RouteOverride != null)
                     return RouteOverride(car);
-                if (Net.IsClient)
+                if (Net.Follows(car) || Net.IsGuest && Net.FeeSender == null)
                     return PenaltyRoute.None;
-                // Only an owned engine asks whether this is a career.
-                var owned = car != null && car.uniqueCar;
-                return PenaltyRouting.For(client: false, career: owned && Fittings.InCareer, environmentIgnored: owned);
+                return CareerRoute();
             }
+        }
+
+        // Only an owned engine asks whether this is a career.
+        private PenaltyRoute CareerRoute()
+        {
+            var owned = car != null && car.uniqueCar;
+            return PenaltyRouting.For(client: false, career: owned && Fittings.InCareer, environmentIgnored: owned);
+        }
+
+        /// <summary>
+        /// On the host: <paramref name="units"/> owed at its career manager,
+        /// added by the guest that simulates the engine (DvMp,
+        /// <see cref="Net.FeeSender"/>). Added only where this game routes
+        /// the engine's fees there too. Returns whether it was added.
+        /// </summary>
+        internal bool AddFromOwner(double units)
+        {
+            if (Net.IsGuest || !(units > 0.0) || double.IsInfinity(units))
+                return false;
+            var route = RouteOverride != null ? RouteOverride(car) : CareerRoute();
+            return route == PenaltyRoute.Kiosk && Debt.Add(units);
         }
 
         /// <summary>
@@ -89,7 +111,9 @@ namespace RealisticFiring.Sim
                 case PenaltyRoute.Kiosk:
                     // The game's prices are whole cents: taken as such, not as the float's nearest.
                     var price = Math.Round((double)UnitPrice(), 2);
-                    if (!(price > 0.0) || double.IsInfinity(price) || !Debt.Add(units))
+                    if (!(price > 0.0) || double.IsInfinity(price))
+                        return false;
+                    if (Net.IsGuest ? !(Net.FeeSender != null && Net.FeeSender(car, units)) : !Debt.Add(units))
                         return false;
                     // The notice's amount only; the fee itself is the units.
                     bill.Accrue(fee, units * price, clock);
@@ -131,6 +155,10 @@ namespace RealisticFiring.Sim
         internal void Restore(JObject data)
         {
             bill.Clear();
+            // Under DvMp the host keeps the fees through a session: a save a handoff carries
+            // from a guest's game holds that game's copy, which the host's fees have passed.
+            if (Net.HostKeepsFees)
+                return;
             var saved = data?.GetFloat(OwnedEngineDebt.SaveKey);
             if (saved.HasValue && saved.Value > 0f)
                 Debt.Restore(saved.Value);

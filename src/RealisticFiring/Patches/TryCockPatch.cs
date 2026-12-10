@@ -26,7 +26,7 @@ namespace RealisticFiring.Patches
             if (!graph.executionOrder.OfType<BoilerDefinition>().Any()
                 || graph.executionOrder.Any(d => d != null && d.ID == TryCockRig.Valves[0].Id))
                 return;
-            var added = TryCockRig.Valves.Select(valve =>
+            var added = TryCockRig.Valves.Concat(TryCockRig.FiremanGlassValves).Select(valve =>
             {
                 var control = graph.gameObject.AddComponent<ExternalControlDefinition>();
                 control.ID = valve.Id;

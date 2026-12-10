@@ -242,6 +242,24 @@ namespace RealisticFiring.Shed
 
         // The connection where its engine is seated, or its guess. Returns a
         // line for the log.
+        // How far the S282's blower connection is raised over its second air pump, m, and turned down at most, degrees.
+        private const float OverSecondPump = 0.45f;
+        private const float OverSecondPumpDown = 20f;
+
+        /// <summary>
+        /// Seats <paramref name="car"/>'s blower connection again, as an upgrade that moves it came or went (the
+        /// S282's second air pump); not while a hose is in it. Returns a line for the log, or null.
+        /// </summary>
+        internal static string Reseat(TrainCar car)
+        {
+            var connection = ConnectionOf(car, false);
+            if (connection == null)
+                return null;
+            if (connection.Socket.IsPluggedIn)
+                return "its blower line connection stays where it is while the shed's hose is in it";
+            return Place(connection);
+        }
+
         private static string Place(Connection connection)
         {
             var livery = connection.Car.carLivery != null ? connection.Car.carLivery.id : "";
@@ -270,6 +288,13 @@ namespace RealisticFiring.Shed
             {
                 at = connection.Guessed;
                 how = water ? "guessed low on the firebox" : "guessed under the stack";
+            }
+            if (!water && livery == Visuals.S282SecondAirPump.Livery && Upgrades.Fittings.HasS282SecondAirPump(connection.Car))
+            {
+                var raised = at.y + OverSecondPump;
+                at = new Vector3(-Side(connection.Car, new Vector3(0f, raised, at.z), false), raised, at.z);
+                down = Mathf.Min(down, OverSecondPumpDown);
+                how += ", raised over the second air pump";
             }
             var side = at.x > 0f ? 1f : -1f;
             // Facing out of its side; turned down about the car's length and
@@ -465,6 +490,7 @@ namespace RealisticFiring.Shed
             var holder = new GameObject("RealisticFiring fitting (being built)");
             holder.SetActive(false);
             var copy = Object.Instantiate(cap.gameObject, holder.transform, false);
+            CopiedMaterials.Own(copy);
             copy.name = $"RealisticFiring {kind.Name} connection";
             var socket = copy.GetComponent<PlugSocket>();
             socket.connectionTag = kind.Tag;

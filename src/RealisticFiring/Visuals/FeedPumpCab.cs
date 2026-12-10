@@ -114,6 +114,66 @@ namespace RealisticFiring.Visuals
 #endif
             : (Spot?)null;
 
+        // Marks a pump built on the seat box beside the manifold, not on the backhead.
+        private const string SeatBoxMark = "on the seat box";
+        // Marks one there piped from the floor, no manifold panel behind it.
+        private const string FloorMark = "piped from the floor";
+
+        // As SeatedInCar(livery), but a cab laid out for two takes its own seat after the bench's.
+        private static Spot? SeatedInCar(TrainCar car, Transform interior) =>
+#if !PUBLIC_RELEASE
+            DevSpots.TryGetValue(car.carLivery.id, out var dev) && dev.ValveInCar.HasValue ? dev :
+#endif
+            SeatBoxSpot(car, interior) ?? SeatedInCar(car.carLivery.id);
+
+        private static Spot? SeatBoxSpot(TrainCar car, Transform interior) =>
+            S282TwoPersonCab.Applies(car) && LocomotiveProfiles.For(car.carLivery.id)?.Cab.FeedPumpSpotTwoPerson is Spot two
+                ? two : (Spot?)null;
+
+        // Whether the modeled manifold's panel closes the seat box's front in this cab. Without it (an oil
+        // burner, no stoker, or no model) the open front has nothing to carry the pump's pipes, so they run
+        // down into the cab floor instead.
+        private static bool SeatBoxPanelBuilt(Transform interior)
+        {
+            var manifold = interior != null ? interior.Find(StokerCab.RootName) : null;
+            return manifold != null && manifold.GetComponent<ManifoldTracer>() is ManifoldTracer built && built.TwoPerson
+                && manifold.Find("model") != null;
+        }
+
+        // The manifold's plate's front face along the pump frame's z, where its pipes end; null without the plate.
+        private static float? SeatBoxPlateDepth(Transform interior, Transform frame)
+        {
+            var manifold = interior != null ? interior.Find(StokerCab.RootName) : null;
+            if (manifold == null || !S282ManifoldModel.TryLoad(out var model) || !(model.PlateFront is float front))
+                return null;
+            return frame.InverseTransformPoint(manifold.TransformPoint(new Vector3(0f, 0f, front))).z;
+        }
+
+        // Whether the built pump stands where it should now: the cab's layout changed moves it.
+        private static bool InPlace(TrainCar car, Transform interior, Transform root)
+        {
+#if !PUBLIC_RELEASE
+            if (DevSpots.ContainsKey(car.carLivery.id))
+                return true;
+#endif
+            var onSeatBox = SeatBoxSpot(car, interior).HasValue;
+            // The manifold's panel can be built after the pump (or taken out): its pipes then go to the panel.
+            return (root.Find(SeatBoxMark) != null) == onSeatBox
+                && (!onSeatBox || (root.Find(FloorMark) != null) == !SeatBoxPanelBuilt(interior));
+        }
+
+        /// <summary>Rebuilds the pump's valve and gauge in <paramref name="car"/>'s cab where they are already built, as the cab's layout changes.</summary>
+        public static void Rebuild(TrainCar car, Transform interior)
+        {
+            var old = interior != null ? interior.Find(BackheadRoot) : null;
+            if (old == null)
+                return;
+            Object.DestroyImmediate(old.gameObject);
+            var result = AttachOnBackhead(car, interior, moved: true);
+            if (result != null)
+                Main.Mod.Logger.Log($"{car.LogName()}: {result}");
+        }
+
         /// <summary>Where a backhead pump valve and gauge stand for <paramref name="livery"/>: seated, or as last built.</summary>
         internal static Spot BackheadSpotFor(string livery) =>
             SeatedInCar(livery) ?? (BuiltOnBackhead.TryGetValue(livery, out var built) ? built : new Spot(Vector2.zero, BackheadGauge, Vector3.zero));
@@ -122,7 +182,7 @@ namespace RealisticFiring.Visuals
         /// Fits the pump in this cab and reports the result when it changes.
         /// The same car can load many copies of its cab.
         /// </summary>
-        public static string AttachOnBackhead(TrainCar car, Transform interior)
+        public static string AttachOnBackhead(TrainCar car, Transform interior, bool moved = false)
         {
             // The interior where the car is, before anything is read from it (CabRay).
             CabRay.Settle(car);
@@ -142,7 +202,9 @@ namespace RealisticFiring.Visuals
             log.Note = note;
             log.InteriorId = interiorId;
             log.Built = built;
-            return lostInSameCab ? "the cab had lost its feed pump; " + note : note;
+            // Rebuilt on purpose (the cab's layout or the manifold changed), or found missing from a cab it was built in.
+            return moved ? "the feed pump's valve and gauge moved with the cab's layout: " + note
+                : lostInSameCab ? "the feed pump's valve and gauge were missing from the cab and are built again; " + note : note;
         }
 
         // A hand-fired cab with no stoker manifold carries the pump's valve
@@ -165,7 +227,8 @@ namespace RealisticFiring.Visuals
                 .Where(f => f.portId == rig.LeverPortId)
                 .OrderBy(Across)
                 .FirstOrDefault();
-            var seated = SeatedInCar(car.carLivery.id);
+            var seated = SeatedInCar(car, interior);
+            var onSeatBox = seated.HasValue && SeatBoxSpot(car, interior) is Spot box && box.Equals(seated.Value);
             if (lever == null && !seated.HasValue)
                 return "no injector lever in the cab to place the feed pump's valve by";
             if (!DV.Globals.G.Types.TryGetLivery(StokerCab.SourceLivery, out var source) || source.interiorPrefab == null)
@@ -186,8 +249,17 @@ namespace RealisticFiring.Visuals
             frame.SetParent(root.transform, false);
             var cab = CabFrame.Of(car);
             frame.SetPositionAndRotation(cab.TransformPoint(spot.ValveInCar.Value), Quaternion.LookRotation(cab.forward, cab.up));
+            var toFloor = onSeatBox && !SeatBoxPanelBuilt(interior);
+            var plateDepth = onSeatBox && !toFloor ? SeatBoxPlateDepth(interior, frame) : null;
+            var cabMaterial = toFloor ? interior.Find(S282OilCab.InteriorMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial : null;
             var built = BuildInManifold(car, flow, frame, source.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, null, spot,
-                lever != null ? $"by the injector lever '{lever.name}'" : "on the backhead");
+                toFloor ? "on the seat box, piped up from the floor"
+                : onSeatBox ? "on the seat box beside the stoker manifold" : lever != null ? $"by the injector lever '{lever.name}'" : "on the backhead",
+                toFloor, cabMaterial, plateDepth);
+            if (onSeatBox)
+                new GameObject(SeatBoxMark).transform.SetParent(root.transform, false);
+            if (toFloor)
+                new GameObject(FloorMark).transform.SetParent(root.transform, false);
             root.SetActive(true);
             built.Gauge?.WriteScales();
             var at = spot.ValveInCar.Value;
@@ -257,6 +329,11 @@ namespace RealisticFiring.Visuals
                     Main.Mod.Logger.Log($"{car.ID}: the feed pump is no longer fitted; its valve and gauge are taken out of the cab");
                     continue;
                 }
+                if (root != null && rig.Pump != null && !InPlace(car, interior, root))
+                {
+                    Rebuild(car, interior);
+                    continue;
+                }
                 if (root != null || rig.Pump == null)
                     continue;
                 var result = AttachOnBackhead(car, interior);
@@ -313,6 +390,10 @@ namespace RealisticFiring.Visuals
 
         // Where a pipe ends with no surface found behind it, in the frame, m.
         private const float FallbackPanelDepth = 0.15f;
+        // Piped from the floor (the open seat box's front): where each run turns down, the gauge line's
+        // behind the valve's so the two pass clear of each other.
+        private const float ValveRunBack = 0.075f;
+        private const float GaugeRunBack = 0.11f;
 
         // The cab label beside a lever is within this of it, m.
         private const float LabelReach = 0.45f;
@@ -337,7 +418,7 @@ namespace RealisticFiring.Visuals
         /// </summary>
         public static (string Note, StokerGauges.Built Gauge) BuildInManifold(TrainCar car, SimulationFlow flow, Transform frame, Transform cabPrefab,
             Transform sourceValve, Transform sourceControl, Transform sourceLabel, Transform plateFacing, Spot? at = null,
-            string where = "beside the manifold")
+            string where = "beside the manifold", bool toFloor = false, Material cabMaterial = null, float? plateDepth = null)
         {
             if (car == null || flow == null || !InjectorRig.TryGet(car, out var rig) || rig.Pump == null
                 || !FeedwaterFit.TryGet(car.carLivery.id, out var fit) || !flow.TryGetPort(FeedwaterFit.Valve.PortId, out var port))
@@ -363,10 +444,15 @@ namespace RealisticFiring.Visuals
             {
                 // The valve's body runs back into the boiler.
                 var control = StokerCab.PlaceWheel(sourceValve, frame, valvePoint, FeedwaterFit.Valve, port);
-                StokerCab.Pipe(frame, "body feed pump", new Vector3(valvePoint.x, valvePoint.y, BodyBack),
+                // Against a plate the body ends in it, not behind it.
+                var bodyBack = plateDepth is float plate ? Mathf.Min(BodyBack, plate + 0.003f) : BodyBack;
+                StokerCab.Pipe(frame, "body feed pump", new Vector3(valvePoint.x, valvePoint.y, bodyBack),
                     new Vector3(valvePoint.x, valvePoint.y, StokerCab.BodyFrontTo(control, frame, BodyFront)), BodyRadius);
-                notes.Add(StokerCab.PipeToBackhead(frame, car, new Vector2(valvePoint.x, valvePoint.y), BodyBack, BodyRadius, FlangeRadius,
-                    "feed pump valve", FallbackPanelDepth));
+                notes.Add(toFloor
+                    ? StokerCab.PipeToFloor(frame, car, new Vector2(valvePoint.x, valvePoint.y), BodyBack, ValveRunBack, BodyRadius, FlangeRadius,
+                        "feed pump valve", cabMaterial)
+                    : StokerCab.PipeToBackhead(frame, car, new Vector2(valvePoint.x, valvePoint.y), bodyBack, BodyRadius, FlangeRadius,
+                        "feed pump valve", FallbackPanelDepth, plateDepth));
                 control.GetComponent<HoverName>().Source = () => Hover(rig);
                 // Turned as the manifold's plates are, or, alone, as its own wheel.
                 var labelled = StokerCab.HangLabel(sourceControl, sourceLabel, plateFacing != null ? plateFacing : control, frame,
@@ -378,8 +464,11 @@ namespace RealisticFiring.Visuals
                 open ? 5f : 30f, open ? 1f : 5f, () => rig.PumpFlow.Gauge);
             notes.Add(open ? "a cold-pump gauge" : "a delivery gauge");
             // Its gauge line, from behind the gauge into the boiler.
-            notes.Add(StokerCab.PipeToBackhead(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), GaugeDepth - 0.005f, GaugeLineRadius,
-                GaugeLineFlange, "gauge line", FallbackPanelDepth));
+            notes.Add(toFloor
+                ? StokerCab.PipeToFloor(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), GaugeDepth - 0.005f, GaugeRunBack, GaugeLineRadius,
+                    GaugeLineFlange, "gauge line", cabMaterial)
+                : StokerCab.PipeToBackhead(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), GaugeDepth - 0.005f, GaugeLineRadius,
+                    GaugeLineFlange, "gauge line", FallbackPanelDepth, plateDepth));
             FeedPumpSounds.Attach(car, rig, fit.Type, frame);
             return ($"{rig.PumpName} feed pump: " + string.Join(", ", notes) + " " + where, gauge);
         }

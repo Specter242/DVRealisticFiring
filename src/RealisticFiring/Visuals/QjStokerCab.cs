@@ -166,6 +166,7 @@ namespace RealisticFiring.Visuals
                     {
                         var above = wheel.Seat == ControlSeat.Overhead;
                         var moved = Object.Instantiate(source.gameObject, above ? overhead : fittings, false).transform;
+                        CopiedMaterials.Own(moved.gameObject);
                         if (above) moved.localPosition = new Vector3(wheel.Overhead.x, wheel.Overhead.y, 0f);
                         else
                         {
@@ -177,6 +178,7 @@ namespace RealisticFiring.Visuals
                         var control = Bind(moved, wheel.Port, pump ? Sim.FeedwaterFit.Valve.PortId : wheel.Port, pump ? pumpPort : nativePort, pump, pump ? "Feed pump" : null);
                         if (pump) control.GetComponent<HoverName>().Source = () => FeedPumpCab.Hover(pumpRig);
                         var movedLabel = Object.Instantiate(nativeLabelSource.gameObject, moved, false).transform;
+                        CopiedMaterials.Own(movedLabel.gameObject);
                         movedLabel.localPosition = live.InverseTransformPoint(label.position);
                         movedLabel.localRotation = Quaternion.Inverse(live.rotation) * label.rotation;
                         if (pump)
@@ -189,6 +191,7 @@ namespace RealisticFiring.Visuals
                     var jet = Sim.StokerJetControls.Valves[wheel.Jet];
                     flow.TryGetPort(jet.PortId, out var jetPort);
                     var holder = Object.Instantiate(source.gameObject, root.transform, false).transform;
+                    CopiedMaterials.Own(holder.gameObject);
                     holder.name = jet.Id;
                     holder.SetPositionAndRotation(live.position, live.rotation);
                     StepAsJet(holder.GetComponentsInChildren<DV.CabControls.Spec.Rotary>(true).FirstOrDefault(), rightJet);
@@ -196,6 +199,7 @@ namespace RealisticFiring.Visuals
                     // Reuse the QJ's own plate, at its exact native seat.
                     // A stock S282 plate uses a different facing convention.
                     var jetLabel = Object.Instantiate(nativeLabelSource.gameObject, root.transform, false).transform;
+                    CopiedMaterials.Own(jetLabel.gameObject);
                     jetLabel.name = "label " + jet.Id;
                     jetLabel.SetPositionAndRotation(label.position, label.rotation);
                     RemoveLocalization(jetLabel);

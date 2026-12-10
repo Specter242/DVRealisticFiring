@@ -158,7 +158,7 @@ namespace RealisticFiring.AdapterCheck
             try
             {
                 instance.SetValue(null, PerLocoUpgradesChecks.Fake.Of("IMultiplayerAPI", Api));
-                harmony.Patch(AccessTools.Method(typeof(ClientMirror), nameof(ClientMirror.Apply), new[] { typeof(TrainCar), typeof(byte[]) }),
+                harmony.Patch(AccessTools.Method(typeof(ClientMirror), nameof(ClientMirror.Apply), new[] { typeof(TrainCar), typeof(byte[]), typeof(bool) }),
                     prefix: new HarmonyMethod(typeof(SnapshotOrderChecks), nameof(InsteadOfShowing)));
                 Multiplayer.DeletedCars.Install(owner, warnings.Add);
                 var deleting = Multiplayer.DeletedCars.Target();

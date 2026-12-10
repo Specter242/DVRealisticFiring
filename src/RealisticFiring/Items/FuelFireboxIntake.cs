@@ -132,6 +132,8 @@ namespace RealisticFiring.Items
 
         private const int SurveyColumns = 12, SurveyRows = 8;
 
+ internal const string FrameName = "RealisticFiring firehole frame";
+
         private const float FrameSide = 0.45f, FrameBelow = 0.5f, FrameAbove = 0.4f, FrameFrom = 0.005f, FrameThickness = 0.06f;
         private GameObject frame;
 
@@ -144,7 +146,7 @@ namespace RealisticFiring.Items
             var own = items != null ? items.GetComponentsInChildren<Collider>(true).FirstOrDefault(c => c != null && !c.isTrigger) : null;
             var layer = own != null ? own.gameObject.layer : LayerMask.NameToLayer("Train_Interior");
             if (layer < 0) return;
-            frame = new GameObject("RealisticFiring firehole frame") { layer = layer };
+            frame = new GameObject(FrameName) { layer = layer };
             // By the cab's frame: the car's is a frame ahead of the cab's while
             // it moves, and the plate stood off the backhead (CabFrame).
             var cab = Visuals.CabFrame.Of(Car);
@@ -287,7 +289,7 @@ namespace RealisticFiring.Items
         internal bool Place(StartingFuelItem item, GrateZone zone)
         {
             if (item == null || item.Consumed || !ready) return false;
-            if (Net.ItemsRemote)
+            if (item.Remote)
             {
                 // Let go just inside the hole, moving toward the zone aimed
                 // at; the host takes it as released through the door.
@@ -336,7 +338,7 @@ namespace RealisticFiring.Items
         internal static void Track(StartingFuelItem item)
         {
             var now = item.transform.position;
-            if (item.Consumed || Net.ItemsRemote || !item.isActiveAndEnabled)
+            if (item.Consumed || item.Remote || !item.isActiveAndEnabled)
             {
                 item.Previous = now; item.HavePrevious = true;
                 return;
@@ -364,7 +366,7 @@ namespace RealisticFiring.Items
 
  internal static void Strike(StartingFuelItem item)
         {
-            if (item == null || item.Consumed || Net.ItemsRemote || !item.isActiveAndEnabled) return;
+            if (item == null || item.Consumed || item.Remote || !item.isActiveAndEnabled) return;
             var body = item.Body;
             var centre = body != null ? body.worldCenterOfMass : item.transform.position;
             foreach (var intake in active)
@@ -487,7 +489,7 @@ namespace RealisticFiring.Items
             var lit = item.Kind == StartingFuelKind.Rag && item.Rag.Lit;
             // A guest's own piece (its Multiplayer shares no items): the host's fire takes it, and this game shows
             // it as the host's fire comes back.
-            if (Net.IsClient)
+            if (Net.Follows(Car))
             {
                 var action = item.Kind == StartingFuelKind.Wood ? FireAction.Wood : FireAction.Rag;
                 if (!Net.TrySend(Car, action, (int)zone, lit ? 1 : 0, oil)) return false;

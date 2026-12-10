@@ -36,6 +36,11 @@ namespace RealisticStackEffects
         };
         private readonly List<Vector4> shapeData = new List<Vector4>();
         private readonly List<Vector4> extraData = new List<Vector4>();
+        private readonly List<Vector4> sootShapeData = new List<Vector4>();
+        private readonly List<Vector4> sootExtraData = new List<Vector4>();
+        private float lastPuffAgeScale = 1f;
+        private Bounds tileBounds;
+        private bool hasTileBounds;
         // The puffs the rolling steam's flipbooks hold (0: not rolling steam).
         private int rollingPuffs;
         // The families its puffs come in: the steam's, then coal smoke's.
@@ -170,7 +175,7 @@ namespace RealisticStackEffects
             {
                 var renderer = system.GetComponent<ParticleSystemRenderer>();
                 // Development: hidden, to time what drawing the plume costs.
-                if (renderer != null)
+                if (renderer != null && !PlumeTileRenderer.Active)
                     renderer.enabled = Look.HidePlume <= 0f;
                 var material = renderer != null ? Own(renderer) : null;
                 if (material != null && material.HasProperty("_Fray"))

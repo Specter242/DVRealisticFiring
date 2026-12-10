@@ -468,6 +468,7 @@ namespace RealisticStackEffects
             foreach (var plume in All)
                 if (plume != null && plume.Active && plume.isActiveAndEnabled)
                     plume.SortAtStack(camera);
+            PlumeTileRenderer.SortForCamera(camera);
             PlumeOffscreen.SortForCamera(camera);
         }
 

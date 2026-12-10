@@ -173,6 +173,7 @@ namespace RealisticFiring.Visuals
             {
                 var source = f.Side < 0 && left != null ? left : right;
                 var cap = Object.Instantiate(source.gameObject, root, false).transform;
+                CopiedMaterials.Own(cap.gameObject);
                 cap.name = f.Side < 0 ? "fuel filler left" : "fuel filler right";
                 cap.localPosition = new Vector3(f.At[0], f.At[1], f.At[2]);
                 cap.localRotation = source.localRotation;

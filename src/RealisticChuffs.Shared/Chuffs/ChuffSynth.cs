@@ -163,7 +163,7 @@ namespace RealisticChuffs
                 voice.Open = 0f;
                 return;
             }
-            var turns = TurnsFor(engine, ChuffHost.IsClient);
+            var turns = TurnsFor(engine, ChuffHost.Follows(car));
             if (float.IsNaN(turns) || float.IsInfinity(turns))
                 turns = 0f;
             var crank = engine.crankRotationReadOut != null ? engine.crankRotationReadOut.Value : 0f;
@@ -231,7 +231,7 @@ namespace RealisticChuffs
         }
 
         // The pressure on the pistons, bar absolute, as the host works it out.
-        private float Chest() => ChuffHost.Current != null ? ChuffHost.Current.Chest(engine) : PortChest(engine, ChuffHost.IsClient);
+        private float Chest() => ChuffHost.Current != null ? ChuffHost.Current.Chest(car, engine) : PortChest(engine, ChuffHost.Follows(car));
 
         /// <summary>
         /// The pressure on the pistons from the engine's own steamChestPressureReadOut port, bar absolute: on a

@@ -221,6 +221,7 @@ namespace RealisticFiring.Visuals
             frame.gameObject.SetActive(false);
             frame.SetParent(root, false);
             var holder = Object.Instantiate(source.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             var control = holder.Find(stock.name);
             // Turned as the working wheel, and set where the dummy is drawn.
             holder.rotation = stock.parent.rotation;
@@ -333,6 +334,7 @@ namespace RealisticFiring.Visuals
                 waking.SetParent(root, false);
             }
             var holder = Object.Instantiate(source.Holder.gameObject, waking != null ? waking : root, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = valve.Id;
             var control = holder.Find(source.Control.name);
             holder.rotation = facing;
@@ -450,6 +452,7 @@ namespace RealisticFiring.Visuals
             frame.gameObject.SetActive(false);
             frame.SetParent(root, false);
             var holder = Object.Instantiate(source.Holder.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             holder.name = valve.Id;
             var control = holder.Find(source.Control.name);
 
@@ -645,6 +648,7 @@ namespace RealisticFiring.Visuals
             FeedPumpCab.Retext(plate, stockText);
             var source = PlateWithBacking(plate);
             var copy = Object.Instantiate(source.gameObject, root, true);
+            CopiedMaterials.Own(copy);
             copy.name = "label " + addedText;
             copy.transform.SetPositionAndRotation(at, turn * source.rotation);
             FeedPumpCab.Retext(copy.GetComponentInChildren<TextMeshPro>(true), addedText);

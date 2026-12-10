@@ -169,7 +169,7 @@ namespace RealisticFiring.Multiplayer
         {
             var api = MultiplayerAPI.Instance;
             // Unshared items (Multiplayer 0.1.16) have no common identity: an ID here is another player's other item.
-            if (!Net.InSession || Net.IsClient || api == null || Net.ItemsSharedCheck == null || !Net.ItemsSharedCheck()
+            if (!Net.InSession || Net.IsGuest || api == null || Net.ItemsSharedCheck == null || !Net.ItemsSharedCheck()
                 || tick % Math.Max(1u, api.TICK_RATE / 2) != 0) return;
             var seq = ++stateSeq;
             foreach (var item in StartingFuelItem.Live)

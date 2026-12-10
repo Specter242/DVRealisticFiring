@@ -155,6 +155,7 @@ namespace RealisticFiring.Sim
         internal static void BeginTick(ReciprocatingSteamEngine engine, float delta = 0)
         {
             if (!TryGet(engine, out var path)) { BleedSaturated(engine, delta); return; }
+            var follows = Net.Follows(SimCars.Of(engine));
             if ((engine.steamChestVolume != path.Model.Spec.ChestVolume || engine.throttleMaxFlow != path.Model.Spec.MaxFlow)
                 && engine.steamChestVolume > 0 && engine.throttleMaxFlow > 0
                 && !float.IsInfinity(engine.steamChestVolume) && !float.IsInfinity(engine.throttleMaxFlow))
@@ -173,14 +174,14 @@ namespace RealisticFiring.Sim
                     engine.steamChestPressureReadOut.Value = (float)path.Model.ChestPressure;
                     path.active = false; path.initialized = false;
                 }
-                if (path.parked && !Net.IsClient && engine.throttleControl.Value <= 0 && delta > 0 && Finite(delta))
+                if (path.parked && !follows && engine.throttleControl.Value <= 0 && delta > 0 && Finite(delta))
                 {
                     var share = Math.Exp(-delta / path.LeakTime());
                     path.parkedMass *= share; path.parkedHeat *= share;
                 }
                 return;
             }
-            if (Net.IsClient) { if (path.initialized) path.Show(); return; }
+            if (follows) { if (path.initialized) path.Show(); return; }
             if (!path.initialized)
             {
                 var temperature = EngineSuperheater.TryGet(engine, out var heater)
@@ -238,7 +239,7 @@ namespace RealisticFiring.Sim
 
         internal void AdvanceIdle(double seconds)
         {
-            if (Net.IsClient || !initialized || !Finite(seconds) || seconds < 0) return;
+            if (Net.Follows(SimCars.Of(engine)) || !initialized || !Finite(seconds) || seconds < 0) return;
             if (engine.throttleControl.Value > 0)
             {
                 wasClosed = false; closedSeconds = 0; closedPressure = 1;
@@ -287,9 +288,9 @@ namespace RealisticFiring.Sim
 
         internal static void AdvanceClosedCircuits(double seconds)
         {
-            if (!Finite(seconds) || seconds <= 0 || Net.IsClient) return;
+            if (!Finite(seconds) || seconds <= 0) return;
             foreach (var car in AllCars())
-                if (TryGet(car, out var path) && path.Active) { path.AdvanceIdle(seconds); path.Show(); }
+                if (!Net.Follows(car) && TryGet(car, out var path) && path.Active) { path.AdvanceIdle(seconds); path.Show(); }
             for (var i = SaturatedEngines.Count - 1; i >= 0; i--)
                 if (SaturatedEngines[i].TryGetTarget(out var engine)) BleedSaturated(engine, seconds);
                 else SaturatedEngines.RemoveAt(i);
@@ -304,7 +305,7 @@ namespace RealisticFiring.Sim
 
         private static void BleedSaturated(ReciprocatingSteamEngine engine, double seconds)
         {
-            if (!EngineCylinders.Works(engine) || Net.IsClient || engine.throttleControl.Value > 0
+            if (!EngineCylinders.Works(engine) || Net.Follows(SimCars.Of(engine)) || engine.throttleControl.Value > 0
                 || !(seconds > 0) || !Finite(seconds) || !Saturated.TryGetValue(engine, out var idle)) return;
             var pressure = engine.intakePressure.Value;
             var temperature = Finite(pressure) && pressure > 1.05 ? SteamCylinders.SaturationTemperature(pressure)
@@ -318,7 +319,7 @@ namespace RealisticFiring.Sim
         internal bool Step(float lossRate, int chuffs, float massPerChuff, float delta)
         {
             if (!EngineCylinders.Works(engine)) return false;
-            if (Net.IsClient) { if (initialized) Show(); return true; }
+            if (Net.Follows(SimCars.Of(engine))) { if (initialized) Show(); return true; }
             if (!active || !initialized) return false;
             if (!(delta > 0) || !Finite(delta)) return true;
             var source = engine.intakePressure.Value;
@@ -360,7 +361,7 @@ namespace RealisticFiring.Sim
         private void Show()
         {
             NativeMass(engine) = (float)Model.State.ChestMass;
-            if (Net.IsClient)
+            if (Net.Follows(SimCars.Of(engine)))
                 return;
             engine.steamChestPressureReadOut.Value = AdmissionPressure;
             engine.intakeFlowReadOut.Value = InletRate;

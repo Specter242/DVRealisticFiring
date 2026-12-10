@@ -212,6 +212,7 @@ namespace RealisticFiring.Visuals
         {
             if (port == null) throw new InvalidDataException("Missing existing injector valve port");
             var control = Object.Instantiate(source.gameObject, parent, false).transform;
+            CopiedMaterials.Own(control.gameObject);
             control.name = port.id;
             foreach (var input in control.GetComponents<MonoBehaviour>().Where(c =>
                 StokerCab.InputComponents.Contains(c.GetType().Name) || c.GetType().Name == "PercentageControlNames"
@@ -288,16 +289,19 @@ namespace RealisticFiring.Visuals
         private static void PrepareCut(TrainCar car, Transform interior, S282InjectorData.Mask mask, S282InjectorLifetime lifetime)
         {
             var filter = interior.Find(mask.Path)?.GetComponent<MeshFilter>();
-            if (filter == null || filter.sharedMesh == null || filter.sharedMesh.name != mask.MeshName)
+            // Under the two-person cab's copy that carries the gauge's plumbing, the stock mesh (#215); the cab warps
+            // this cut again once it is in.
+            var stock = S282GaugePlumbing.Unwarped(filter != null ? filter.sharedMesh : null);
+            if (filter == null || stock == null || stock.name != mask.MeshName)
                 throw new InvalidDataException("Stock injector fitting mesh changed: " + mask.Path);
-            var readable = filter.sharedMesh.isReadable ? filter.sharedMesh : car.GetComponentsInChildren<MeshFilter>(true)
+            var readable = stock.isReadable ? stock : car.GetComponentsInChildren<MeshFilter>(true)
                 .Select(f => f.sharedMesh).FirstOrDefault(m => m != null && m.isReadable && m.name == mask.MeshName
                     && m.vertexCount == mask.VertexCount && InjectorModelMesh.GeometryHash(m) == mask.GeometryHash);
             if (readable == null || InjectorModelMesh.GeometryHash(readable) != mask.GeometryHash)
                 throw new InvalidDataException("Stock fitting geometry differs; keeping its original cab");
             var cut = InjectorModelMesh.Cut(readable, mask);
             lifetime.Meshes.Add(cut);
-            lifetime.Cuts.Add((filter, filter.sharedMesh, cut));
+            lifetime.Cuts.Add((filter, stock, cut));
         }
 
         private static Vector3 V(float[] v) => new Vector3(v[0], v[1], v[2]);

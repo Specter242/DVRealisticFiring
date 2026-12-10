@@ -27,6 +27,8 @@ namespace RealisticFiring.AdapterCheck
             (UpgradeId.ByPassValves, "byPassValves", "ByPassFromHost"),
             (UpgradeId.AutomaticFireDoor, "automaticFireDoor", "AutoFireDoorFromHost"),
             (UpgradeId.S282OilBurner, "s282OilBurner", "OilBurnerFromHost"),
+            (UpgradeId.S282TwoPersonCab, "s282TwoPerson", "TwoPersonCabFromHost"),
+            (UpgradeId.S282SecondAirPump, "s282SecondAirPump", "SecondAirPumpFromHost"),
         };
 
         internal static void Run(Action<bool, string> check)
@@ -127,6 +129,19 @@ namespace RealisticFiring.AdapterCheck
                 check(Fittings.EvaluateFitted(UpgradeId.S282OilBurner, settings, () => false, noneBought.Contains),
                     "Always fitted converts every S282, in sandbox too");
                 settings.S282OilBurner = UpgradeRule.BuyInCareer;
+
+                // The S282's second air pump is an improvement: sandbox has it, a career once bought, Never fitted none.
+                var pumpBought = new HashSet<UpgradeId> { UpgradeId.S282SecondAirPump };
+                check(Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => false, noneBought.Contains)
+                      && !Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => true, noneBought.Contains)
+                      && Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => true, pumpBought.Contains)
+                      && Fittings.CurrentRules(settings).S282SecondAirPump == Core.FittingRule.BuyInCareer,
+                    "the S282's second air pump under Buy in career is fitted in sandbox and once bought in a career");
+                settings.S282SecondAirPump = UpgradeRule.NeverFitted;
+                check(!Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => true, pumpBought.Contains)
+                      && Fittings.CurrentRules(settings).S282SecondAirPump == Core.FittingRule.NeverFitted,
+                    "Never fitted takes the S282's second air pump off, bought or not");
+                settings.S282SecondAirPump = UpgradeRule.BuyInCareer;
 
                 // InCareer is evaluated lazily: only in the BuyInCareer branch with no host override.
                 var careerCalls = 0;

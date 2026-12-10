@@ -231,9 +231,9 @@ namespace RealisticFiring.Sim
         public IEnumerable<(string Name, bool Fitted, float YieldLeft)> Hands =>
             AllHands.Select(h => (h.Name, h.Port != null, h.YieldLeft(clock)));
 
-        /// <summary>The controls the player has for now, and for how long yet, in s; on a multiplayer guest, the host's word (<see cref="MirrorHeld"/>).</summary>
+        /// <summary>The controls the player has for now, and for how long yet, in s; on a game following the loco, its simulator's word (<see cref="MirrorHeld"/>).</summary>
         public IReadOnlyList<(string Name, float Left)> Held =>
-            Net.IsClient
+            Net.Follows(Car)
                 ? mirroredHeld ?? new (string Name, float Left)[0]
                 : Hands.Where(h => h.YieldLeft > 0f).Select(h => (h.Name, h.YieldLeft)).ToArray();
 

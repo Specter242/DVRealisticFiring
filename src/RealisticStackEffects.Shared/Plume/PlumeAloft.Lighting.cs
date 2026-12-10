@@ -24,7 +24,7 @@ namespace RealisticStackEffects
         /// old is, 0 to 1: its age over the system's own lifetime, as the
         /// flipbook plays (then holds its last frame).
         /// </summary>
-        public float FlipbookAt(float age) => nominalLife > 0f ? Mathf.Clamp01(age / nominalLife) : 1f;
+        public float FlipbookAt(float age) => invNominalLife > 0f ? Mathf.Clamp01(age * invNominalLife) : 1f;
 
         /// <summary>
         /// Which of the wisp flipbook's eight wisps (its rows) a particle is, 0
@@ -91,17 +91,9 @@ namespace RealisticStackEffects
             var puff = 0f;
             if (air.Puffs > 0)
             {
-                // Each its own puff, mirrored or not, from its own place in
-                // the loop; fast off the jet, slowing as its eddies spend.
-                // The steam's round puffs, or coal smoke's ragged ones for a
-                // share of the smoky (by its smoke as it left, so it keeps them).
-                var each = Mathf.Max(1, air.Puffs / Mathf.Max(1, air.PuffFamilies));
-                var asSmoke = DrawnAsSmoke(record);
-                puff = (asSmoke ? each : 0) + Mathf.Min(each - 1, Mathf.Floor(record.Puff * each)) + (record.Mirrored ? 0.5f : 0f);
-                // Each at its own pace, so puffs of an age do not turn together,
-                // boosted while chuff surge waves churn through the parcel. Coal
-                // smoke's ragged flipbook advects less per loop than steam's
-                // lobes, so drive it faster to match the white steam's churn.
+                EnsurePuffCache(record);
+                var asSmoke = record.CachedAsSmoke;
+                puff = record.CachedPuffValue;
                 var smokeRoll = asSmoke ? 1.75f : 1f;
                 roll = record.RollFrom + (Rolled(age, air.RollRate, air.RollSlows) * record.RollPace + record.Parcel.SurgeRoll) * smokeRoll;
             }
@@ -113,9 +105,15 @@ namespace RealisticStackEffects
                 var shape = record.Shape;
                 if (air.HasEye && shape.w > 0f)
                 {
-                    var toEye = (air.Eye - position).normalized;
-                    var facing = Vector3.Dot(new Vector3(shape.x, shape.y, shape.z), toEye);
-                    shade = shape.w * Mathf.Sqrt(Mathf.Max(0f, 1f - facing * facing));
+                    var dx = air.Eye.x - position.x;
+                    var dy = air.Eye.y - position.y;
+                    var dz = air.Eye.z - position.z;
+                    var distSq = dx * dx + dy * dy + dz * dz;
+                    if (distSq > 1e-10f)
+                    {
+                        var dot = shape.x * dx + shape.y * dy + shape.z * dz;
+                        shade = shape.w * Mathf.Sqrt(Mathf.Max(0f, 1f - (dot * dot) / distSq));
+                    }
                 }
                 if (air.Bore > 0f)
                     shade *= SmoothRange(0.3f * air.Bore, 1.5f * air.Bore, record.Height);
@@ -128,9 +126,23 @@ namespace RealisticStackEffects
         /// smoke's puffs rather than the steam's: a share of the smoky, by
         /// its smoke as it left, so it keeps them (PlumeLook.Churn).
         /// </summary>
-        private bool DrawnAsSmoke(Record record) =>
-            air.Puffs > 0 && air.PuffFamilies > 1 && record.Sooty < air.Churn * Mathf.SmoothStep(0f, 1f,
+        private void EnsurePuffCache(Record record)
+        {
+            if (record.PuffCacheVersion == puffCacheVersion)
+                return;
+            var asSmoke = air.Puffs > 0 && air.PuffFamilies > 1 && record.Sooty < air.Churn * Mathf.SmoothStep(0f, 1f,
                 Mathf.InverseLerp(air.ChurnFrom, air.ChurnTo, record.Smokiness));
+            var each = Mathf.Max(1, air.Puffs / Mathf.Max(1, air.PuffFamilies));
+            record.CachedAsSmoke = asSmoke;
+            record.CachedPuffValue = (asSmoke ? each : 0) + Mathf.Min(each - 1, Mathf.Floor(record.Puff * each)) + (record.Mirrored ? 0.5f : 0f);
+            record.PuffCacheVersion = puffCacheVersion;
+        }
+
+        private bool DrawnAsSmoke(Record record)
+        {
+            EnsurePuffCache(record);
+            return record.CachedAsSmoke;
+        }
 
         /// <summary>
         /// A particle's quad, × its size: coal smoke's puffs show less of

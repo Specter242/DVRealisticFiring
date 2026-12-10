@@ -16,9 +16,11 @@ namespace RealisticFiring.Patches
     {
         private static bool Prefix(FireboxSimController __instance, float coalMass)
         {
-            if (!Net.IsClient || !(coalMass > 0f))
+            if (!(coalMass > 0f))
                 return true;
             var car = TrainCar.Resolve(__instance.gameObject);
+            if (!Net.Follows(car))
+                return true;
             var multiplier = __instance.coalConsumptionMultiplier > 0f ? __instance.coalConsumptionMultiplier : 1f;
             if (FireboxRegistry.TryGet(car, out var firebox))
             {

@@ -37,6 +37,10 @@ namespace RealisticFiring.Upgrades
         private static readonly Dictionary<TrainCar, (LiveConversionVerdict Verdict, string Why)> Last = new Dictionary<TrainCar, (LiveConversionVerdict, string)>();
         private static readonly HashSet<string> Failed = new HashSet<string>();
 
+        // Engines already rebuilt for parts they were built without, by GUID: not again this session, whatever
+        // they came out as, so a part that can't be built on one never has it rebuilt over and over.
+        private static readonly HashSet<string> Refitted = new HashSet<string>();
+
         // The game's private members it is rebuilt with; bound once, checked at load (GameMembers).
         private static class Game
         {
@@ -72,10 +76,12 @@ namespace RealisticFiring.Upgrades
         /// <summary>Looks at the loaded S282s once a second and rebuilds one that is due and safe.</summary>
         internal static void Tick()
         {
-            if (broken || Main.Session == null || !Main.Session.S282OilBurner || !Main.Session.RealisticOilBurners
-                || Time.unscaledTime < nextLook || !AStartGameData.carsAndJobsLoadingFinished || PlayerManager.PlayerTransform == null)
+            if (broken || Main.Session == null || Time.unscaledTime < nextLook || !AStartGameData.carsAndJobsLoadingFinished || PlayerManager.PlayerTransform == null)
                 return;
             nextLook = Time.unscaledTime + LookInterval;
+            // In another game's world its engines are the host's: none is due here, nor told of (#204).
+            if (Net.InHostsWorld)
+                return;
             var spawner = CarSpawner.Instance;
             if (spawner == null || spawner.AllLocos == null || spawner.PoolSetupInProgress)
                 return;
@@ -86,21 +92,27 @@ namespace RealisticFiring.Upgrades
             }
             foreach (var car in spawner.AllLocos.ToList())
             {
-                if (car == null || car.carLivery == null || car.carLivery.id != S282OilConversion.Livery || !S282OilConversion.Pending(car))
+                if (car == null || car.carLivery == null || car.carLivery.id != S282OilConversion.Livery)
                     continue;
-                var toOil = S282OilConversion.ConvertedNow(car);
+                // Converted to oil or back since it was built, or now fitted with a part it was built without.
+                var converting = S282OilConversion.Pending(car);
+                var refit = converting ? null : MissingParts(car);
+                var id = car.ID;
+                var key = Fittings.CarGuidOf(car) ?? id;
+                if (!converting && (refit == null || Refitted.Contains(key)))
+                    continue;
+                var toOil = converting ? S282OilConversion.ConvertedNow(car) : S282OilConversion.IsOil(car);
+                var comesOut = converting ? (toOil ? "burning oil" : "burning coal again") : $"with its {refit} fitted";
                 var verdict = Judge(car, out var why);
                 var changed = !Last.TryGetValue(car, out var last) || last.Verdict != verdict || last.Why != why;
                 Last[car] = (verdict, why);
                 if (changed)
-                    Main.Mod.Logger.Log($"{car.ID}: due {(toOil ? "to burn oil" : "back to coal")}: {(verdict == LiveConversionVerdict.Now ? "rebuilding it where it stands" : $"{verdict} ({why})")}");
+                    Main.Mod.Logger.Log($"{car.ID}: due {(converting ? (toOil ? "to burn oil" : "back to coal") : $"its {refit}")}: {(verdict == LiveConversionVerdict.Now ? "rebuilding it where it stands" : $"{verdict} ({why})")}");
                 if (verdict != LiveConversionVerdict.Now)
                 {
-                    Tell(car, toOil, verdict, why);
+                    Tell(car, comesOut, verdict, why);
                     continue;
                 }
-                var id = car.ID;
-                var key = Fittings.CarGuidOf(car) ?? id;
                 var noticed = Noticed(car);
                 TrainCar rebuilt = null;
                 try
@@ -121,16 +133,46 @@ namespace RealisticFiring.Upgrades
                 {
                     Failed.Add(key);
                     if (noticed)
-                        FireController.Announce($"{id} couldn't come out of the shops here: it comes out burning {(toOil ? "oil" : "coal again")} when the game next loads.");
+                        FireController.Announce($"{id} couldn't come out of the shops here: it comes out {comesOut} when the game next loads.");
                     return;
+                }
+                if (!converting)
+                {
+                    Refitted.Add(key);
+                    var still = MissingParts(rebuilt);
+                    if (still != null)
+                        Main.Mod.Logger.Warning($"{id}: rebuilt, but still built without its {still}; it isn't rebuilt for it again this session");
                 }
                 Told[rebuilt] = (LiveConversionVerdict.Now, null, Time.unscaledTime);
                 Last[rebuilt] = (LiveConversionVerdict.Now, null);
                 if (noticed)
-                    FireController.Announce(LiveConversion.Notice(id, toOil, LiveConversionVerdict.Now, null));
+                    FireController.Announce(LiveConversion.Notice(id, comesOut, LiveConversionVerdict.Now, null));
                 // One engine a look: the next waits a second.
                 return;
             }
+        }
+
+        /// <summary>
+        /// The S282 retrofits <paramref name="car"/> is fitted with now but was built without, as "stoker and
+        /// booster"; null when none. Each is built in only while the session builds it (<see cref="Main.FollowS282Retrofits"/>).
+        /// </summary>
+        internal static string MissingParts(TrainCar car)
+        {
+            var session = Main.Session;
+            var order = car != null ? car.SimController?.connectionsDefinition?.executionOrder : null;
+            if (session == null || order == null || car.carLivery == null || car.carLivery.id != S282OilConversion.Livery)
+                return null;
+            bool Built(string id) => order.Any(d => d != null && d.ID == id);
+            var missing = new List<string>();
+            // A coal engine's: an oil burner has no stoker.
+            if (session.RetrofitS282Stoker && Main.ReplacementEnabled && !S282OilConversion.IsOil(car) && Fittings.HasStoker(car)
+                && !Built(StokerJetControls.StokerId))
+                missing.Add("stoker");
+            if (session.S282FeedPump && Main.RealisticInjectorsEnabled && Fittings.HasFeedPump(car) && !Built(FeedwaterFit.Valve.Id))
+                missing.Add("feed pump");
+            if (session.S282Booster && Fittings.HasBooster(car) && !Built(BoosterFit.BoosterId))
+                missing.Add("booster");
+            return missing.Count > 0 ? string.Join(" and ", missing) : null;
         }
 
         /// <summary>The kiosk's standing for <paramref name="car"/> while it is due: when it comes out, and why it waits.</summary>
@@ -160,7 +202,8 @@ namespace RealisticFiring.Upgrades
             }
             var facts = new LiveConversionFacts
             {
-                MultiplayerSession = Net.InSession || Net.IsClient,
+                MultiplayerSession = Net.InSession || Net.IsGuest,
+                HostsWorld = Net.InHostsWorld,
                 NoIdentity = string.IsNullOrEmpty(Fittings.CarGuidOf(car)) || string.IsNullOrEmpty(car.ID),
                 GadgetsFitted = HasGadgets(car),
                 InRestoration = LocoRestorationController.GetForTrainCar(car) != null,
@@ -212,7 +255,7 @@ namespace RealisticFiring.Upgrades
         }
 
         // Told for a new verdict, or a new reason a minute on (LiveConversion.Retell); engines far off and not the player's go untold.
-        private static void Tell(TrainCar car, bool toOil, LiveConversionVerdict verdict, string why)
+        private static void Tell(TrainCar car, string comesOut, LiveConversionVerdict verdict, string why)
         {
             var now = Time.unscaledTime;
             var told = Told.TryGetValue(car, out var last);
@@ -220,7 +263,7 @@ namespace RealisticFiring.Upgrades
                 return;
             Told[car] = (verdict, why, now);
             if (Noticed(car))
-                FireController.Announce(LiveConversion.Notice(car.ID, toOil, verdict, why));
+                FireController.Announce(LiveConversion.Notice(car.ID, comesOut, verdict, why));
         }
 
         private static bool Noticed(TrainCar car)
@@ -264,6 +307,10 @@ namespace RealisticFiring.Upgrades
         /// </summary>
         private static TrainCar Rebuild(TrainCar car, bool toOil)
         {
+            // Never another game's engine, whatever asks (#204): it is deleted and spawned again only where its
+            // world is this game's own.
+            if (Net.InSession || Net.InHostsWorld)
+                throw new InvalidOperationException("it is in a multiplayer session's world: only its own game rebuilds it");
             var spawner = CarSpawner.Instance;
             var tracks = SingletonBehaviour<RailTrackRegistryBase>.Instance.OrderedRailtracks;
             // Bound before anything changes, so a missing member stops it here.
@@ -277,7 +324,8 @@ namespace RealisticFiring.Upgrades
             var data = CarsSaveManager.GetCarSaveData(car, tracks);
             if (data.GetInt("bog1TrackChildInd") is int b1 && b1 < 0 || data.GetInt("bog2TrackChildInd") is int b2 && b2 < 0)
                 throw new InvalidOperationException("its bogies' tracks aren't known to the game's save");
-            if (!toOil)
+            // Back to coal from oil: the oil fire goes out with it. A coal engine rebuilt for a part keeps its fire.
+            if (!toOil && S282OilConversion.IsOil(car))
                 PutFireOut(car, data);
 
             var front = Snapshot(car.frontCoupler);

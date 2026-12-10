@@ -52,6 +52,10 @@ namespace RealisticFiringFX
         public const string PlumeCompositeMaterialName = "PlumeComposite";
         private const string PlumeDepthShaderName = "RealisticFiring/PlumeDepth";
         public const string PlumeDepthMaterialName = "PlumeDepth";
+        private const string PlumeTileCompositeShaderName = "RealisticFiring/PlumeTileComposite";
+        public const string PlumeTileCompositeMaterialName = "PlumeTileComposite";
+        private const string PlumeTileComputePath = Root + "/Shaders/PlumeTile.compute";
+        private const string PlumeHullPath = TexturesDir + "/plume_hull.bytes";
 
         [MenuItem("Realistic Firing/Build plume bundle")]
         public static void BuildFromMenu() => Build("Build/AssetBundles");
@@ -180,6 +184,16 @@ namespace RealisticFiringFX
             var composite = new Material(FindShader(PlumeCompositeShaderName)) { name = PlumeCompositeMaterialName };
             SaveMaterial(composite);
             AssetImporter.GetAtPath($"{MaterialsDir}/{PlumeCompositeMaterialName}.mat").SetAssetBundleNameAndVariant(BundleName, "");
+
+            // Front-to-back tiled compute renderer for rolling six-way smoke.
+            var tileComposite = new Material(FindShader(PlumeTileCompositeShaderName)) { name = PlumeTileCompositeMaterialName };
+            SaveMaterial(tileComposite);
+            AssetImporter.GetAtPath($"{MaterialsDir}/{PlumeTileCompositeMaterialName}.mat").SetAssetBundleNameAndVariant(BundleName, "");
+            var tileComputeImporter = AssetImporter.GetAtPath(PlumeTileComputePath)
+                                      ?? throw new FileNotFoundException($"Missing compute shader {PlumeTileComputePath}");
+            tileComputeImporter.SetAssetBundleNameAndVariant(BundleName, "");
+            BuildPlumeHullLut();
+            AssetImporter.GetAtPath(PlumeHullPath).SetAssetBundleNameAndVariant(BundleName, "");
             foreach (var icon in new[] { "fire_iron_icon.png", "fire_iron_icon_dropped.png" })
                 ImportIcon(icon).SetAssetBundleNameAndVariant(BundleName, "");
 
@@ -219,6 +233,9 @@ namespace RealisticFiringFX
                     PrefabPath,
                     $"{MaterialsDir}/{PlumeCompositeMaterialName}.mat",
                     $"{MaterialsDir}/{PlumeDepthMaterialName}.mat",
+                    $"{MaterialsDir}/{PlumeTileCompositeMaterialName}.mat",
+                    PlumeTileComputePath,
+                    PlumeHullPath,
                 },
             };
             var manifest = BuildPipeline.BuildAssetBundles(own, new[] { build },
@@ -228,6 +245,90 @@ namespace RealisticFiringFX
                 throw new InvalidOperationException("Stack effects bundle build failed; see the editor log");
             File.Copy(Path.Combine(own, StackBundleName), Path.Combine(output, StackBundleName), true);
             Debug.Log($"Realistic Firing FX: built '{StackBundleName}' into {Path.GetFullPath(output)}");
+        }
+
+        private static void BuildPlumeHullLut()
+        {
+            const int puffCols = 16, puffRows = 32, wispCols = 8, wispRows = 8;
+            const int totalFrames = puffCols * puffRows + wispCols * wispRows; // 512 + 64 = 576
+            var floats = new float[totalFrames * 8];
+            ComputeAtlasHulls($"{TexturesDir}/smoke_puffs_b.png", puffCols, puffRows, 0.04f, floats, 0);
+            ComputeAtlasHulls($"{TexturesDir}/smoke_wisp_baked.png", wispCols, wispRows, 0.005f, floats, puffCols * puffRows * 8);
+            var bytes = new byte[floats.Length * sizeof(float)];
+            Buffer.BlockCopy(floats, 0, bytes, 0, bytes.Length);
+            File.WriteAllBytes(PlumeHullPath, bytes);
+            AssetDatabase.ImportAsset(PlumeHullPath);
+        }
+
+        private static void ComputeAtlasHulls(string path, int cols, int rows, float alphaFloor, float[] dst, int offset)
+        {
+            var raw = File.ReadAllBytes(path);
+            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+            try
+            {
+                if (!tex.LoadImage(raw))
+                    throw new InvalidOperationException($"Could not decode {path} for plume hull LUT");
+                var pixels = tex.GetPixels32();
+                var w = tex.width;
+                var h = tex.height;
+                var cw = w / cols;
+                var ch = h / rows;
+                var threshold = (byte)Mathf.Clamp(Mathf.FloorToInt(alphaFloor * 255f), 1, 254);
+                var pad = 4f / Mathf.Min(cw, ch); // 2 texels in [-1, 1] space for bilinear/mip safety
+                var padDiag = pad * 1.41421356f;
+                for (var cy = 0; cy < rows; cy++)
+                for (var cx = 0; cx < cols; cx++)
+                {
+                    var yBottom = (rows - 1 - cy) * ch;
+                    var xLeft = cx * cw;
+                    float minX = 1f, maxX = -1f, minY = 1f, maxY = -1f;
+                    float minD1 = 2f, maxD1 = -2f, minD2 = 2f, maxD2 = -2f;
+                    var any = false;
+                    for (var py = 0; py < ch; py++)
+                    {
+                        var rowStart = (yBottom + py) * w + xLeft;
+                        var ly = ((py + 0.5f) / ch - 0.5f) * 2f;
+                        for (var px = 0; px < cw; px++)
+                        {
+                            if (pixels[rowStart + px].a <= threshold)
+                                continue;
+                            var lx = ((px + 0.5f) / cw - 0.5f) * 2f;
+                            any = true;
+                            if (lx < minX) minX = lx;
+                            if (lx > maxX) maxX = lx;
+                            if (ly < minY) minY = ly;
+                            if (ly > maxY) maxY = ly;
+                            var d1 = lx + ly;
+                            var d2 = lx - ly;
+                            if (d1 < minD1) minD1 = d1;
+                            if (d1 > maxD1) maxD1 = d1;
+                            if (d2 < minD2) minD2 = d2;
+                            if (d2 > maxD2) maxD2 = d2;
+                        }
+                    }
+                    var idx = offset + (cy * cols + cx) * 8;
+                    if (!any)
+                    {
+                        dst[idx + 0] = 1f; dst[idx + 1] = -1f; dst[idx + 2] = 1f; dst[idx + 3] = -1f;
+                        dst[idx + 4] = 2f; dst[idx + 5] = -2f; dst[idx + 6] = 2f; dst[idx + 7] = -2f;
+                    }
+                    else
+                    {
+                        dst[idx + 0] = Mathf.Max(-1f, minX - pad);
+                        dst[idx + 1] = Mathf.Min(1f, maxX + pad);
+                        dst[idx + 2] = Mathf.Max(-1f, minY - pad);
+                        dst[idx + 3] = Mathf.Min(1f, maxY + pad);
+                        dst[idx + 4] = Mathf.Max(-2f, minD1 - padDiag);
+                        dst[idx + 5] = Mathf.Min(2f, maxD1 + padDiag);
+                        dst[idx + 6] = Mathf.Max(-2f, minD2 - padDiag);
+                        dst[idx + 7] = Mathf.Min(2f, maxD2 + padDiag);
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(tex);
+            }
         }
 
         private static Texture2D ImportFlipbook(string file, bool data = false)

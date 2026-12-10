@@ -123,6 +123,8 @@ namespace RealisticStackEffects.Core
     {
         private const double SteamDensity = 0.6;
         private const double AirDensity = 1.2;
+        private const double DensityRoot = 0.7071067811865475244; // Sqrt(SteamDensity / AirDensity)
+        private const double SizeFactor = 6.0 / (Math.PI * AirDensity);
         private const double AxisDecay = 6.2;
         private const double Entrainment = 0.32;
 
@@ -142,7 +144,7 @@ namespace RealisticStackEffects.Core
  public static float Gauge(float absolute) => float.IsNaN(absolute) ? 0f : Math.Max(0f, absolute - Atmosphere);
 
         /// <summary>A jet's width as the air sees it, m: <paramref name="bore"/> × the root of steam's density over the air's.</summary>
-        public static float EffectiveBore(float bore) => (float)(Math.Max(1e-4, bore) * Math.Sqrt(SteamDensity / AirDensity));
+        public static float EffectiveBore(float bore) => (float)(Math.Max(1e-4, bore) * DensityRoot);
 
         /// <summary>
         /// A jet's strength, m²/s: its speed on the axis × the distance
@@ -216,7 +218,7 @@ namespace RealisticStackEffects.Core
         /// ball of the mixture at the air's density.
         /// </summary>
         public static float Size(float mass, float dilution) =>
-            (float)Math.Pow(Math.Max(0f, mass) * (1.0 + Math.Max(0f, dilution)) * 6.0 / (Math.PI * AirDensity), 1.0 / 3.0);
+            (float)PlumeRise.Cbrt(Math.Max(0f, mass) * (1.0 + Math.Max(0f, dilution)) * SizeFactor);
 
         /// <summary>
         /// How opaque a parcel is seen through its middle, 0 to 1: its

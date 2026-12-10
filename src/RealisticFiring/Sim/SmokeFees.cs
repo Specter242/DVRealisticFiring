@@ -64,7 +64,7 @@ namespace RealisticFiring.Sim
 
         internal void Tick(float seconds, Port meter, TrainCar car, float soot, bool burning, bool lightingUp)
         {
-            if (Net.IsClient) return;
+            if (Net.Follows(car)) return;
             // The chimney is at the front; a tender entering town does not
             // place the engine's stack there. Cache classification by track.
             var track = car?.logicCar?.FrontBogieTrack?.ID;
@@ -99,7 +99,7 @@ namespace RealisticFiring.Sim
         internal SmokeNuisanceFlow Assess(float seconds, Port meter, SmokeDistrict place, float soot,
             bool burning, bool exempt, float unitPrice)
         {
-            if (Net.IsClient) return default;
+            if (Net.Follows(Fees?.Car)) return default;
             if (Heavy(place, soot, burning) && !exempt && (!PriceValid(unitPrice) || meter == null
                 || float.IsNaN(meter.Value) || float.IsInfinity(meter.Value))) return default;
             var before = Model.State;
@@ -117,14 +117,14 @@ namespace RealisticFiring.Sim
         private bool Bill(Port meter, double fee, float unitPrice) =>
             Fees != null && Fees.Route == PenaltyRoute.Kiosk
                 ? PriceValid(unitPrice) && Fees.AddUnits(PenaltyFee.TownSmoke, fee / unitPrice, meter)
-                : Apply(meter, fee, unitPrice);
+                : Apply(Fees?.Car, meter, fee, unitPrice);
 
         // Base-price dollars become the same resource units the stock
         // environmental ledger already uses. Its difficulty modifier,
         // ownership rules, save/reset path and payment remain in charge.
-        internal static bool Apply(Port meter, double fee, float unitPrice)
+        internal static bool Apply(TrainCar car, Port meter, double fee, float unitPrice)
         {
-            if (Net.IsClient || meter == null || !(fee > 0) || double.IsNaN(fee) || double.IsInfinity(fee)
+            if (Net.Follows(car) || meter == null || !(fee > 0) || double.IsNaN(fee) || double.IsInfinity(fee)
                 || !PriceValid(unitPrice) || float.IsNaN(meter.Value) || float.IsInfinity(meter.Value)) return false;
             var value = meter.Value + (float)(fee / unitPrice);
             if (float.IsInfinity(value) || !(value > meter.Value)) return false;

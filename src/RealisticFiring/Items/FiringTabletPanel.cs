@@ -334,7 +334,7 @@ namespace RealisticFiring.Items
             ordersHeading.gameObject.SetActive(orders && hasData);
             callsHeading.gameObject.SetActive(orders && hasData);
             firemanInfo.gameObject.SetActive(orders && hasData && card.Rows.Count == 0);
-            firemanInfo.text = Net.IsClient ? "Orders go to the host's fireman.\nLive readings are on the other tabs."
+            firemanInfo.text = Net.Follows(fireman != null ? fireman.Car : null) ? $"Orders go to the {Net.Simulator}'s fireman.\nLive readings are on the other tabs."
                 : "The fire and controls are yours.\nChoose an order to have the fireman take over.";
             for (var i = 0; i < orderPlates.Length; i++)
             {

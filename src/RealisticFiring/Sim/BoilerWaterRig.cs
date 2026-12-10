@@ -451,7 +451,7 @@ namespace RealisticFiring.Sim
                 Washout();
                 ChillIfCold();
                 Settle(vessel);
-                if (!Net.IsClient)
+                if (!Net.Follows(Car))
                     ThermalShock.ResetTransient();
             }
             if (vessel != null && vessel.mass > 0f)
@@ -466,7 +466,7 @@ namespace RealisticFiring.Sim
             else if (vessel != null)
             {
                 CoolEmpty(delta);
-                if (!Net.IsClient)
+                if (!Net.Follows(Car))
                 {
                     ThermalShock.ResetTransient();
                     TubeLeakRate = 0f;
@@ -508,7 +508,7 @@ namespace RealisticFiring.Sim
 
         private void StepThermalShock(float delta, WaterPressureVessel vessel)
         {
-            if (Net.IsClient || !(delta > 0f))
+            if (Net.Follows(Car) || !(delta > 0f))
                 return;
             var enabled = Main.Settings == null || Main.Settings.BoilerThermalShock;
             var directSteaming = InjectorRig.TryGet(boiler, out var injectors) && (injectors.Steaming || injectors.SteamedLastStep > 0f);
@@ -546,10 +546,9 @@ namespace RealisticFiring.Sim
 
         internal static void CoolEmptyBoilers(float seconds)
         {
-            if (Net.IsClient)
-                return;
             foreach (var rig in ByBoiler.Values)
-                rig.CoolEmpty(seconds);
+                if (!Net.Follows(rig.Car))
+                    rig.CoolEmpty(seconds);
         }
 
         // DV's damage-sensitivity difficulty modifier (1 on Standard, 0 with damage off).
@@ -593,7 +592,7 @@ namespace RealisticFiring.Sim
         // or given back, plus drifting hooked up. The host's sim charges it.
         private void ChargeWear(float delta)
         {
-            if (Net.IsClient)
+            if (Net.Follows(Car))
                 return;
             if (engine != null && Car != null && delta > 0f)
             {
@@ -646,7 +645,17 @@ namespace RealisticFiring.Sim
                 Lubrication = engine.lubricationNormalized.Value,
                 DriftHarm = drifting,
                 PrimingHarm = blow.TakePriming(),
-            });
+            }, MapWear.Pace);
+#if !PUBLIC_RELEASE
+            // Each whole percent more, what it came from (#230), to tune it by: a developer's line, not a release's.
+            if (blow.Model.Wear >= blow.ReportedWear + 0.01f)
+            {
+                blow.ReportedWear = blow.Model.Wear;
+                if (Main.Mod != null)
+                    Main.Mod.Logger.Log($"{(Car != null ? Car.ID : "an engine")}: rings and valves {blow.Model.Wear * 100f:F0}% worn (map pace {MapWear.Pace:F2}); "
+                                    + $"since load: {blow.Model.Tally.Line()}");
+            }
+#endif
         }
 
         // A boiler made or loaded anew: its steel at its water's temperature, no steam in the water yet.
@@ -741,7 +750,7 @@ namespace RealisticFiring.Sim
             if (damage == null && Car != null)
                 damage = Car.GetComponent<DamageController>();
             var train = damage != null ? damage.mechanicalPT : null;
-            if (train != null && !Net.IsClient)
+            if (train != null && !Net.Follows(Car))
             {
                 var refund = Mathf.Max(0f, thermalShockWear) + Mathf.Max(0f, superheaterWear) + Mathf.Max(0f, blowWear);
                 if (refund >= LeastWear)
@@ -895,8 +904,8 @@ namespace RealisticFiring.Sim
                     Work = maxFlow > 0f ? Mathf.Clamp01(boiler.steamConsumption.Value / maxFlow) : 0f,
                     Pressure = vessel != null ? vessel.pressure : 1f,
                     Boiling = vessel != null && vessel.mass > 0f && !BelowBoilingNow,
-                    BottomCock = TryCocks.Opening(TryCockRig.GlassBottom),
-                    TopCock = TryCocks.Opening(TryCockRig.GlassTop),
+                    BottomCock = TryCocks.GlassCockOpening(bottom: true),
+                    TopCock = TryCocks.GlassCockOpening(bottom: false),
                 });
                 // Write the standing glass column (with choking lag/sticking) to the
                 // stock port without leaking transient blow-through drawdown; GlassBlow
@@ -924,15 +933,48 @@ namespace RealisticFiring.Sim
                 soot = coal.Model.SootDensity;
                 flow = coal.Model.CombustionRateNormalized;
             }
-            Fouling.Step(delta, new BoilerFoulingInputs
+            var inputs = new BoilerFoulingInputs
             {
                 Boiled = BelowBoilingNow || !(latent > 0f) ? 0f : Mathf.Max(0f, boiler.heat.Value) * delta / latent,
                 FeedSolids = Main.Settings.BoilerWaterImpurities ? Water.ScalingConcentration : 0f,
                 HeatingSurface = HeatingSurface,
                 Soot = soot,
                 GasFlow = flow,
-            });
+            };
+            Fouling.Step(delta, inputs);
+#if !PUBLIC_RELEASE
+            NoteFouling(delta, inputs);
+#endif
         }
+
+#if !PUBLIC_RELEASE
+        private const float FoulingLogEvery = 900f;
+        private float foulingTime, foulingBoiled, foulingSoot, foulingFlow, foulingSolids;
+
+        private void NoteFouling(float delta, BoilerFoulingInputs inputs)
+        {
+            if (!(inputs.Boiled > 0f))
+                return;
+            foulingTime += delta;
+            foulingBoiled += inputs.Boiled;
+            foulingSoot += inputs.Soot * delta;
+            foulingFlow += inputs.GasFlow * delta;
+            foulingSolids += inputs.FeedSolids * delta;
+            if (foulingTime < FoulingLogEvery)
+                return;
+            if (Main.Mod == null)
+            {
+                foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingSolids = 0f;
+                return;
+            }
+            var scaleMm = HeatingSurface > 0f ? Fouling.ScaleMass / (BoilerFouling.ScaleDensity * HeatingSurface) * 1000f : 0f;
+            Main.Mod.Logger.Log($"{(Car != null ? Car.ID : "a boiler")}: tubes over {foulingTime / 60f:F0} min steaming: boiled {foulingBoiled:F0} kg at "
+                                + $"{foulingSolids / foulingTime:F0} ppm, fire's soot {foulingSoot / foulingTime:F2}, gas flow {foulingFlow / foulingTime:F2}; "
+                                + $"now soot {Fouling.SootLoss * 100f:F2}% of the heat, scale {Fouling.ScaleMass:F2} kg ({scaleMm:F4} mm) "
+                                + $"{BoilerFouling.ScaleLossOf(Fouling.ScaleMass, HeatingSurface) * 100f:F2}% of the heat");
+            foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingSolids = 0f;
+        }
+#endif
 
         // The steam in the water: what the fire boils in it, less what the
         // feed condenses, and the pressure's fall or rise.

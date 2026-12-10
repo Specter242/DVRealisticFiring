@@ -29,6 +29,69 @@ public class UpgradeLedgerTests
     }
 
     [Fact]
+    public void TwoPersonCabIsAnS282AlternativeBoughtAndTakenBackOnItsOwn()
+    {
+        var ledger = new UpgradeLedger();
+        Assert.Equal(1 << 10, (int)UpgradeMask.S282TwoPersonCab);
+        Assert.Equal("s282TwoPerson", UpgradeKeys.S282TwoPersonCab);
+        Assert.Contains((UpgradeMask.S282TwoPersonCab, "s282TwoPerson"), UpgradeKeys.All);
+        Assert.True(UpgradeKeys.Allows("LocoS282A", UpgradeMask.S282TwoPersonCab));
+        Assert.False(UpgradeKeys.Allows("LocoS060", UpgradeMask.S282TwoPersonCab));
+        // Sandbox keeps the cab as it came; a career fits it once bought, and only on the engine bought for.
+        Assert.False(ledger.IsFitted(UpgradeMask.S282TwoPersonCab, UpgradeRulesSet.Default, UpgradeScope.FleetWide, inCareer: false, LocoA));
+        Assert.True(ledger.Buy(UpgradeMask.S282TwoPersonCab | UpgradeMask.S282Stoker, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282TwoPersonCab, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282TwoPersonCab, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        // Taken back, the stoker bought with it stays.
+        Assert.True(ledger.CanRevert(UpgradeMask.S282TwoPersonCab, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.True(ledger.Revert(UpgradeMask.S282TwoPersonCab, UpgradeScope.PerLocomotive, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282TwoPersonCab, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282Stoker, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        // Always fitted lays out every S282 so, sandbox included.
+        var always = new UpgradeRulesSet(FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            s282TwoPersonCab: FittingRule.AlwaysFitted);
+        Assert.True(ledger.IsFitted(UpgradeMask.S282TwoPersonCab, always, UpgradeScope.FleetWide, inCareer: false, LocoB));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282OilBurner, always, UpgradeScope.FleetWide, inCareer: false, LocoB));
+    }
+
+    [Fact]
+    public void SecondAirPumpIsAnS282ImprovementBoughtPerLocomotiveAndCarriedInTheHostsMask()
+    {
+        var ledger = new UpgradeLedger();
+        Assert.Equal(1 << 11, (int)UpgradeMask.S282SecondAirPump);
+        Assert.Equal("s282SecondAirPump", UpgradeKeys.S282SecondAirPump);
+        Assert.Contains((UpgradeMask.S282SecondAirPump, "s282SecondAirPump"), UpgradeKeys.All);
+        Assert.Equal(UpgradeKeys.All.Length, UpgradeKeys.All.Select(e => e.Key).Distinct().Count());
+        Assert.True((UpgradeMask.All & UpgradeMask.S282SecondAirPump) != 0);
+        Assert.True(UpgradeKeys.Allows("LocoS282A", UpgradeMask.S282SecondAirPump));
+        Assert.False(UpgradeKeys.Allows("LocoS060", UpgradeMask.S282SecondAirPump));
+        // An improvement, not an alternative: sandbox has it, a career once bought, and it is not taken back.
+        Assert.Equal(UpgradeMask.None, UpgradeKeys.Alternatives & UpgradeMask.S282SecondAirPump);
+        Assert.True(ledger.IsFitted(UpgradeMask.S282SecondAirPump, UpgradeRulesSet.Default, UpgradeScope.FleetWide, inCareer: false, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282SecondAirPump, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.True(ledger.Buy(UpgradeMask.S282SecondAirPump, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsFitted(UpgradeMask.S282SecondAirPump, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282SecondAirPump, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282SecondAirPump, UpgradeRulesSet.Default, UpgradeScope.FleetWide, inCareer: true, LocoA));
+        Assert.False(ledger.CanRevert(UpgradeMask.S282SecondAirPump, FittingRule.BuyInCareer, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.False(ledger.Revert(UpgradeMask.S282SecondAirPump, UpgradeScope.PerLocomotive, LocoA));
+        // Never fitted takes it off the engine bought for; Always fitted puts it on every S282.
+        var never = new UpgradeRulesSet(FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            s282SecondAirPump: FittingRule.NeverFitted);
+        Assert.Equal(FittingRule.NeverFitted, never.RuleFor(UpgradeMask.S282SecondAirPump));
+        Assert.False(ledger.IsFitted(UpgradeMask.S282SecondAirPump, never, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        var always = new UpgradeRulesSet(FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
+            s282SecondAirPump: FittingRule.AlwaysFitted);
+        Assert.True(ledger.IsFitted(UpgradeMask.S282SecondAirPump, always, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        // Bit 11 survives the host's per-locomotive masks on the wire.
+        var sent = new[] { new HostLocomotive(Coal, UpgradeMask.S282SecondAirPump | UpgradeMask.S282TwoPersonCab, builtOil: false) };
+        Assert.Equal(sent, Read(Written(sent)));
+    }
+
+    [Fact]
     public void OilConversionIsAnAlternativeLeftOffInSandboxUntilBoughtOrAlwaysFitted()
     {
         var ledger = new UpgradeLedger();
@@ -41,7 +104,7 @@ public class UpgradeLedgerTests
             FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
             FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, s282OilBurner: FittingRule.AlwaysFitted);
         Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, always, UpgradeScope.FleetWide, inCareer: false, LocoB));
-        Assert.Equal(UpgradeMask.S282OilBurner, UpgradeKeys.Alternatives);
+        Assert.Equal(UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab, UpgradeKeys.Alternatives);
         Assert.True(UpgradeKeys.Allows("LocoS282A", UpgradeMask.S282OilBurner));
         Assert.False(UpgradeKeys.Allows("LocoS060", UpgradeMask.S282OilBurner));
     }
@@ -337,7 +400,7 @@ public class UpgradeLedgerTests
     public void LiveryEligibilityAndUpgradeCountsMatchStockEngines()
     {
         Assert.Equal(UpgradeMask.All, UpgradeKeys.AllowedForLivery("LocoS282A"));
-        Assert.Equal(10, UpgradeKeys.Count(UpgradeKeys.AllowedForLivery("LocoS282A")));
+        Assert.Equal(12, UpgradeKeys.Count(UpgradeKeys.AllowedForLivery("LocoS282A")));
 
         var s060 = UpgradeKeys.AllowedForLivery("LocoS060");
         Assert.Equal(6, UpgradeKeys.Count(s060));
@@ -347,7 +410,7 @@ public class UpgradeLedgerTests
         Assert.True((s060 & UpgradeMask.SniftingValves) != 0);
         Assert.True((s060 & UpgradeMask.DriftingValve) != 0);
         Assert.True((s060 & UpgradeMask.ByPassValves) != 0);
-        Assert.Equal(UpgradeMask.None, s060 & (UpgradeMask.S282Stoker | UpgradeMask.S282FeedPump | UpgradeMask.S282Booster));
+        Assert.Equal(UpgradeMask.None, s060 & (UpgradeMask.S282Stoker | UpgradeMask.S282FeedPump | UpgradeMask.S282Booster | UpgradeMask.S282SecondAirPump));
 
         Assert.Equal(UpgradeMask.None, UpgradeKeys.AllowedForLivery("LocoS282B"));
         Assert.Equal(UpgradeMask.None, UpgradeKeys.AllowedForLivery("Jk3A"));

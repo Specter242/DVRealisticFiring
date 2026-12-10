@@ -98,7 +98,7 @@ namespace RealisticFiring.Sim
         // built: the host's ports are sent to it, and a conversion due on the host waits out the session.
         private static bool BuiltOil(string guid) =>
             // Only on a guest: a word left over from another session decides nothing.
-            Net.IsClient && Upgrades.Fittings.HostBuiltOil(guid) is bool host
+            Net.IsGuest && Upgrades.Fittings.HostBuiltOil(guid) is bool host
                 ? host && Main.Session != null && Main.Session.S282OilBurner
                 : Converted(guid);
 

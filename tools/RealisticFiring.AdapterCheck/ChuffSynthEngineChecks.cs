@@ -337,7 +337,7 @@ namespace RealisticFiring.AdapterCheck
         private static class GuestTickSkip
         {
             [HarmonyPriority(Priority.First)]
-            private static bool Prefix() => !Net.IsClient;
+            private static bool Prefix() => !Net.IsGuest;
         }
     }
 }

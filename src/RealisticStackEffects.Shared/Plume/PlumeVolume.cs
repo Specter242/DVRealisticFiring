@@ -70,6 +70,13 @@ namespace RealisticStackEffects
         /// <summary>The share of the plume's particles the sun's light reached under half of, at the last update.</summary>
         public float ShadedShare { get; private set; }
 
+        internal Texture3D ShownTexture => shown;
+        internal Texture3D PrevTexture => before;
+        internal float CurrentBlend => Mathf.Clamp01((Time.time - shownAt) / UpdateEvery);
+        internal Matrix4x4 ShownWorldToVolume => shown != null ? shownMap * (space != null ? space.worldToLocalMatrix : Matrix4x4.identity) : Matrix4x4.identity;
+        internal Matrix4x4 PrevWorldToVolume => before != null ? beforeMap * (space != null ? space.worldToLocalMatrix : Matrix4x4.identity) : Matrix4x4.identity;
+        internal Matrix4x4 SpaceToWorld => space != null ? space.localToWorldMatrix : Matrix4x4.identity;
+
         public PlumeVolume(Transform space)
         {
             this.space = space;

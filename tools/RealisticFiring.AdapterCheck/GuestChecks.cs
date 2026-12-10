@@ -39,11 +39,13 @@ namespace RealisticFiring.AdapterCheck
                 .SelectMany(t => t.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
                     .Where(m => m.Name == "Prefix" || m.Name == "Postfix")
                     .Where(m => !PatchProcessor.GetOriginalInstructions(m).Any(i => i.operand is MethodInfo called
-                        && called.DeclaringType == typeof(Net) && called.Name == "get_IsClient"))
+                        && called.DeclaringType == typeof(Net) && called.Name == nameof(Net.Follows)))
                     .Select(m => $"{t.Name}.{m.Name}"))
                 .ToList();
-            check(unguarded.Count == 0, "each of the mod's patches on a stock sim tick asks whether it is on a guest before it writes" +
+            check(unguarded.Count == 0, "each of the mod's patches on a stock sim tick asks whether this game follows the car before it writes" +
                                         (unguarded.Count > 0 ? $" (not: {string.Join(", ", unguarded)})" : ""));
+
+            CheckRoles(check);
 
             var host = new AutoFireman { Mode = FiremanMode.Road };
             host.Call = FiremanCall.HeavyAhead;
@@ -63,7 +65,7 @@ namespace RealisticFiring.AdapterCheck
 
             CheckFiremanState(check);
 
-            var actions = new Multiplayer.GuestActions();
+            var actions = new GuestActions();
             const uint rate = 24;
             var on = actions.Accept(1, FireAction.HandPumpOn, 0f, 10, 100, rate);
             var off = actions.Accept(1, FireAction.HandPumpOff, 0f, 11, 100, rate);
@@ -76,13 +78,13 @@ namespace RealisticFiring.AdapterCheck
             check(!actions.Accept(1, FireAction.Sand, float.NaN, 1, 100, rate) && !actions.Accept(1, FireAction.Shovelful, float.PositiveInfinity, 2, 100, rate)
                   && actions.Accept(1, FireAction.Sand, 2f, 3, 100, rate) && !actions.Accept(1, FireAction.Sand, 2f, 4, 102, rate)
                   && actions.Accept(1, FireAction.Shovelful, 3f, 5, 102, rate) && actions.Accept(2, FireAction.Sand, 2f, 1, 102, rate)
-                  && actions.Accept(1, FireAction.Sand, 2f, 6, 100 + (uint)(Multiplayer.GuestActions.LeastInterval * rate) + 1, rate)
+                  && actions.Accept(1, FireAction.Sand, 2f, 6, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate)
                   && actions.Accept(1, FireAction.FiremanMode, 1f, 7, 100, rate) && actions.Accept(1, FireAction.FiremanMode, 0f, 8, 100, rate),
                 "a guest's action with no number for a value is dropped, and the same one comes no faster than a hand works, each guest and action on its own");
             actions.Clear();
             check(actions.Accept(1, FireAction.Wood, 0f, 1, 100, rate) && !actions.Accept(1, FireAction.Wood, 0f, 2, 101, rate)
                   && actions.Accept(1, FireAction.Rag, 0.06f, 3, 101, rate) && !actions.Accept(1, FireAction.Rag, float.NaN, 4, 200, rate)
-                  && actions.Accept(1, FireAction.Wood, 0f, 5, 100 + (uint)(Multiplayer.GuestActions.LeastInterval * rate) + 1, rate),
+                  && actions.Accept(1, FireAction.Wood, 0f, 5, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate),
                 "a guest's own wood and rags go into the host's fire no faster than a hand lays them, and a rag's oil that is no number is dropped");
 
             var hello = new Multiplayer.HelloPacket { Version = "1.2.3\n" + new string('x', 500), Shape = new string('s', 5000) };
@@ -134,6 +136,70 @@ namespace RealisticFiring.AdapterCheck
             check(carried && own && release && lateRelease && nextPress && otherPlayer && seqWrapped
                   && !Multiplayer.DoorAirSync.Known(0) && Multiplayer.DoorAirSync.Known((byte)AutoFireDoorAir.Admitted) && !Multiplayer.DoorAirSync.Known(9),
                 "a fire door's air reaches the other players whole: their own is dropped, one older than the last from that player is dropped, and no air that is neither in nor out is taken");
+        }
+
+        // The Multiplayer mod's one hook (the host simulates every car) answers both questions as its IsClient did,
+        // for any car, in single player, on the host, and on a guest; and DvMp's two answer apart.
+        private static void CheckRoles(Action<bool, string> check)
+        {
+            var client = Net.ClientCheck;
+            var guest = Net.GuestCheck;
+            var here = Net.SimulatedHereCheck;
+            var itemsShared = Net.ItemsSharedCheck;
+            var itemHere = Net.ItemSimulatedHereCheck;
+            try
+            {
+                var car = (TrainCar)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(TrainCar));
+                var same = true;
+                foreach (var role in new bool?[] { null, false, true })
+                {
+                    Net.ClientCheck = role.HasValue ? (Func<bool>)(() => role.Value) : null;
+                    var was = role ?? false;
+                    same &= Net.IsGuest == was && Net.Follows(car) == was && Net.Follows(null) == was
+                            && (Net.ClientCheck != null) == role.HasValue;
+                }
+                Net.GuestCheck = () => true;
+                Net.SimulatedHereCheck = c => ReferenceEquals(c, car);
+                var apart = Net.IsGuest && !Net.Follows(car) && Net.Follows(null) && Net.ClientCheck == null;
+                check(same && apart,
+                    "the Multiplayer mod's hook answers 'a guest' and 'follows this car' as its IsClient did, alone, hosting and joined; DvMp's answer apart");
+
+                // Items: under the Multiplayer mod every item on a guest whose Multiplayer shares them is the host's
+                // (ItemsRemote, as before); under DvMp each is the game's that simulates it.
+                var item = (DV.CabControls.ItemBase)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.NonVR.ItemNonVR));
+                var other = (DV.CabControls.ItemBase)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.NonVR.ItemNonVR));
+                // Alive to Unity's null check, as a live item is.
+                var cachedPtr = typeof(UnityEngine.Object).GetField("m_CachedPtr", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                cachedPtr.SetValue(item, new IntPtr(1));
+                cachedPtr.SetValue(other, new IntPtr(1));
+                var itemsMp = true;
+                foreach (var role in new[] { false, true })
+                foreach (var shares in new[] { false, true })
+                {
+                    Net.ClientCheck = () => role;
+                    Net.ItemsSharedCheck = () => shares;
+                    Net.ItemSimulatedHereCheck = null;
+                    var remote = role && shares;
+                    itemsMp &= Net.ItemsRemote == remote && Net.HostKeepsItems == remote && Net.ItemFollows(item) == remote && Net.ItemFollows(null) == remote;
+                }
+                Net.ClientCheck = () => true;
+                Net.ItemsSharedCheck = () => true;
+                Net.ItemSimulatedHereCheck = i => ReferenceEquals(i, item);
+                var itemsDvMp = !Net.ItemsRemote && Net.HostKeepsItems && !Net.ItemFollows(item) && Net.ItemFollows(other) && !Net.ItemFollows(null);
+                Net.ItemsSharedCheck = () => false;
+                var itemsOutside = !Net.ItemFollows(other) && !Net.HostKeepsItems;
+                check(itemsMp && itemsDvMp && itemsOutside,
+                    "under the Multiplayer mod a guest's shared items are all the host's, as before; under DvMp an item is the game's that simulates it, and outside a session this game's");
+            }
+            finally
+            {
+                Net.GuestCheck = guest;
+                Net.SimulatedHereCheck = here;
+                Net.ItemsSharedCheck = itemsShared;
+                Net.ItemSimulatedHereCheck = itemHere;
+                if (client != null)
+                    Net.ClientCheck = client;
+            }
         }
 
         // What the host's fireman decided, read and did, through the mirror, coal and oil, and a damaged

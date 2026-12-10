@@ -82,7 +82,10 @@ namespace RealisticFiring.Visuals
         // Carries the flames on the airflow: steps it at its fixed rate, sends
         // the shader its maps after each step, and has it draw them between
         // the last two (_FlowLerp), so nothing goes up between the steps.
-        private void Carry(float dt, float speed, float forcing)
+        // Whether stepped maps wait to go up (the volume out of sight).
+        private bool flowStale;
+
+        private void Carry(float dt, float speed, float forcing, bool upload)
         {
             flowDue += dt;
             var steps = 0;
@@ -92,8 +95,14 @@ namespace RealisticFiring.Visuals
                 StepFlow(speed, forcing);
             }
             flowDue = Mathf.Min(flowDue, FlowStep);
-            if (steps > 0)
-                UploadFlow(steps == 1);
+            if (!upload)
+            {
+                flowStale |= steps > 0;
+                return;
+            }
+            if (steps > 0 || flowStale)
+                UploadFlow(steps == 1 && !flowStale);
+            flowStale = false;
             var t = flowDue / FlowStep;
             // A phase that restarted in the last step is shown as it is now:
             // between its old and new coordinates is nowhere, and its weight

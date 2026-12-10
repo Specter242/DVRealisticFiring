@@ -22,6 +22,8 @@ namespace RealisticFiring.Upgrades
         ByPassValves,
         AutomaticFireDoor,
         S282OilBurner,
+        S282TwoPersonCab,
+        S282SecondAirPump,
     }
 
     /// <summary>Table entry describing one upgrade's save key, mask, settings rule, host override accessors, and optional prerequisite.</summary>
@@ -113,6 +115,27 @@ namespace RealisticFiring.Upgrades
         /// <summary>The host's word on the S282's conversion to oil, as <see cref="FromHost"/>.</summary>
         public static bool? OilBurnerFromHost;
 
+        /// <summary>
+        /// Not in the fleet-wide packet, which has no field for it (an older guest reads that packet by its
+        /// exact length): a guest takes the S282 two-person cab from the host's word per locomotive
+        /// (<see cref="FromHostPerLocomotiveOnly"/>), and fleet-wide sets this from what every engine the host
+        /// listed has, for an engine the list doesn't name (#236).
+        /// </summary>
+        public static bool? TwoPersonCabFromHost;
+
+        /// <summary>
+        /// Not in the fleet-wide packet, as <see cref="TwoPersonCabFromHost"/>: a guest takes the S282's second
+        /// air pump from the host's word per locomotive (<see cref="FromHostPerLocomotiveOnly"/>), and fleet-wide
+        /// from what every engine the host listed has (#236).
+        /// </summary>
+        public static bool? SecondAirPumpFromHost;
+
+        /// <summary>
+        /// Upgrades the host's fleet-wide flags don't carry; a guest reads them from the host's per-locomotive
+        /// masks, which the host sends in either scope (<c>HostLocomotive</c>, by GUID).
+        /// </summary>
+        internal const UpgradeMask FromHostPerLocomotiveOnly = UpgradeMask.S282TwoPersonCab | UpgradeMask.S282SecondAirPump;
+
         /// <summary>Whether the host is running in per-locomotive mode, on a Multiplayer client; null otherwise.</summary>
         public static bool? HostPerLocomotive;
 
@@ -129,6 +152,8 @@ namespace RealisticFiring.Upgrades
             new UpgradeSpec(UpgradeId.ByPassValves, UpgradeMask.ByPassValves, "byPassValves", s => s.ByPassValves, () => ByPassFromHost, v => ByPassFromHost = v),
             new UpgradeSpec(UpgradeId.AutomaticFireDoor, UpgradeMask.AutomaticFireDoor, "automaticFireDoor", s => s.AutomaticFireDoor, () => AutoFireDoorFromHost, v => AutoFireDoorFromHost = v),
             new UpgradeSpec(UpgradeId.S282OilBurner, UpgradeMask.S282OilBurner, UpgradeKeys.S282OilBurner, s => s.S282OilBurner, () => OilBurnerFromHost, v => OilBurnerFromHost = v),
+            new UpgradeSpec(UpgradeId.S282TwoPersonCab, UpgradeMask.S282TwoPersonCab, UpgradeKeys.S282TwoPersonCab, s => s.S282TwoPersonCab, () => TwoPersonCabFromHost, v => TwoPersonCabFromHost = v),
+            new UpgradeSpec(UpgradeId.S282SecondAirPump, UpgradeMask.S282SecondAirPump, UpgradeKeys.S282SecondAirPump, s => s.S282SecondAirPump, () => SecondAirPumpFromHost, v => SecondAirPumpFromHost = v),
         };
 
         /// <summary>All registered upgrades, in <see cref="UpgradeId"/> order.</summary>
@@ -271,6 +296,8 @@ namespace RealisticFiring.Upgrades
         public static bool HasByPass(TrainCar car) => Has(UpgradeMask.ByPassValves, car);
         public static bool HasAutoFireDoor(TrainCar car) => Has(UpgradeMask.AutomaticFireDoor, car);
         public static bool HasOilBurner(TrainCar car) => Has(UpgradeMask.S282OilBurner, car);
+        public static bool HasTwoPersonCab(TrainCar car) => Has(UpgradeMask.S282TwoPersonCab, car);
+        public static bool HasS282SecondAirPump(TrainCar car) => Has(UpgradeMask.S282SecondAirPump, car);
 
         /// <summary>
         /// Whether <paramref name="upgrade"/> is fitted on the locomotive with
@@ -284,6 +311,9 @@ namespace RealisticFiring.Upgrades
             // A Multiplayer client: the host's word on that GUID, whether or not its car is built here yet.
             if (HostPerLocomotive == true)
                 return (HostMask(carGuid) & upgrade) == upgrade;
+            // As Has: the fleet's flags, and for what they don't carry the host's word on this engine (#236).
+            if ((upgrade & FromHostPerLocomotiveOnly) != 0 && HasAnyHostFleetOverride)
+                return ((HostFleetMask() | (HostMask(carGuid) & FromHostPerLocomotiveOnly)) & upgrade) == upgrade;
             if (TryHostFleetFlag(upgrade, out var hostValue))
                 return hostValue;
             Read();
@@ -297,7 +327,7 @@ namespace RealisticFiring.Upgrades
             if (HostPerLocomotive == true)
                 return HostMask(car);
             if (HasAnyHostFleetOverride)
-                return HostFleetMask();
+                return HostFleetMask() | (HostMask(car) & FromHostPerLocomotiveOnly);
             Read();
             var scope = Main.Settings?.UpgradeScope ?? UpgradeScope.FleetWide;
             return Ledger.Resolve(CurrentRules(), scope, InCareer, CarGuidOf(car));
@@ -310,6 +340,8 @@ namespace RealisticFiring.Upgrades
                 return false;
             if (HostPerLocomotive == true)
                 return (HostMask(car) & upgrade) == upgrade;
+            if ((upgrade & FromHostPerLocomotiveOnly) != 0 && HasAnyHostFleetOverride)
+                return (EffectiveMask(car) & upgrade) == upgrade;
             if (TryHostFleetFlag(upgrade, out var hostValue))
             {
                 if (upgrade == UpgradeMask.OverFireJets)
@@ -545,7 +577,9 @@ namespace RealisticFiring.Upgrades
                 ToRule(s.S282Stoker),
                 ToRule(s.S282FeedPump),
                 ToRule(s.S282Booster),
-                ToRule(s.S282OilBurner));
+                ToRule(s.S282OilBurner),
+                ToRule(s.S282TwoPersonCab),
+                ToRule(s.S282SecondAirPump));
         }
 
         private static FittingRule ToRule(UpgradeRule rule)
@@ -646,6 +680,9 @@ namespace RealisticFiring.Upgrades
         /// <summary>Whether the player of this save has bought the S282's conversion to oil fleet-wide.</summary>
         public static bool OilBurnerBought => IsBought(UpgradeId.S282OilBurner);
 
+        /// <summary>Whether the player of this save has bought the S282's second air pump fleet-wide.</summary>
+        public static bool SecondAirPumpBought => IsBought(UpgradeId.S282SecondAirPump);
+
         /// <summary>Buys <paramref name="id"/> fleet-wide: every applicable engine has it from now on, and the save keeps it.</summary>
         public static void Buy(UpgradeId id) => BuyFleet(Specs[(int)id].Mask);
 
@@ -728,6 +765,9 @@ namespace RealisticFiring.Upgrades
 
         /// <summary>Buys the automatic fire door fleet-wide: every coal-fired engine has one from now on, and the save keeps it.</summary>
         public static void BuyAutoFireDoor() => Buy(UpgradeId.AutomaticFireDoor);
+
+        /// <summary>Buys the S282's second air pump fleet-wide: every S282 has two from now on, and the save keeps it.</summary>
+        public static void BuySecondAirPump() => Buy(UpgradeId.S282SecondAirPump);
 
         /// <summary>Marks what is fitted as possibly changed (the override, a purchase, the host's word).</summary>
         public static void Changed() => Version++;

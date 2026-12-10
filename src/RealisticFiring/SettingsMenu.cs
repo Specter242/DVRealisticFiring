@@ -370,6 +370,13 @@ namespace RealisticFiring
                 "The S282 converted to burn oil: an oil tank in the tender's coal space and an oil burner fired from the cab, in place of the coal fire and the stoker. " +
                 "Buy it in a career at a career manager's Upgrades screen; in sandbox, Always fitted converts every S282. " +
                 "Each S282 is rebuilt where it stands once it stands with nobody aboard (in a multiplayer session, when the game next loads). Changing to or from Never fitted takes a restart.");
+            s.S282TwoPersonCab = Choice("S282 two-person cab", s.S282TwoPersonCab, UpgradeChoices,
+                "The S282's cab laid out for a fireman and an engineer: the stoker's manifold, gauges and reverse lever on the fireman's side, " +
+                "the boiler pressure gauge in the middle where both read it. Buy it in a career at a career manager's Upgrades screen; " +
+                "in sandbox, Always fitted lays out every S282 so. The cab is rebuilt where the engine stands.");
+            s.S282SecondAirPump = Choice("S282 second air pump", s.S282SecondAirPump, UpgradeChoices,
+                "A second 9½-in. Westinghouse air pump for the S282: twice the air for the brakes, the main reservoir filled in half the time, for twice the pump's steam. " +
+                "Buy it in a career at a career manager's Upgrades screen; sandbox has it unless set to Never fitted. It comes and goes at once.");
             End();
         }
 
@@ -389,6 +396,8 @@ namespace RealisticFiring
                 "The warning whistle. Silent without steam pressure. Muting it leaves the low-water indication active.");
             s.SteamVentVolume = Slider("Steam blowing off", s.SteamVentVolume, 0f, 2f, 1, "×",
                 "Injector overflow and spilled water, open shed steam hoses, and a melted fusible plug.");
+            s.BlowdownVolume = Slider("Blowdown", s.BlowdownVolume, 0f, Core.BlowdownSoundLevel.MostVolume, 1, "×",
+                "The boiler blowdown. 1 is the earlier level, 2 about 6 dB louder; 0 is silent. The safety valves and cylinder cocks keep the game's sound.");
             End();
         }
 
@@ -430,7 +439,7 @@ namespace RealisticFiring
                 "Name a valve or control, and what it is doing, when you point at it. Prompts for the shovel, rag, and lighter stay. Desktop only.");
             if (HudPolicy.Hidden)
                 GUILayout.Label("This host requires cab instruments. RF's on-screen displays and aiming helpers are hidden; your own preferences are kept.", help);
-            GUI.enabled = displayEnabled && !Net.IsClient;
+            GUI.enabled = displayEnabled && !Net.IsGuest;
             s.HostHidesHud = Toggle("Host: require cab instruments", s.HostHidesHud,
                 "In multiplayer, hide RF's overlay, fireman's orders and status, and aiming helpers for everyone. Changes apply live. The physical tablet, manual, and safety alarms remain available.");
             GUI.enabled = displayEnabled;

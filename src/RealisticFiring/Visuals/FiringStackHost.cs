@@ -62,6 +62,9 @@ namespace RealisticFiring.Visuals
             public GameObject PlumePrefab => PlumeAssets.Prefab;
             public Material CompositeMaterial => PlumeAssets.PlumeCompositeMaterial;
             public Material DepthMaterial => PlumeAssets.PlumeDepthMaterial;
+            public ComputeShader PlumeTileShader => PlumeAssets.PlumeTileShader;
+            public Material PlumeTileCompositeMaterial => PlumeAssets.PlumeTileCompositeMaterial;
+            public TextAsset PlumeHullAsset => PlumeAssets.PlumeHullAsset;
         }
     }
 }

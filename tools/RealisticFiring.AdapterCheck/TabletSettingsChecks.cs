@@ -26,7 +26,7 @@ namespace RealisticFiring.AdapterCheck
     {
         private static readonly string[] Chimney = { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "RealisticSmoke", "CustomSmokeEffects", "EngineSteam" };
 
-        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner" };
+        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner", "S282TwoPersonCab", "S282SecondAirPump" };
 
         private static readonly string[] HostControlled = new[]
         {
@@ -50,7 +50,7 @@ namespace RealisticFiring.AdapterCheck
             ("Engine", new[] { "RealisticCylinders", "CylinderWear", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams" }),
             ("Stoker cab", new[] { "ShowStokerJetValves" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),
-            ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume" }),
+            ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume", "BlowdownVolume" }),
             ("On screen", new[] { "ShowOverlay", "ShowFiremanStatus", "ShowValveText", "HostHidesHud" }),
             ("Keys", new[] { "OpenSettingsKey", "HandPumpKey", "ShakeGrateKey", "ToggleOverlayKey", "FiremanKey", "ShowControlsKey",
                 "FiremanOffKey", "FiremanKeepAliveKey", "FiremanShuntingKey", "FiremanRoadKey", "FiremanNextKey",
@@ -113,7 +113,7 @@ namespace RealisticFiring.AdapterCheck
             check(heatDraw.Label == "Heat shimmer", $"Heat shimmer applies live without a restart label ('{heatDraw.Label}')");
             check(UpgradeRules.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.Type == DrawType.ToggleGroup))
                   && drawn.Any(d => d.Field.Name == "UpgradeScope" && d.Draw.Type == DrawType.ToggleGroup),
-                "the upgrade scope and nine upgrade rules are on it, as choices");
+                "the upgrade scope and ten upgrade rules are on it, as choices");
             check(SettingsMenu.Pages.SequenceEqual(new[] { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" }),
                 "the settings window separates career upgrades into their own UPGRADES tab");
             check(OneTime.All(name => typeof(Settings).GetField(name)?.GetCustomAttributes(typeof(XmlIgnoreAttribute), false).Length == 1),
@@ -278,7 +278,7 @@ namespace RealisticFiring.AdapterCheck
             check(asGuest.Select(r => r.Kind == "Heading" ? r.Label : r.Field).SequenceEqual(expectedGuest),
                 $"while multiplayer host overrides are active, the Comms Tablet hides every host-controlled row and keeps headings on all remaining local sections ({Count(asGuest)})");
             check(alone.Where(r => UpgradeRules.Contains(r.Field)).All(r => r.Kind == "Choice") && alone.Count(r => UpgradeRules.Contains(r.Field)) == UpgradeRules.Length,
-                "and offers the nine upgrade rules as choices");
+                "and offers the ten upgrade rules as choices");
         }
 
         private static IEnumerable<(string Heading, FieldInfo Field, DrawAttribute Draw)> Drawn()

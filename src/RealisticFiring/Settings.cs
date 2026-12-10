@@ -326,28 +326,34 @@ namespace RealisticFiring
         public Upgrades.UpgradeRule ByPassValves = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock S282's mechanical stoker, the same way. Never fitted
-        // leaves it out of the engine altogether, and so takes a restart.
+        // leaves it out of engines built while it is; switched on mid-game,
+        // each S282 fitted with it is rebuilt where it stands
+        // (Main.FollowS282Retrofits, Upgrades.S282LiveConversion).
         [Draw("S282 stoker", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A mechanical stoker for the S282, worked from the cab, that feeds the fire from\n" +
-            "the tender. Buy it in a career at a career manager's Upgrades screen. Changing\n" +
-            "to or from Never fitted takes a restart.")]
+            "the tender. Buy it in a career at a career manager's Upgrades screen. Fitted, it\n" +
+            "comes in once each S282 stands with nobody aboard; Never fitted, it comes out at\n" +
+            "once (in a multiplayer session, the host's setting at load stands).")]
         public Upgrades.UpgradeRule S282Stoker = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock S282's feedwater heater and pump, the same way; it needs
-        // the realistic injectors. Never fitted takes a restart.
+        // the realistic injectors. Switched on mid-game, as the stoker.
         [Draw("S282 feed pump", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Worthington feedwater heater and pump for the S282, worked from the cab, that\n" +
             "feeds the boiler hot water heated by the exhaust. Needs the realistic injectors.\n" +
-            "Buy it in a career at a career manager's Upgrades screen. Changing to or from\n" +
-            "Never fitted takes a restart.")]
+            "Buy it in a career at a career manager's Upgrades screen. Fitted, it comes in\n" +
+            "once each S282 stands with nobody aboard; Never fitted, it comes out at once (in\n" +
+            "a multiplayer session, the host's setting at load stands).")]
         public Upgrades.UpgradeRule S282FeedPump = Upgrades.UpgradeRule.BuyInCareer;
 
-        // The stock S282's trailing-truck booster, the same way. Never fitted
-        // takes a restart.
+        // The stock S282's trailing-truck booster, the same way. Switched on
+        // mid-game, as the stoker.
         [Draw("S282 booster", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Franklin trailing-truck booster for the S282, worked from the cab by the\n" +
             "reverser, for starting and slow climbing. Buy it in a career at a career\n" +
-            "manager's Upgrades screen. Changing to or from Never fitted takes a restart.")]
+            "manager's Upgrades screen. Fitted, it comes in once each S282 stands with nobody\n" +
+            "aboard; Never fitted, it comes out at once (in a multiplayer session, the host's\n" +
+            "setting at load stands).")]
         public Upgrades.UpgradeRule S282Booster = Upgrades.UpgradeRule.BuyInCareer;
 
         [Draw("S282 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
@@ -355,9 +361,24 @@ namespace RealisticFiring
             "oil burner fired from the cab, in place of the coal fire and the stoker. Buy it\n" +
             "in a career at a career manager's Upgrades screen; in sandbox, Always fitted\n" +
             "converts every S282. Each S282 is rebuilt where it stands once it stands with\n" +
-            "nobody aboard (in a multiplayer session, when the game next loads). Changing\n" +
-            "to or from Never fitted takes a restart.")]
+            "nobody aboard, Never fitted included (in a multiplayer session, when the game\n" +
+            "next loads).")]
         public Upgrades.UpgradeRule S282OilBurner = Upgrades.UpgradeRule.BuyInCareer;
+
+        [Draw("S282 two-person cab", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "The S282's cab laid out for a fireman and an engineer: the stoker's manifold,\n" +
+            "gauges and reverse lever on the fireman's side, the boiler pressure gauge in\n" +
+            "the middle where both read it. Buy it in a career at a career manager's\n" +
+            "Upgrades screen; in sandbox, Always fitted lays out every S282 so. The cab\n" +
+            "is rebuilt where the engine stands.")]
+        public Upgrades.UpgradeRule S282TwoPersonCab = Upgrades.UpgradeRule.BuyInCareer;
+
+        [Draw("S282 second air pump", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "A second 9½-in. Westinghouse air pump for the S282: twice the air for the\n" +
+            "brakes, the main reservoir filled in half the time, for twice the pump's\n" +
+            "steam. Buy it in a career at a career manager's Upgrades screen; sandbox has\n" +
+            "it unless set to Never fitted. It comes and goes at once.")]
+        public Upgrades.UpgradeRule S282SecondAirPump = Upgrades.UpgradeRule.BuyInCareer;
 
         [Header("Sound")]
         [Draw("Realistic chuffs", Tooltip =
@@ -385,6 +406,11 @@ namespace RealisticFiring
             "Injector overflow and spilled water, open shed steam hoses, and a melted fusible\n" +
             "plug. 1 is normal volume; 0 is silent.")]
         public float SteamVentVolume = 1f;
+
+        [Draw("Blowdown, volume ×", DrawType.Slider, Min = 0, Max = 3, Precision = 1, Tooltip =
+            "The boiler blowdown. 1 is the earlier level, 2 about 6 dB louder; 0 is silent.\n" +
+            "The safety valves and cylinder cocks keep the game's sound.")]
+        public float BlowdownVolume = Core.BlowdownSoundLevel.DefaultVolume;
 
         // On for a new install (audit 2026-11-09): its next-step line is what
         // tells a new player why the fire is dying. Saved settings keep
@@ -678,10 +704,14 @@ namespace RealisticFiring
         /// </summary>
         public void OnChange()
         {
+            Patches.BlowdownSoundPatch.Refresh();
             Core.FireTuning.Default.ClinkerTendency = ClinkerTendency;
             var rules = UpgradeRules;
             if (appliedRules != null && rules != appliedRules)
+            {
+                Main.FollowS282Retrofits();
                 Upgrades.Fittings.Changed();
+            }
             appliedRules = rules;
         }
 

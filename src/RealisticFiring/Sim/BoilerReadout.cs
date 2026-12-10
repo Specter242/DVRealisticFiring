@@ -23,7 +23,7 @@ namespace RealisticFiring.Sim
         /// <summary>The boiler's pressure, absolute bar; the atmosphere's with no vessel, or on a guest before the host's first reading.</summary>
         public static float Pressure(Boiler boiler)
         {
-            if (Net.IsClient)
+            if (Net.Follows(SimCars.Of(boiler)))
             {
                 // An absolute pressure is never nothing: a port at 0 has not
                 // heard from the host yet.
@@ -35,10 +35,10 @@ namespace RealisticFiring.Sim
 
         /// <summary>The boiler's water, °C; <paramref name="none"/> with no vessel.</summary>
         public static float WaterTemperature(Boiler boiler, float none) =>
-            Net.IsClient ? boiler.temperatureReadOut.Value : Vessel(boiler)?.waterTemp ?? none;
+            Net.Follows(SimCars.Of(boiler)) ? boiler.temperatureReadOut.Value : Vessel(boiler)?.waterTemp ?? none;
 
         /// <summary>The water and steam in the boiler, kg; nothing with no vessel.</summary>
         public static float Mass(Boiler boiler) =>
-            Net.IsClient ? boiler.waterMassReadOut.Value : Vessel(boiler)?.mass ?? 0f;
+            Net.Follows(SimCars.Of(boiler)) ? boiler.waterMassReadOut.Value : Vessel(boiler)?.mass ?? 0f;
     }
 }

@@ -134,9 +134,10 @@ namespace RealisticFiring.Sim
         /// <summary>A tick: the fire's heat, steam flow, throttle, and drifting valve protection.</summary>
         public void Step(ReciprocatingSteamEngine engine, float delta)
         {
-            if (Net.IsClient && Mirrored)
+            var follows = Net.Follows(car);
+            if (follows && Mirrored)
                 return;
-            var careEnabled = !Net.IsClient && (Main.Settings == null || Main.Settings.SuperheaterCare);
+            var careEnabled = !follows && (Main.Settings == null || Main.Settings.SuperheaterCare);
             var fire = fullHeat > 0f ? Mathf.Max(0f, heat.Value) / fullHeat : 0f;
             var startup = careEnabled ? StartupBoost() : 1f;
             var rate = EngineSteamPath.TryGet(engine, out var path) && path.Active ? path.HeaterRate : engine.intakeFlowReadOut.Value;

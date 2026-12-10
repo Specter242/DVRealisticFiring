@@ -49,6 +49,27 @@ namespace RealisticStackEffects.Core
             return Math.Max(0f, wind * (1f + Gusts * (2f * Clamp01(gust) - 1f)) * scale);
         }
 
+        private const int ShearLutSize = 256;
+        private const float ShearLutPivot = 20f;
+        private static readonly float[] ShearLut = BuildShearLut();
+
+        private static float[] BuildShearLut()
+        {
+            var lut = new float[ShearLutSize];
+            for (var i = 0; i < ShearLutSize; i++)
+            {
+                var u = i / (double)(ShearLutSize - 1);
+                if (u >= 1.0 - 1e-9)
+                    lut[i] = MaxShearFactor;
+                else
+                {
+                    var h = ShearLutPivot * u / (1.0 - u);
+                    lut[i] = Math.Min(MaxShearFactor, (float)Math.Pow(1.0 + h / ShearReferenceHeight, ShearExponent));
+                }
+            }
+            return lut;
+        }
+
         /// <summary>
         /// Surface-layer wind shear multiplier at <paramref name="height"/> m
         /// above the stack: 1 at or below the lip (or for NaN), increasing
@@ -61,7 +82,13 @@ namespace RealisticStackEffects.Core
                 return MaxShearFactor;
             if (!(height > 0f))
                 return 1f;
-            return Math.Min(MaxShearFactor, (float)Math.Pow(1.0 + height / ShearReferenceHeight, ShearExponent));
+            var u = height / (height + ShearLutPivot);
+            var idx = u * (ShearLutSize - 1);
+            var i = (int)idx;
+            if (i >= ShearLutSize - 1)
+                return MaxShearFactor;
+            var f = idx - i;
+            return ShearLut[i] + (ShearLut[i + 1] - ShearLut[i]) * f;
         }
 
         /// <summary>

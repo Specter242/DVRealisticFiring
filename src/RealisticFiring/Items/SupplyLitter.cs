@@ -17,7 +17,7 @@ namespace RealisticFiring.Items
         /// <summary>Clears what <see cref="SupplyPlan.Clears"/> says goes; called every 5 s with a player in the world.</summary>
         internal static void Sweep()
         {
-            if (Net.ItemsRemote) return;
+            if (Net.HostKeepsItems) return;
             var root = WorldMover.OriginShiftParent;
             if (root == null || !AStartGameData.carsAndJobsLoadingFinished || LoadingScreenManager.IsLoading) return;
             if (!ReferenceEquals(root, world))
@@ -44,7 +44,7 @@ namespace RealisticFiring.Items
         internal static void ClearLostAndFound()
         {
             var storage = SingletonBehaviour<StorageController>.Instance;
-            if (Net.ItemsRemote || storage == null || storage.StorageLostAndFound == null) return;
+            if (Net.HostKeepsItems || storage == null || storage.StorageLostAndFound == null) return;
             var cleared = new List<string>();
             foreach (var item in storage.StorageLostAndFound.GetStorageItemList().ToList())
             {
@@ -58,8 +58,8 @@ namespace RealisticFiring.Items
                 Main.Mod.Logger.Log($"Starting supplies: cleared away {Count(cleared)} from the Lost & Found");
         }
 
-        // Whether this game's world items are shared with other players' (the Multiplayer mod's 0.1.16 shares none).
-        private static bool ItemsShared => Net.InSession && Net.ItemsSharedCheck != null && Net.ItemsSharedCheck();
+        // Whether this game's world items are shared with other players' (the Multiplayer mod's 0.1.16 shares none; DvMp does).
+        private static bool ItemsShared => Net.InSession && Net.ItemsShared;
 
         private static string Count(List<string> names) =>
             string.Join(", ", names.GroupBy(n => n).Select(g => $"{g.Count()} {g.Key}{(g.Count() > 1 ? "s" : "")}"));

@@ -83,9 +83,17 @@ namespace RealisticStackEffects.Core
         /// stack is, m (performance audit, 2026-11-11: every plume was
         /// carried in full every frame, six engines in steam 11 ms a frame
         /// whether beside the player or 3 km off). Its particles' turns are
-        /// as much farther apart: <see cref="NewestEvery"/> × this.
+        /// as much farther apart: <see cref="NewestEvery"/> × this. Out of
+        /// view at any distance, every eighth frame (#205; every fourth within
+        /// a kilometre before): nothing of it is drawn, it is still blown every
+        /// frame, and the frame any of it comes into view it is carried at once
+        /// and then as one in view is. Eight frames stay well inside a pass's
+        /// longest step (one second) down to 16 frames a second.
         /// </summary>
         public static int FramesApart(bool inView, float away) =>
-            inView ? (away < NearBy ? 1 : away < FarOff ? 2 : 4) : away < FarOff ? 4 : 8;
+            inView ? (away < NearBy ? 1 : away < FarOff ? 2 : 4) : OutOfView;
+
+        /// <summary>The frames between an out-of-view plume's passes.</summary>
+        public const int OutOfView = 8;
     }
 }

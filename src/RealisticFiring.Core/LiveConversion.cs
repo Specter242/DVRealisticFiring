@@ -21,6 +21,12 @@ namespace RealisticFiring.Core
         /// <summary>A Multiplayer session with other players (host or guest): their games would not see the new engine coupled.</summary>
         public bool MultiplayerSession;
 
+        /// <summary>
+        /// The world is another game's, shown here: this game joined it as a guest, and stays in it after the
+        /// session ends until it unloads (#204). Its engines are the host's: never rebuilt here.
+        /// </summary>
+        public bool HostsWorld;
+
         /// <summary>The engine has no save identity (ID and GUID), so it could not be built again as itself.</summary>
         public bool NoIdentity;
 
@@ -58,6 +64,11 @@ namespace RealisticFiring.Core
         public static LiveConversionVerdict Decide(LiveConversionFacts facts, out string why)
         {
             // Reasons that last the session: the next load.
+            if (facts.HostsWorld)
+            {
+                why = "it is the host's engine, in the world of a multiplayer session";
+                return LiveConversionVerdict.NextLoad;
+            }
             if (facts.MultiplayerSession)
             {
                 why = "in a multiplayer session";
@@ -132,17 +143,23 @@ namespace RealisticFiring.Core
         /// burn oil (<paramref name="toOil"/>) or coal again: done, waiting for
         /// it to be safe, or waiting for the next load.
         /// </summary>
-        public static string Notice(string id, bool toOil, LiveConversionVerdict verdict, string why)
+        public static string Notice(string id, bool toOil, LiveConversionVerdict verdict, string why) =>
+            Notice(id, toOil ? "burning oil" : "burning coal again", verdict, why);
+
+        /// <summary>
+        /// The player's notice for engine <paramref name="id"/>, rebuilt to come out as <paramref name="comesOut"/>
+        /// says ("burning oil", "with its stoker fitted"): done, waiting for it to be safe, or waiting for the next load.
+        /// </summary>
+        public static string Notice(string id, string comesOut, LiveConversionVerdict verdict, string why)
         {
-            var fuel = toOil ? "oil" : "coal again";
             switch (verdict)
             {
                 case LiveConversionVerdict.Now:
-                    return $"{id} is out of the shops, burning {fuel}.";
+                    return $"{id} is out of the shops, {comesOut}.";
                 case LiveConversionVerdict.WhenSafe:
-                    return $"{id} goes to the shops once it can ({why}): standing, with nobody aboard. It comes out burning {fuel}.";
+                    return $"{id} goes to the shops once it can ({why}): standing, with nobody aboard. It comes out {comesOut}.";
                 default:
-                    return $"{id} comes out of the shops burning {fuel} when the game next loads ({why}).";
+                    return $"{id} comes out of the shops {comesOut} when the game next loads ({why}).";
             }
         }
     }

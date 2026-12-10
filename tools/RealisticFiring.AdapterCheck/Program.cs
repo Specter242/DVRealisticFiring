@@ -420,7 +420,7 @@ namespace RealisticFiring.AdapterCheck
             account.Assess(1000, meter, SmokeDistrict.CitySouth, 1, true, false, 2f);
             Check(damager.Damage == 200f && account.Model.State.Charged == SmokeNuisance.VisitCap,
                 "paying the stock debt clears assessed smoke fees but does not reset the 500-dollar visit cap");
-            foreach (var price in new[] { 0f, -1f, float.NaN, float.PositiveInfinity }) SmokeFees.Apply(meter, 100, price);
+            foreach (var price in new[] { 0f, -1f, float.NaN, float.PositiveInfinity }) SmokeFees.Apply(null, meter, 100, price);
             Check(meter.Value == 200f, "missing or invalid tariffs cannot add smoke debt");
             var unavailable = new SmokeFees();
             foreach (var price in new[] { 0f, -1f, float.NaN, float.PositiveInfinity })
@@ -468,7 +468,7 @@ namespace RealisticFiring.AdapterCheck
             try
             {
                 Net.ClientCheck = () => true;
-                SmokeFees.Apply(meter, 100, 2);
+                SmokeFees.Apply(null, meter, 100, 2);
                 var state = account.Model.State;
                 account.Tick(1000, meter, null, 1, true, false);
                 Check(meter.Value == 200f && state.Equals(account.Model.State),
@@ -725,6 +725,60 @@ namespace RealisticFiring.AdapterCheck
                       && sandbox == PenaltyRoute.StockMeter && guest == PenaltyRoute.None,
                     "only an owned (unique) engine in a career owes at the career manager; ordinary engines and sandbox keep the stock meter, and a guest bills nothing");
                 Net.ClientCheck = () => false;
+
+                // DvMp: a guest simulating an engine bills it, its fees at the career manager going to the host.
+                var session = Net.SessionCheck;
+                var feeSender = Net.FeeSender;
+                var plantSender = Net.PlantFeeSender;
+                try
+                {
+                    told.Clear();
+                    var sentUnits = new List<double>();
+                    var sentPlant = new List<(float, float)>();
+                    Net.SessionCheck = () => true;
+                    Net.GuestCheck = () => true;
+                    Net.SimulatedHereCheck = _ => true;
+                    Net.FeeSender = (_, units) => { sentUnits.Add(units); return true; };
+                    Net.PlantFeeSender = (_, steam, hot) => { sentPlant.Add((steam, hot)); return true; };
+                    var ownerOwned = new OwnedEngineFees(Car(true)).Route;
+                    var ownerOrdinary = new OwnedEngineFees(Car(false)).Route;
+                    Net.SimulatedHereCheck = _ => false;
+                    var follower = new OwnedEngineFees(Car(true)).Route;
+                    Net.SimulatedHereCheck = _ => true;
+
+                    OwnedEngineFees.RouteOverride = _ => PenaltyRoute.Kiosk;
+                    var guestOwned = Pan();
+                    guestOwned.Fees.Debt.Add(5.0);
+                    guestOwned.SetSaveStateData(new JObject { ["rfAshpan"] = 50f, ["coalEnvDmg"] = 12f, [OwnedEngineDebt.SaveKey] = 1f });
+                    var keptThroughHandoff = guestOwned.Fees.Debt.Units == 5f;
+                    guestOwned.EmptyAshpan(1f, .1f, atServiceTrack: false);
+                    var guestDumped = 50f - guestOwned.Model.Ashpan;
+                    for (var t = 0f; t < 5f; t += .02f) guestOwned.Fees.Tick(.02f);
+                    var guestTold = told.Count;
+                    told.Clear();
+                    var plant = PlantFee.Charge(null, 10f, 4f);
+
+                    Net.GuestCheck = () => false;
+                    var hostAdded = guestOwned.Fees.AddFromOwner(2.5) && guestOwned.Fees.Debt.Units == 7.5f && !guestOwned.Fees.AddFromOwner(double.NaN);
+                    OwnedEngineFees.RouteOverride = _ => PenaltyRoute.StockMeter;
+                    var hostRefused = !guestOwned.Fees.AddFromOwner(1.0) && guestOwned.Fees.Debt.Units == 7.5f;
+                    Check(ownerOwned == PenaltyRoute.Kiosk && ownerOrdinary == PenaltyRoute.StockMeter && follower == PenaltyRoute.None
+                          && keptThroughHandoff && guestDumped > 0f && sentUnits.Count == 1 && Math.Abs(sentUnits[0] - guestDumped) < .0001
+                          && guestOwned.Fees.Debt.Units == 7.5f && P(guestOwned, "COAL_ENV_DAMAGE_METER").Value == 12f && guestTold == 1
+                          && sentPlant.Count == 1 && sentPlant[0] == (10f, 4f) && plant.Water == 0f && hostAdded && hostRefused,
+                        $"under DvMp a guest owner bills its engine: an owned one's fee at the career manager goes to the host ({(sentUnits.Count > 0 ? sentUnits[0] : 0):F1} units for {guestDumped:F1} kg) and is told here, "
+                        + "the plant's bill too; the host adds it to its own engine's fee where it bills one, and a handoff's save leaves the host's fees as they are");
+                }
+                finally
+                {
+                    Net.SessionCheck = session;
+                    Net.FeeSender = feeSender;
+                    Net.PlantFeeSender = plantSender;
+                    Net.ClientCheck = () => false;
+                    OwnedEngineFees.RouteOverride = null;
+                    told.Clear();
+                    OwnedEngineDebt.ForgetAll();
+                }
 
                 // Nothing gathering, nothing allocated each tick.
                 var counter = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", BindingFlags.Public | BindingFlags.Static);
@@ -3863,6 +3917,70 @@ namespace RealisticFiring.AdapterCheck
                                    $"(the maker's {maker.productionRateReadOut.Value:F0} L/s into 8000 L)");
                 }
                 Check(fittedRight, "the S484-840's two cross-compound pumps pump " + string.Join("; ", production));
+
+                var prevSettings = RealisticFiring.Main.Settings;
+                var prevCareer = Upgrades.Fittings.InCareerOverride;
+                try
+                {
+                    const string guid = "guid-second-air-pump";
+                    var s282 = PerLocoUpgradesChecks.MakeCar("LocoS282A", "L-005", guid);
+                    Upgrades.Fittings.ClearHost();
+                    Upgrades.Fittings.InCareerOverride = true;
+                    RealisticFiring.Main.Settings = new Settings { UpgradeScope = UpgradeScope.PerLocomotive };
+                    Upgrades.Fittings.LoadLocalForTests(UpgradeMask.None);
+                    var one = NewPump(out var oneSteam);
+                    BlowerFit.FitAirPump(one, AirPump.NineAndHalf, 1, 1000f);
+                    BlowerFit.Fit(exhaust, draft, one, AirPump.NineAndHalf.Steam);
+                    BlowerFit.NotePumps(one, AirPump.NineAndHalf, 1, 1, s282);
+                    (float Air, float Steam, float Max) Run()
+                    {
+                        for (var i = 0; i < 1500; i++)
+                            one.Tick(0.02f);
+                        BlowerFit.TryGetPump(one, out var max);
+                        return (one.productionRateReadOut.Value, oneSteam.Value, max);
+                    }
+                    var unbought = Run();
+                    Upgrades.Fittings.LoadLocalForTests(UpgradeMask.None, new[] { new KeyValuePair<string, UpgradeMask>(guid, UpgradeMask.S282SecondAirPump) });
+                    var bought = Run();
+                    var again = BlowerFit.RefitAirPumps(one, 2);
+                    RealisticFiring.Main.Settings.S282SecondAirPump = Upgrades.UpgradeRule.NeverFitted;
+                    Upgrades.Fittings.Changed();
+                    var never = Run();
+                    var line = BlowerFit.RefitAirPumps(one, 2);
+                    Check(Math.Abs(unbought.Air - 18.4f) < 0.2f && Math.Abs(unbought.Steam - 0.18f) < 0.005f
+                          && Math.Abs(bought.Air - 36.8f) < 0.3f && Math.Abs(bought.Steam - 0.36f) < 0.01f && Math.Abs(bought.Max - 0.36f) < 1e-4f
+                          && again == null && Math.Abs(never.Air - 18.4f) < 0.2f && Math.Abs(never.Max - 0.18f) < 1e-4f
+                          && line == "two air pumps: 36.8 bar·L/s of air for 0.36 kg/s of steam"
+                          && BlowerFit.TakesSecondAirPump("LocoS282A") && !BlowerFit.TakesSecondAirPump("LocoS060") && !BlowerFit.TakesSecondAirPump("LocoS282B"),
+                        $"the S282's second air pump, bought, pumps {bought.Air:F1} L/s for {bought.Steam:F2} kg/s of steam " +
+                        $"({unbought.Air:F1} for {unbought.Steam:F2} with one), and {never.Air:F1} set never fitted; refit: '{line}'");
+
+                    RealisticFiring.Main.Settings.S282SecondAirPump = Upgrades.UpgradeRule.BuyInCareer;
+                    Upgrades.Fittings.LoadLocalForTests(UpgradeMask.None, new[] { new KeyValuePair<string, UpgradeMask>(guid, UpgradeMask.S282SecondAirPump) });
+                    BlowerFit.NotePumps(one, AirPump.NineAndHalf, 1, 2f, s282);
+                    var open = Run();
+                    RealisticFiring.Main.Settings.S282SecondAirPump = Upgrades.UpgradeRule.NeverFitted;
+                    Upgrades.Fittings.Changed();
+                    var off = Run();
+                    RealisticFiring.Main.Settings.S282SecondAirPump = Upgrades.UpgradeRule.BuyInCareer;
+                    Upgrades.Fittings.Changed();
+                    var refitted = Run();
+                    var mod = typeof(BlowerFit).Assembly;
+                    var valveGone = mod.GetType("RealisticFiring.Patches.AirPumpValvePatch") == null
+                                    && mod.GetType("RealisticFiring.Visuals.S282AirPumpValve") == null
+                                    && typeof(BlowerFit).GetField("SecondPumpValve", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) == null;
+                    Check(valveGone && Math.Abs(open.Air - 36.8f) < 0.3f && Math.Abs(open.Max - 0.36f) < 1e-4f
+                          && Math.Abs(off.Air - 18.4f) < 0.2f && Math.Abs(off.Max - 0.18f) < 1e-4f
+                          && Math.Abs(refitted.Air - 36.8f) < 0.3f && Math.Abs(refitted.Max - 0.36f) < 1e-4f,
+                        $"the S282's second air pump has no valve of its own and runs on the stock pump's: fitted {open.Air:F1} L/s, " +
+                        $"taken off {off.Air:F1}, fitted again {refitted.Air:F1}");
+                }
+                finally
+                {
+                    Upgrades.Fittings.ClearLocalForTests();
+                    Upgrades.Fittings.InCareerOverride = prevCareer;
+                    RealisticFiring.Main.Settings = prevSettings;
+                }
             }
             finally
             {
@@ -4071,6 +4189,16 @@ namespace RealisticFiring.AdapterCheck
             harmony.UnpatchAll(id);
             Check(failed.Count == 1 && failed[0] == typeof(BrokenProbePatch).FullName && errors.Count == 1 && patched,
                 "patches apply a class at a time: one that fails is named in the log and the next still applies");
+
+            // Only classes with a Harmony attribute go to Harmony: the same classes its own reading finds patches in,
+            // so none is lost, and the plain components it threw on under 2.4.3 (a player's log, 2026-12-09) stay out.
+            var all = HarmonyLib.AccessTools.GetTypesFromAssembly(typeof(RealisticFiring.Main).Assembly);
+            var filtered = all.Where(t => t.IsDefined(typeof(HarmonyLib.HarmonyAttribute), false)).ToList();
+            var harmonys = all.Where(t => { var a = HarmonyLib.HarmonyMethodExtensions.GetFromType(t); return a != null && a.Count > 0; }).ToList();
+            var differ = filtered.Except(harmonys).Concat(harmonys.Except(filtered)).Select(t => t.FullName).ToList();
+            Check(differ.Count == 0 && filtered.Count > 50 && !filtered.Any(t => t.Name == "ChimneyPlume" || t.Name == "SteamVents"),
+                $"patching passes Harmony the {filtered.Count} classes it finds patches in, and not the plume's components" +
+                (differ.Count > 0 ? $" (differ: {string.Join(", ", differ)})" : ""));
         }
 
         // The realistic fires fed to Realistic Stack Effects: every field of

@@ -87,8 +87,9 @@ namespace RealisticFiring.Upgrades
                         kiosk.SetActiveDisplay(list);
                         break;
                     }
-                    // Short, the register plays its not-enough sound and the screen stays.
-                    if (!upgrade.CanBuyFor(targetCar) || !register.Buy())
+                    // Short, the register plays its not-enough sound and the screen stays. One sold free takes
+                    // no cash: the register has nothing in its basket at no cost, and would refuse it.
+                    if (!upgrade.CanBuyFor(targetCar) || upgrade.Price > 0 && !register.Buy())
                         break;
                     upgrade.BuyFor(targetCar);
                     var idForLog = quotedScope == UpgradeScope.PerLocomotive ? targetId : null;

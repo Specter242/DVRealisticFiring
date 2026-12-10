@@ -127,23 +127,24 @@ namespace RealisticFiring
         // atmosphere; the sim's are absolute.
         private static float Gauge(float bar) => Mathf.Max(0f, bar - 1f);
 
-        // The pressure he reads; a guest's fireman reads nothing, and its card takes the gauge.
-        private static float Pressure(FiremanRig rig) => Net.IsClient ? rig.BoilerPressure : rig.Readings.Pressure;
+        // The pressure he reads; a following game's fireman reads nothing, and its card takes the gauge.
+        private static float Pressure(FiremanRig rig) => Net.Follows(rig.Car) ? rig.BoilerPressure : rig.Readings.Pressure;
 
-        // A host's fireman tending a starter fire works out no target, and before his first word a guest has none.
-        private static bool TargetKnown(AutoFiremanBase man) => !Net.IsClient || man.HostHeard && man.PressureTarget > 0f;
+        // A simulating game's fireman tending a starter fire works out no target, and before his first word a following game has none.
+        private static bool TargetKnown(FiremanRig rig) => !Net.Follows(rig.Car) || rig.Fireman.HostHeard && rig.Fireman.PressureTarget > 0f;
 
         private static Card Read(FiremanRig rig, FiremanMode mode)
         {
             var c = new Card { Loco = rig.Car.ID };
             var man = rig.Fireman;
-            // A guest's fireman never works: what the card shows of him is the host's, mirrored (ClientMirror).
-            // An order just given here shows before the host's first word on it, with nothing yet to show.
-            var heard = !Net.IsClient || man.HostHeard;
+            // A following game's fireman never works: what the card shows of him is the simulating game's, mirrored (ClientMirror).
+            // An order just given here shows before that game's first word on it, with nothing yet to show.
+            var follows = Net.Follows(rig.Car);
+            var heard = !follows || man.HostHeard;
             var warnings = Leveled(rig.Actions.Notices, rig.CoalFireman != null).Where(_ => heard).ToList();
-            if (Net.IsClient)
+            if (follows)
             {
-                c.Notes.Add(new Note { Level = AdviceLevel.Ok, Text = "In multiplayer the host's fireman does the work." });
+                c.Notes.Add(new Note { Level = AdviceLevel.Ok, Text = $"In multiplayer the {Net.Simulator}'s fireman does the work." });
                 if (mode != FiremanMode.Off)
                 {
                     if (heard)
@@ -163,7 +164,7 @@ namespace RealisticFiring
 
             c.Plate = Modes.First(m => m.Mode == mode).Plate;
             // Until a guest has the host's target the line leaves it out (Ace, DV Discord, 2026-11-19: "0.0 of 0.0 bar").
-            c.Line = (TargetKnown(man)
+            c.Line = (TargetKnown(rig)
                          ? $"{Gauge(Pressure(rig)):F1} of {Gauge(man.PressureTarget):F1} bar · glass {P0(rig.GlassShown)}"
                          : $"{Gauge(Pressure(rig)):F1} bar · glass {P0(rig.GlassShown)}") +
                      (man.Call == FiremanCall.HeavyAhead ? " · building for heavy work" : man.Call == FiremanCall.EasingOff ? " · easing off" : "");
@@ -195,7 +196,7 @@ namespace RealisticFiring
         {
             var man = rig.Fireman;
             var r = rig.Readings;
-            if (TargetKnown(man))
+            if (TargetKnown(rig))
                 rows.Add(new Row { Label = "Pressure", Value = $"{Gauge(Pressure(rig)):F1} bar · holding {Gauge(man.PressureTarget):F1} · lifts {Gauge(r.SafetyValve):F1}" });
             if (rig.CoalFireman is AutoFireman coal)
             {
@@ -238,8 +239,8 @@ namespace RealisticFiring
                         (man.BlowingGlass ? " · blowing glass" : ""),
                 Level = man.OnPump ? null : InjectorLevel(r.Injector),
             });
-            // The road is the host's fireman's to read, and not sent.
-            if (!Net.IsClient)
+            // The road is the simulating game's fireman's to read, and not sent.
+            if (!Net.Follows(rig.Car))
                 RoadRows(rig.Road, rows);
             var held = rig.Held.Select(h => $"{h.Name} {h.Left:F0} s").ToList();
             if (held.Count > 0)
@@ -453,7 +454,7 @@ namespace RealisticFiring
                          (man.OnPump ? $"feed pump {r.Pump.ToString().ToLowerInvariant()}" : $"injector {r.Injector.ToString().ToLowerInvariant()}") +
                          (man.BlowingDown ? "; blowing down" : "") +
                          (man.BlowingGlass ? "; blowing glass through" : "");
-            if (!Net.IsClient)
+            if (!Net.Follows(rig.Car))
                 yield return DescribeRoad(rig.Road);
             var held = rig.Held.Select(h => $"{h.Name} ({h.Left:F0} s)").ToList();
             if (held.Count > 0)

@@ -81,7 +81,12 @@ namespace RealisticFiring.Visuals
             return Measure(wheel, car.forward, car, turned: true, checks: false);
         }
 
-        /// <summary>The wheel's center and its axis into the backhead, in the world, for putting a working valve in its place.</summary>
+        /// <summary>
+        /// The wheel's center and its own axis into the backhead, in the world,
+        /// for putting a working valve in its place: of the mesh's three axes,
+        /// the one nearest the loco's length (the 2901's lean with its
+        /// backhead), through the middle of its wheel and stem.
+        /// </summary>
         public static bool TryPlaceOf(Transform wheel, Transform car, out Vector3 center, out Vector3 intoBackhead)
         {
             center = wheel.position;
@@ -90,6 +95,31 @@ namespace RealisticFiring.Visuals
             if (filter == null || filter.sharedMesh == null)
                 return false;
             center = wheel.TransformPoint(filter.sharedMesh.bounds.center);
+            var best = 0f;
+            foreach (var axis in new[] { wheel.right, wheel.up, wheel.forward })
+            {
+                var along = Vector3.Dot(axis.normalized, car.forward);
+                if (Mathf.Abs(along) > Mathf.Abs(best))
+                {
+                    best = along;
+                    intoBackhead = (along < 0f ? -axis : axis).normalized;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Puts the look drawn on <paramref name="control"/> exactly where the
+        /// loose <paramref name="wheel"/> it was taken from is drawn, so the
+        /// valve shows as the cab's own wheel on its own bonnet and turns
+        /// about the control's axis through it; false without a look.
+        /// </summary>
+        public static bool Seat(Transform control, Transform wheel)
+        {
+            var look = control.Find(LookName);
+            if (look == null)
+                return false;
+            look.SetPositionAndRotation(wheel.position, wheel.rotation);
             return true;
         }
 

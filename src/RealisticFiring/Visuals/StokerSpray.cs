@@ -352,7 +352,7 @@ namespace RealisticFiring.Visuals
 
         private Stoker Shown(StokerFlow flow)
         {
-            if (!Net.IsClient)
+            if (!Net.Follows(firebox.Car))
                 return null;
             if (shown == null && Time.time >= nextShownLook)
             {

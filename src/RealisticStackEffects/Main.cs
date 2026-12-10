@@ -75,6 +75,10 @@ namespace RealisticStackEffects
             var failed = new List<string>();
             foreach (var type in types)
             {
+                // Only classes Harmony would patch: Harmony 2.4.3 threw on two plain components
+                // instead of passing over them, a false "patches failed" (a player's log, 2026-12-09).
+                if (!type.IsDefined(typeof(HarmonyAttribute), false))
+                    continue;
                 try
                 {
                     harmony.CreateClassProcessor(type).Patch();
@@ -125,6 +129,9 @@ namespace RealisticStackEffects
             public GameObject PlumePrefab => StackAssets.Prefab;
             public Material CompositeMaterial => StackAssets.CompositeMaterial;
             public Material DepthMaterial => StackAssets.DepthMaterial;
+            public ComputeShader PlumeTileShader => StackAssets.PlumeTileShader;
+            public Material PlumeTileCompositeMaterial => StackAssets.PlumeTileCompositeMaterial;
+            public TextAsset PlumeHullAsset => StackAssets.PlumeHullAsset;
         }
     }
 }

@@ -3,6 +3,7 @@ using System.Linq;
 using DV.CabControls;
 using DV.Interaction;
 using DV.ThingTypes;
+using RealisticFiring.Visuals;
 using Unity.Mathematics;
 using UnityEngine;
 using VerletRope;
@@ -103,6 +104,7 @@ namespace RealisticFiring.Shed
             var holder = new GameObject("RealisticFiring hose (being built)");
             holder.SetActive(false);
             var copy = Object.Instantiate(original, holder.transform, false);
+            CopiedMaterials.Own(copy);
             copy.name = $"RealisticFiring {kind.Name}";
 
             StripRuntimeParts(copy);

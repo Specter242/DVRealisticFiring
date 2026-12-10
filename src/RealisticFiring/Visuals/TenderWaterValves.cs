@@ -80,6 +80,7 @@ namespace RealisticFiring.Visuals
             frame.gameObject.SetActive(false);
             frame.SetParent(root, false);
             var holder = Object.Instantiate(source.gameObject, frame, false).transform;
+            CopiedMaterials.Own(holder.gameObject);
             var spec = holder.GetComponentInChildren<Puller>(true);
             var control = spec.transform;
             var pivot = spec.pivot != null ? spec.pivot : control.parent;

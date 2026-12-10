@@ -117,7 +117,7 @@ namespace RealisticFiring.Sim
                     pendingPumpSteam = 0f;
                 }
             }
-            else if (PumpWaiting && !Net.IsClient)
+            else if (PumpWaiting && !Net.Follows(Car))
                 PumpFlow = default;
         }
 

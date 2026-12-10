@@ -68,6 +68,9 @@ namespace RealisticFiring
         private void Update()
         {
 #if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Begin();
+#endif
+#if !PUBLIC_RELEASE
             PerfMeter.Frame();
             var start = PerfMeter.Start();
             if (Main.Settings.DumpUnderEngine)
@@ -121,21 +124,50 @@ namespace RealisticFiring
                 FirstSteps();
             }
             catch (System.Exception e) { Faults.Report("the mod's keys", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the mod's keys");
+#endif
             useGUILayout = NeedsGuiLayout;
             try { Visuals.CabPreload.Update(); }
             catch (System.Exception e) { Faults.Report("the nearby engines' cabs", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the nearby engines' cabs");
+#endif
             try { Sim.AutoFireDoorRig.Tick(); }
             catch (System.Exception e) { Faults.Report("the automatic fire door", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the automatic fire door");
+#endif
+            try { Visuals.S282TwoPersonCab.EnsureFitted(); }
+            catch (System.Exception e) { Faults.Report("the S282's two-person cab", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the S282's two-person cab");
+#endif
             try { Visuals.StokerCab.EnsureBuilt(); }
             catch (System.Exception e) { Faults.Report("the stoker's cab controls", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the stoker's cab controls");
+#endif
             try { Visuals.FeedPumpCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the feed pump's cab controls", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the feed pump's cab controls");
+#endif
             try { Visuals.BoosterCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the booster's cab controls", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the booster's cab controls");
+#endif
             try { Visuals.JetsCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the over-fire jets' valve in the cab", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the over-fire jets' valve in the cab");
+#endif
             try { Visuals.DriftingValveCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the drifting valve in the cab", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the drifting valve in the cab");
+#endif
 #if !PUBLIC_RELEASE
             try
             {
@@ -143,27 +175,65 @@ namespace RealisticFiring
                 Diagnostics.ShedSurvey.ProbeRoofs();
             }
             catch (System.Exception e) { Faults.Report("the shed survey", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the shed survey");
+#endif
 #endif
             try { Visuals.EngineSteam.Update(); }
             catch (System.Exception e) { Faults.Report("the engine's steam", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the engine's steam");
+#endif
             try { Visuals.EngineLeaks.Update(); }
             catch (System.Exception e) { Faults.Report("the leaks around the engine", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the leaks around the engine");
+#endif
             try { Visuals.DriftSounds.Scan(); }
             catch (System.Exception e) { Faults.Report("the drifting fittings' sounds", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the drifting fittings' sounds");
+#endif
             try { Shed.ShedStands.Update(); }
             catch (System.Exception e) { Faults.Report("the shed stands", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the shed stands");
+#endif
             try { Visuals.OilBurnerCab.EnsureBuilt(); }
             catch (System.Exception e) { Faults.Report("the oil burner's cab controls", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the oil burner's cab controls");
+#endif
             try { Visuals.S282OilTender.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the S282's oil tender", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the S282's oil tender");
+#endif
+            try { Visuals.S282SecondAirPump.EnsureFitted(); }
+            catch (System.Exception e) { Faults.Report("the S282's second air pump", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the S282's second air pump");
+#endif
             try { Visuals.S282OilCab.EnsureFitted(); }
             catch (System.Exception e) { Faults.Report("the S282's oil burner cab", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the S282's oil burner cab");
+#endif
             try { Upgrades.S282LiveConversion.Tick(); }
             catch (System.Exception e) { Faults.Report("the S282's conversion where it stands", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the S282's conversion where it stands");
+#endif
             try { Visuals.OilFlareback.Update(); }
             catch (System.Exception e) { Faults.Report("the oil flareback", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the oil flareback");
+#endif
             try { Visuals.JetBlowback.Update(); }
             catch (System.Exception e) { Faults.Report("the jets' blowback", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the jets' blowback");
+#endif
             Visuals.CabPreload.EndOfUpdate();
 #if !PUBLIC_RELEASE
             PerfMeter.Stop(PerfSection.Controller, start);
@@ -214,7 +284,7 @@ namespace RealisticFiring
             if (settings.RenewBoilerNow)
             {
                 settings.RenewBoilerNow = false;
-                Notify(Net.IsClient ? "Only the host can renew the boiler"
+                Notify(Net.Follows(PlayerManager.Car) ? $"Only the {Net.Simulator} can renew the boiler"
                     : BoilerWaterRig.TryGetTended(PlayerManager.Car, out var renewed) && renewed.Renew("renewed from the settings")
                         ? "Boiler renewed with a new fusible plug: relight the fire"
                         : "No boiler on this loco to renew");
@@ -367,9 +437,9 @@ namespace RealisticFiring
         // the rig's reading, the host's on a client.
         private void UpdateFilling(InjectorRig rig, bool pumping)
         {
-            if (Net.IsClient)
+            if (Net.Follows(rig.Car))
             {
-                // The host tells a guest why their pump does nothing.
+                LetGoOfLocalPump();
                 PumpRemotely(pumping ? rig.Car : null);
                 return;
             }
@@ -454,15 +524,26 @@ namespace RealisticFiring
         private InjectorRig pumpedRig;
         private TrainCar remotePumpCar;
 
-        // Lets go of the hand pump on any loco but this one.
+ internal static void PumpAgain(TrainCar car)
+        {
+            if (instance != null && car != null && instance.remotePumpCar == car)
+                Net.TrySend(car, FireAction.HandPumpOn);
+        }
+
+        private void LetGoOfLocalPump()
+        {
+            if (pumpedRig == null)
+                return;
+            pumpedRig.HandPumping = false;
+            pumpedRig = null;
+        }
+
+        // Lets go of the hand pump on any loco but this one: one another game
+        // simulates, by a request, and one simulated here.
         private void LetGoOfPump(InjectorRig keep)
         {
-            if (Net.IsClient)
-            {
-                if (keep == null)
-                    PumpRemotely(null);
-                return;
-            }
+            if (remotePumpCar != null && (keep == null || keep.Car != remotePumpCar))
+                PumpRemotely(null);
             if (pumpedRig != null && pumpedRig != keep)
             {
                 pumpedRig.HandPumping = false;
@@ -470,9 +551,9 @@ namespace RealisticFiring
             }
         }
 
-        // On a multiplayer client the host fills the boiler: the hand pump goes
-        // to it as a request for the loco pumped, and stops there, wherever the
-        // player has gone since.
+        // On a loco another game simulates, that game fills the boiler: the hand
+        // pump goes to it as a request for the loco pumped, and stops there,
+        // wherever the player has gone since.
         private void PumpRemotely(TrainCar car)
         {
             if (car == remotePumpCar)

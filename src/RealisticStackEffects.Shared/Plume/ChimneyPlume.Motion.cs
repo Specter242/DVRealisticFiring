@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using RealisticStackEffects.Core;
 using UnityEngine;
 
@@ -191,6 +193,8 @@ namespace RealisticStackEffects
                         ? 1f
                         : PlumeRise.PuffAgeScale(wispTrainSpeed, plume.PlayingTime, Mathf.Max(Look.WispAgeTo, Look.ThinWispAgeTo), Look.PuffTrail);
                     puffMaterial.SetFloat(PuffAgeScaleId, ageScale);
+                    if (system == smoke)
+                        lastPuffAgeScale = ageScale;
                 }
                 Carry(system, plume, count, new PlumeAloft.Air
                 {
@@ -397,6 +401,18 @@ namespace RealisticStackEffects
         // The cloud's and sooty core's particles: held thin in the narrow-jet
         // zone and moved with the stack as Drift does there; above it carried
         // as the plume.
+        // Reusable scratch arrays for parallel Carry (zero per-frame allocations).
+        private PlumeAloft.Record[] workRecords = new PlumeAloft.Record[0];
+        private Vector3[] workDrawnPos = new Vector3[0];
+        private float[] workAge = new float[0];
+        private int[] workDueIndices = new int[0];
+        private bool[] workInZone = new bool[0];
+        private readonly PlumeAloft.Stats[] parallelChunkStats = new PlumeAloft.Stats[8];
+        private readonly float[] parallelChunkTops = new float[8];
+        private readonly Vector3[] customChunkMin = new Vector3[8];
+        private readonly Vector3[] customChunkMax = new Vector3[8];
+        private readonly float[] customChunkRad = new float[8];
+
         private void Carry(ParticleSystem system, PlumeAloft plume, int count, PlumeAloft.Air air,
             Vector3 emitter, Vector3 axis, float zone, Vector3 zoneTop, Vector3 carried)
         {
@@ -408,102 +424,306 @@ namespace RealisticStackEffects
             using (StackHost.TimePhase(PlumePhase.Carry))
             {
                 plume.Begin(air, count);
-                for (var i = 0; i < count; i++)
+                if (count >= 128 && plume.CanParallelWork)
                 {
-                    // In its place in the buffer: copied out and back, 132
-                    // bytes each way for every particle every pass.
-                    ref var particle = ref buffer[i];
-                    // Unity advances particles by velocity * dt after Update()
-                    // and before rendering, while newly emitted moving-train
-                    // particles start behind the stack by -carVelocity * dt.
-                    // Measure barrel/lip clearance at the drawn position so
-                    // moving trains neither pinch at the lip nor poke outside.
-                    var drawnPos = particle.position + particle.velocity * step;
-                    var inZone = InZone(drawnPos, emitter, axis, zone);
-                    if (inZone)
+                    if (workRecords.Length < count)
                     {
-                        var upward = Mathf.Max(Vector3.Dot(particle.velocity - carried, axis), MinZoneRise);
-                        particle.velocity = carried + axis * upward;
-                        drawnPos = particle.position + particle.velocity * step;
+                        var cap = Mathf.NextPowerOfTwo(count);
+                        workRecords = new PlumeAloft.Record[cap];
+                        workDrawnPos = new Vector3[cap];
+                        workAge = new float[cap];
+                        workDueIndices = new int[cap];
+                        workInZone = new bool[cap];
                     }
-                    if (plume.Turn(ref particle, inZone, i))
+                    // Fast serial pre-pass: resolve records, enforce inZone velocity, accumulate age-band middles, compact due indices
+                    var dueCount = 0;
+                    for (var i = 0; i < count; i++)
                     {
-                        // From the lip's middle at this frame's drawn position:
-                        // below it in the stack, above it out.
-                        var offset = drawnPos - zoneTop;
-                        var height = Vector3.Dot(offset, air.Up);
-                        var along = Vector3.Dot(offset, axis);
-                        var horiz = (offset - axis * along).magnitude;
-                        var above = inZone ? along : offset.magnitude;
-                        plume.Work(ref particle, height, Least(inZone ? along : Mathf.Max(0f, height), plume.HardOf(plume.Last, beatHard), plume.Last.Parcel.Surge, plume.Last.Parcel.Radial), Widest(inZone ? along : height, horiz), inZone, above);
-                        if (!inZone && height < 2f)
+                        ref var particle = ref buffer[i];
+                        var drawnPos = particle.position + particle.velocity * step;
+                        var inZone = InZone(drawnPos, emitter, axis, zone);
+                        if (inZone)
                         {
-                            var nextOffset = particle.position + particle.velocity * step - zoneTop;
-                            var nextHeight = Vector3.Dot(nextOffset, air.Up);
-                            var nextAlong = Vector3.Dot(nextOffset, axis);
-                            var nextHoriz = (nextOffset - axis * nextAlong).magnitude;
-                            var nextWidest = Widest(nextHeight, nextHoriz);
-                            if (particle.startSize > nextWidest)
-                                particle.startSize = nextWidest;
+                            var upward = Mathf.Max(Vector3.Dot(particle.velocity - carried, axis), MinZoneRise);
+                            particle.velocity = carried + axis * upward;
+                            drawnPos = particle.position + particle.velocity * step;
+                        }
+                        var due = plume.Turn(ref particle, inZone, i);
+                        workRecords[i] = plume.Last;
+                        if (due)
+                        {
+                            workDueIndices[dueCount++] = i;
+                            workInZone[i] = inZone;
+                            workDrawnPos[i] = drawnPos;
+                            workAge[i] = Mathf.Max(0f, particle.startLifetime - particle.remainingLifetime);
                         }
                     }
-                    // SetParticles drops the dead and moves the last survivors
-                    // into their places, but the custom data written after it
-                    // goes by place: a moved particle drew a dead one's wisp, turn
-                    // and age for a frame (Sol, 2026-10-23). Dropped here first,
-                    // each keeps its own.
-                    if (compact && particle.remainingLifetime <= 0f)
-                        continue;
-                    plume.Keep(kept);
-                    if (kept != i)
-                        buffer[kept] = particle;
-                    kept++;
+                    // Coarse-chunked parallel Work across CPU cores over ONLY due particles (zero per-frame alloc)
+                    if (dueCount >= 256)
+                    {
+                        var workers = Math.Max(2, Math.Min(4, Environment.ProcessorCount));
+                        var chunkSize = Math.Max(48, (dueCount + workers - 1) / workers);
+                        var chunks = (dueCount + chunkSize - 1) / chunkSize;
+                        var hardFallback = beatHard;
+                        Parallel.For(0, chunks, c =>
+                        {
+                            var start = c * chunkSize;
+                            var end = Math.Min(dueCount, start + chunkSize);
+                            var ls = default(PlumeAloft.Stats);
+                            var lt = 0f;
+                            for (var d = start; d < end; d++)
+                            {
+                                var i = workDueIndices[d];
+                                ref var particle = ref buffer[i];
+                                var rec = workRecords[i];
+                                var inZone = workInZone[i];
+                                var offset = workDrawnPos[i] - zoneTop;
+                                var height = Vector3.Dot(offset, air.Up);
+                                var along = Vector3.Dot(offset, axis);
+                                var horiz = (offset - axis * along).magnitude;
+                                var above = inZone ? along : offset.magnitude;
+                                plume.WorkDirect(ref particle, rec, workAge[i], height,
+                                    Least(inZone ? along : Mathf.Max(0f, height), plume.HardOf(rec, hardFallback), rec.Parcel.Surge, rec.Parcel.Radial),
+                                    Widest(inZone ? along : height, horiz), inZone, above, ref ls, ref lt, parallel: true);
+                                if (!inZone && height < 2f)
+                                {
+                                    var nextOffset = particle.position + particle.velocity * step - zoneTop;
+                                    var nextHeight = Vector3.Dot(nextOffset, air.Up);
+                                    var nextAlong = Vector3.Dot(nextOffset, axis);
+                                    var nextHoriz = (nextOffset - axis * nextAlong).magnitude;
+                                    var nextWidest = Widest(nextHeight, nextHoriz);
+                                    if (particle.startSize > nextWidest)
+                                        particle.startSize = nextWidest;
+                                }
+                            }
+                            parallelChunkStats[c] = ls;
+                            parallelChunkTops[c] = lt;
+                        });
+                        for (var c = 0; c < chunks; c++)
+                            plume.MergeParallelStats(parallelChunkStats[c], parallelChunkTops[c]);
+                    }
+                    else if (dueCount > 0)
+                    {
+                        var ls = default(PlumeAloft.Stats);
+                        var lt = 0f;
+                        var hardFallback = beatHard;
+                        for (var d = 0; d < dueCount; d++)
+                        {
+                            var i = workDueIndices[d];
+                            ref var particle = ref buffer[i];
+                            var rec = workRecords[i];
+                            var inZone = workInZone[i];
+                            var offset = workDrawnPos[i] - zoneTop;
+                            var height = Vector3.Dot(offset, air.Up);
+                            var along = Vector3.Dot(offset, axis);
+                            var horiz = (offset - axis * along).magnitude;
+                            var above = inZone ? along : offset.magnitude;
+                            plume.WorkDirect(ref particle, rec, workAge[i], height,
+                                Least(inZone ? along : Mathf.Max(0f, height), plume.HardOf(rec, hardFallback), rec.Parcel.Surge, rec.Parcel.Radial),
+                                Widest(inZone ? along : height, horiz), inZone, above, ref ls, ref lt, parallel: false);
+                            if (!inZone && height < 2f)
+                            {
+                                var nextOffset = particle.position + particle.velocity * step - zoneTop;
+                                var nextHeight = Vector3.Dot(nextOffset, air.Up);
+                                var nextAlong = Vector3.Dot(nextOffset, axis);
+                                var nextHoriz = (nextOffset - axis * nextAlong).magnitude;
+                                var nextWidest = Widest(nextHeight, nextHoriz);
+                                if (particle.startSize > nextWidest)
+                                    particle.startSize = nextWidest;
+                            }
+                        }
+                        plume.MergeParallelStats(ls, lt);
+                    }
+                    // Fast serial compaction
+                    for (var i = 0; i < count; i++)
+                    {
+                        ref var particle = ref buffer[i];
+                        if (compact && particle.remainingLifetime <= 0f)
+                            continue;
+                        plume.SetPlaced(kept, workRecords[i]);
+                        if (kept != i)
+                            buffer[kept] = particle;
+                        kept++;
+                    }
+                }
+                else
+                {
+                    for (var i = 0; i < count; i++)
+                    {
+                        // In its place in the buffer: copied out and back, 132
+                        // bytes each way for every particle every pass.
+                        ref var particle = ref buffer[i];
+                        var drawnPos = particle.position + particle.velocity * step;
+                        var inZone = InZone(drawnPos, emitter, axis, zone);
+                        if (inZone)
+                        {
+                            var upward = Mathf.Max(Vector3.Dot(particle.velocity - carried, axis), MinZoneRise);
+                            particle.velocity = carried + axis * upward;
+                            drawnPos = particle.position + particle.velocity * step;
+                        }
+                        if (plume.Turn(ref particle, inZone, i))
+                        {
+                            var offset = drawnPos - zoneTop;
+                            var height = Vector3.Dot(offset, air.Up);
+                            var along = Vector3.Dot(offset, axis);
+                            var horiz = (offset - axis * along).magnitude;
+                            var above = inZone ? along : offset.magnitude;
+                            plume.Work(ref particle, height, Least(inZone ? along : Mathf.Max(0f, height), plume.HardOf(plume.Last, beatHard), plume.Last.Parcel.Surge, plume.Last.Parcel.Radial), Widest(inZone ? along : height, horiz), inZone, above);
+                            if (!inZone && height < 2f)
+                            {
+                                var nextOffset = particle.position + particle.velocity * step - zoneTop;
+                                var nextHeight = Vector3.Dot(nextOffset, air.Up);
+                                var nextAlong = Vector3.Dot(nextOffset, axis);
+                                var nextHoriz = (nextOffset - axis * nextAlong).magnitude;
+                                var nextWidest = Widest(nextHeight, nextHoriz);
+                                if (particle.startSize > nextWidest)
+                                    particle.startSize = nextWidest;
+                            }
+                        }
+                        if (compact && particle.remainingLifetime <= 0f)
+                            continue;
+                        plume.Keep(kept);
+                        if (kept != i)
+                            buffer[kept] = particle;
+                        kept++;
+                    }
                 }
                 count = kept;
                 plume.End();
             }
             plumeTop = Mathf.Max(plumeTop, plume.Top);
             UploadParticles(system, count);
+            var targetShape = system == sootCore ? sootShapeData : shapeData;
+            var targetExtra = system == sootCore ? sootExtraData : extraData;
+            var tiled = PlumeTileRenderer.Active;
             using (StackHost.TimePhase(PlumePhase.CustomData))
             {
-                // The values by place, a place for each particle the system
-                // now holds: its dead dropped above, as many as were sent.
-                if (compact)
+                if (compact || tiled)
                 {
-                    Size(shapeData, count);
-                    Size(extraData, count);
+                    Size(targetShape, count);
+                    Size(targetExtra, count);
                 }
                 else
                 {
-                    system.GetCustomParticleData(shapeData, ParticleSystemCustomData.Custom1);
-                    system.GetCustomParticleData(extraData, ParticleSystemCustomData.Custom2);
+                    system.GetCustomParticleData(targetShape, ParticleSystemCustomData.Custom1);
+                    system.GetCustomParticleData(targetExtra, ParticleSystemCustomData.Custom2);
                 }
                 var wisps = rollingPuffs > 0;
-                // Rolling steam's wisp is one of the wisp flipbook's rows (x,
-                // rounded; its fraction its own start in the row × 0.49), at
-                // its own turn (y), how hard its beat was (z), its frames by
-                // age, played over the system's own lifetime as the flipbook
-                // was (PlumeAloft), the last held: its share of that time (w).
                 var longFrom = Mathf.Min(Look.LongPuffsFrom, Look.LongPuffsBy - 0.01f);
-                var filled = Mathf.Min(count, Mathf.Min(shapeData.Count, extraData.Count));
-                for (var i = 0; i < filled; i++)
+                var invLongSpan = 1f / (Look.LongPuffsBy - longFrom);
+                var wispSpin = Look.WispSpin;
+                var wispSpinEase = Look.WispSpinEase;
+                var filled = Mathf.Min(count, Mathf.Min(targetShape.Count, targetExtra.Count));
+                var minB = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                var maxB = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                var maxRad = 0f;
+                var trackBounds = tiled && system == smoke;
+                if (filled >= 2048)
                 {
-                    var record = plume.At(i);
-                    var age = buffer[i].startLifetime - buffer[i].remainingLifetime;
-                    if (wisps)
+                    var workers = Math.Max(2, Math.Min(4, Environment.ProcessorCount));
+                    var chunkSize = Math.Max(128, (filled + workers - 1) / workers);
+                    var chunks = (filled + chunkSize - 1) / chunkSize;
+                    var hardFallback = beatHard;
+                    Parallel.For(0, chunks, c =>
                     {
-                        var hard = Mathf.SmoothStep(0f, 1f, (plume.HardOf(record, beatHard) - longFrom) / (Look.LongPuffsBy - longFrom));
-                        shapeData[i] = plume.WispOf(record, age, Look.WispSpin, Look.WispSpinEase, hard);
-                    }
-                    else if (air.Shape)
+                        var start = c * chunkSize;
+                        var end = Math.Min(filled, start + chunkSize);
+                        var lMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+                        var lMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+                        var lRad = 0f;
+                        for (var i = start; i < end; i++)
+                        {
+                            var record = plume.At(i);
+                            var age = buffer[i].startLifetime - buffer[i].remainingLifetime;
+                            if (wisps)
+                            {
+                                var hard = Mathf.SmoothStep(0f, 1f, (plume.HardOf(record, hardFallback) - longFrom) * invLongSpan);
+                                targetShape[i] = plume.WispOf(record, age, wispSpin, wispSpinEase, hard);
+                            }
+                            else if (air.Shape)
+                            {
+                                targetShape[i] = record.Shape;
+                            }
+                            targetExtra[i] = plume.ExtraOf(record, age, buffer[i].position);
+                            if (trackBounds)
+                            {
+                                var p = buffer[i].position;
+                                if (p.x < lMin.x) lMin.x = p.x;
+                                if (p.y < lMin.y) lMin.y = p.y;
+                                if (p.z < lMin.z) lMin.z = p.z;
+                                if (p.x > lMax.x) lMax.x = p.x;
+                                if (p.y > lMax.y) lMax.y = p.y;
+                                if (p.z > lMax.z) lMax.z = p.z;
+                                var sz = buffer[i].startSize;
+                                if (sz > lRad) lRad = sz;
+                            }
+                        }
+                        if (trackBounds)
+                        {
+                            customChunkMin[c] = lMin;
+                            customChunkMax[c] = lMax;
+                            customChunkRad[c] = lRad;
+                        }
+                    });
+                    if (trackBounds)
                     {
-                        shapeData[i] = record.Shape;
+                        for (var c = 0; c < chunks; c++)
+                        {
+                            minB = Vector3.Min(minB, customChunkMin[c]);
+                            maxB = Vector3.Max(maxB, customChunkMax[c]);
+                            if (customChunkRad[c] > maxRad) maxRad = customChunkRad[c];
+                        }
                     }
-                    extraData[i] = plume.ExtraOf(record, age, buffer[i].position);
                 }
-                if (wisps || air.Shape)
-                    system.SetCustomParticleData(shapeData, ParticleSystemCustomData.Custom1);
-                system.SetCustomParticleData(extraData, ParticleSystemCustomData.Custom2);
+                else
+                {
+                    for (var i = 0; i < filled; i++)
+                    {
+                        var record = plume.At(i);
+                        var age = buffer[i].startLifetime - buffer[i].remainingLifetime;
+                        if (wisps)
+                        {
+                            var hard = Mathf.SmoothStep(0f, 1f, (plume.HardOf(record, beatHard) - longFrom) * invLongSpan);
+                            targetShape[i] = plume.WispOf(record, age, wispSpin, wispSpinEase, hard);
+                        }
+                        else if (air.Shape)
+                        {
+                            targetShape[i] = record.Shape;
+                        }
+                        targetExtra[i] = plume.ExtraOf(record, age, buffer[i].position);
+                        if (trackBounds)
+                        {
+                            var p = buffer[i].position;
+                            if (p.x < minB.x) minB.x = p.x;
+                            if (p.y < minB.y) minB.y = p.y;
+                            if (p.z < minB.z) minB.z = p.z;
+                            if (p.x > maxB.x) maxB.x = p.x;
+                            if (p.y > maxB.y) maxB.y = p.y;
+                            if (p.z > maxB.z) maxB.z = p.z;
+                            var sz = buffer[i].startSize;
+                            if (sz > maxRad) maxRad = sz;
+                        }
+                    }
+                }
+                if (tiled && system == smoke)
+                {
+                    if (filled > 0)
+                    {
+                        var pad = Vector3.one * (maxRad * Mathf.Max(1f, Look.Grow) * 0.5f);
+                        var wMin = WorldPoint(system, minB) - pad;
+                        var wMax = WorldPoint(system, maxB) + pad;
+                        tileBounds = new Bounds((wMin + wMax) * 0.5f, wMax - wMin);
+                        hasTileBounds = true;
+                    }
+                    else
+                        hasTileBounds = false;
+                }
+                if (!tiled)
+                {
+                    if (wisps || air.Shape)
+                        system.SetCustomParticleData(targetShape, ParticleSystemCustomData.Custom1);
+                    system.SetCustomParticleData(targetExtra, ParticleSystemCustomData.Custom2);
+                }
             }
             volume?.Gather(system, buffer, count);
         }

@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.32.0 (2026-12-10)
+
+**Multiplayer: everyone in a session needs 1.32.0.**
+
+- New S282 upgrade, "S282 two-person cab", free at a career manager's
+  Upgrades screen: the cab laid out for a fireman and an engineer. The
+  stoker's manifold, the feed pump's valve, their gauges and the reverse
+  lever go on the fireman's side, with a second water glass, and the
+  boiler pressure gauge moves to the middle where both can read it.
+- New S282 upgrade, "S282 second air pump" ($15,000 at a career manager's
+  Upgrades screen): a second Westinghouse air pump that fills the main
+  reservoir in half the time, for twice the pump's steam. It runs on the
+  stock compressor valve with the first.
+- New setting, "Blowdown, volume" under Sound (0 to 3): the boiler
+  blowdown is louder by default, and 0 silences it.
+- Priming with the cylinder cocks shut wears the rings and valves a tenth
+  as much as before.
+- On a map larger than the stock one, the rings and valves wear more
+  slowly to match its scale, and the game's tender multipliers are off: a
+  kilogram on the fire takes a kilogram from the tender. The stock map is
+  unchanged.
+- The fire blows back out of the door less often, and more quietly, with
+  the over-fire jets open high.
+- The S282's drop grate lever is a copy of the fire-dump lever, in the
+  deck plate's second socket.
+- Santa Fe 2901: the oil valves are on the cab's own wheels.
+- The stack smoke costs much less to draw on the graphics card, for
+  higher frame rates with the same look. Plumes out of view cost less too,
+  and the smoke fades out more smoothly.
+- Fixed the stack smoke in single-pass VR.
+- Fixed two of the mod's patches failing to load with Harmony 2.4.3.
+- Fixed the S060's injector steam lever sometimes standing off the boiler,
+  in front of the left cab window.
+- Fixed the INJ STEAM plate and the mod's other cab parts turning magenta
+  on the QJ and the S060 when DVSeasons' snow refreshes.
+- The S282's air pump leaks now show at the pump, not above the
+  smokebox's side.
+- Fixed the S282's injector steam handle looking hollow from the
+  fireman's side.
+- The gauges the mod adds have solid needles, and the FRONT JETS gauge's
+  two needles no longer flicker through each other.
+- The firebox costs less to draw while its door is shut and out of view,
+  for a slightly higher frame rate.
+- Switching an S282 retrofit (stoker, feed pump, booster or oil burner)
+  no longer needs a restart. A part switched on, or the oil burner
+  switched either way, takes effect once you step off; the stoker, feed
+  pump or booster switched off comes out at once. In a multiplayer
+  session the host's settings at load still stand.
+- Closed a gap at the end of the oil burner's heater and atomizer pipe.
+
 ## 1.31.2 (2026-12-07)
 
 **Multiplayer: everyone in a session needs 1.31.2.**

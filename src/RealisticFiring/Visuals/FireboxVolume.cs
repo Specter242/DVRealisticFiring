@@ -10,6 +10,10 @@ namespace RealisticFiring.Visuals
  internal sealed partial class FireboxVolume : MonoBehaviour
     {
         private const float ClosedUpdateTime = 0.25f;
+        // Behind a shut door with the firehole out of view (#205): its sources
+        // and airflow are stepped once a second, enough to keep its gas alive,
+        // and brought up to date the frame the hole comes into view.
+        private const float HiddenUpdateTime = 1f;
         private const float PulseMeanTime = 1f;
         private const float LickStretch = 0.35f;
 
@@ -138,6 +142,46 @@ namespace RealisticFiring.Visuals
         }
 
         private bool DoorOpen() => !firebox.HasDoorPort || firebox.DoorOpening > DoorShut;
+
+        private bool wasHidden;
+#if !PUBLIC_RELEASE
+        internal bool DevHidden => wasHidden;
+#endif
+
+        // How far round the firehole a camera's view must reach to count it in sight, m.
+        private const float HoleMargin = 0.3f;
+        private static readonly Plane[] holePlanes = new Plane[6];
+
+        /// <summary>
+        /// Whether the active camera could see the firehole now: from its cab's side of the
+        /// door's plane, with the hole (and a margin round it) inside its view. In a headset,
+        /// without a known hole or camera, or through a capture, <paramref name="whenUnknown"/>.
+        /// </summary>
+        private bool HoleInSight(bool whenUnknown)
+        {
+#if !PUBLIC_RELEASE
+            if (FireboxCapture.KeepsVisible || RealisticStackEffects.PlumeCapture.HeldAt.HasValue)
+                return true;
+#endif
+            var camera = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera : Camera.main;
+            var car = firebox.Car;
+            if (camera == null || camera.stereoEnabled || car == null || car.carLivery == null
+                || !FireholeOpening.TryHole(car.carLivery.id, out var hole))
+                return whenUnknown;
+            var frame = FiringFrame.Of(car);
+            if (frame == null)
+                return whenUnknown;
+            if (frame.InverseTransformPoint(camera.transform.position).z >= hole.Plane + HoleMargin)
+                return false;
+            var corner = frame.TransformPoint(new Vector3(hole.Middle - hole.Width / 2f, hole.Foot, hole.Plane));
+            var bounds = new Bounds(corner, Vector3.zero);
+            bounds.Encapsulate(frame.TransformPoint(new Vector3(hole.Middle + hole.Width / 2f, hole.Foot, hole.Plane)));
+            bounds.Encapsulate(frame.TransformPoint(new Vector3(hole.Middle - hole.Width / 2f, hole.Foot + hole.Height, hole.Plane)));
+            bounds.Encapsulate(frame.TransformPoint(new Vector3(hole.Middle + hole.Width / 2f, hole.Foot + hole.Height, hole.Plane)));
+            bounds.Expand(2f * HoleMargin);
+            GeometryUtility.CalculateFrustumPlanes(camera, holePlanes);
+            return GeometryUtility.TestPlanesAABB(holePlanes, bounds);
+        }
 
         // The pixels the fire is drawn over, against the screen its budget
         // was set on: both eyes' in a headset.
@@ -316,13 +360,24 @@ namespace RealisticFiring.Visuals
 #endif
             var open = near && DoorOpen();
             var closed = near && !open && ClosedFire > 0.5f;
-            var draw = open || closed;
+            // Behind a shut door the fire shows only through the firehole's
+            // perforations (#205): while the hole is out of the camera's view,
+            // the volume is not drawn and its material and textures wait,
+            // its sources and airflow stepped once a second. The frame the
+            // hole comes into view brings them all up to date before it draws.
+            var hidden = closed && !HoleInSight(whenUnknown: true);
+            if (wasHidden && !hidden)
+                closedUpdateAt = 0f;
+            wasHidden = hidden;
+            var draw = open || closed && !hidden;
             if (boxRenderer != null && boxRenderer.enabled != draw)
                 boxRenderer.enabled = draw;
             flames.VolumeDraws = show;
             // Viewed denotes the full-rate open-door path. The closed path
             // keeps its smaller drawing budget without waking that path.
-            Viewed = open && boxRenderer != null && boxRenderer.isVisible;
+            // Its renderer's isVisible is the last frame's: the hole coming
+            // into view this frame counts too, so the first frame drawn is current.
+            Viewed = open && boxRenderer != null && (boxRenderer.isVisible || HoleInSight(whenUnknown: false));
             if (!show)
                 return;
             var dt = Time.deltaTime;
@@ -339,9 +394,12 @@ namespace RealisticFiring.Visuals
             // Read the local quality each frame, outside the closed door's
             // source-upload throttle. It changes only the ray sampling;
             // the fire's motion, lighting, and sources keep their budgets.
-            var sampling = FireboxSampling.For(Main.Settings.FireboxQuality, closed, Distance <= 0f, Steps, StepLength, PixelLoad(), FireboxOffscreen.Drawing);
-            material.SetFloat(StepsId, sampling.MaxSteps);
-            material.SetFloat(StepLengthId, sampling.StepLength);
+            if (!hidden)
+            {
+                var sampling = FireboxSampling.For(Main.Settings.FireboxQuality, closed, Distance <= 0f, Steps, StepLength, PixelLoad(), FireboxOffscreen.Drawing);
+                material.SetFloat(StepsId, sampling.MaxSteps);
+                material.SetFloat(StepLengthId, sampling.StepLength);
+            }
             // The flow: up and toward the tube plate, faster with the draft and
             // on each beat; the curls a little faster than the sheets.
             var forcing = Mathf.Sqrt(Mathf.Clamp01(draft));
@@ -374,23 +432,26 @@ namespace RealisticFiring.Visuals
             tipClock = Mathf.Repeat(tipClock + Mathf.Lerp(TipWhipRateDrifting, TipWhipRateForced, forcing) * (1f + TipWhipBeat * pulse) * dt, 16f);
             // Keep the visible animation smooth through a shut door. Only
             // the sources and airflow below use its four-Hz update budget.
-            material.SetFloat(LeanId, lean);
-            material.SetVector(SheetOffsetId, sheetOffset);
-            material.SetVector(CurlOffsetId, curlOffset);
-            material.SetFloat(PulseMeanId, pulseMean);
-            material.SetFloat(LickOffsetId, lickOffset);
-            material.SetFloat(DitherFrameId, Time.frameCount % 4096);
-            material.SetFloat(TipClockId, tipClock);
-            material.SetFloat(SwayClockId, swayClock);
-            material.SetFloat(PuffClockId, puffClock);
-            material.SetFloat(RootOffsetId, rootOffset);
-            material.SetVector(PulseHistoryId, new Vector4(pulse, SurgeAgo(BeatClimbStep), SurgeAgo(2f * BeatClimbStep), SurgeAgo(3f * BeatClimbStep)));
+            if (!hidden)
+            {
+                material.SetFloat(LeanId, lean);
+                material.SetVector(SheetOffsetId, sheetOffset);
+                material.SetVector(CurlOffsetId, curlOffset);
+                material.SetFloat(PulseMeanId, pulseMean);
+                material.SetFloat(LickOffsetId, lickOffset);
+                material.SetFloat(DitherFrameId, Time.frameCount % 4096);
+                material.SetFloat(TipClockId, tipClock);
+                material.SetFloat(SwayClockId, swayClock);
+                material.SetFloat(PuffClockId, puffClock);
+                material.SetFloat(RootOffsetId, rootOffset);
+                material.SetVector(PulseHistoryId, new Vector4(pulse, SurgeAgo(BeatClimbStep), SurgeAgo(2f * BeatClimbStep), SurgeAgo(3f * BeatClimbStep)));
+            }
             if (closed)
             {
                 if (Time.unscaledTime < closedUpdateAt)
                     return;
                 dt = Mathf.Clamp(Time.time - closedUpdated, 0f, ClosedUpdateTime);
-                closedUpdateAt = Time.unscaledTime + ClosedUpdateTime;
+                closedUpdateAt = Time.unscaledTime + (hidden ? HiddenUpdateTime : ClosedUpdateTime);
 #if !PUBLIC_RELEASE
                 if (FireboxTestBed.Enabled && FreezeFlow > 0.5f)
                     dt = 0f;
@@ -401,12 +462,22 @@ namespace RealisticFiring.Visuals
             closedUpdated = Time.time;
             sourceRefreshes++;
             MeasureZones();
+            if (hidden)
+            {
+                // Out of sight: the airflow steps on (its uploads wait), the
+                // smoke's choking eases, and the fire's colours stay published
+                // for the cab's light.
+                Carry(dt, rise, forcing, upload: false);
+                EaseChoked(draft);
+                FireColors.Publish();
+                return;
+            }
             if (closed || Time.time >= zonesDueAt)
             {
                 Shape(draft);
                 zonesDueAt = Time.time + FlowStep;
             }
-            Carry(dt, rise, forcing);
+            Carry(dt, rise, forcing, upload: true);
 #if PUBLIC_RELEASE
             if (constantsVersion != 0 || archFitted != (Arch != null && Arch.Fitted))
             {
@@ -435,14 +506,7 @@ namespace RealisticFiring.Visuals
             var spotGlare = Mathf.Clamp(Mathf.Lerp(SpotGlareDrifting, SpotGlareForced, forcing), 1f, 1f / spotShare);
             material.SetFloat(SpotDimId, (1f - spotShare * spotGlare) / (1f - spotShare));
             material.SetFloat(SpotGlareId, spotGlare);
-            // A choked fire's soot gathers into a fuller cloud in still gas;
-            // a drawing fire keeps its thinner, broken wisps.
-            var smoky = Mathf.Clamp01(firebox.Model.SmokeDensity);
-            // Over a few seconds, as the smoke in the box is drawn off or
-            // burned: at once, opening the blower and the jets cleared a
-            // murky box between two frames (the council, round 1).
-            var chokedNow = (1f - Mathf.SmoothStep(0f, 1f, draft / 0.15f)) * smoky * smoky;
-            choked += (chokedNow - choked) * (1f - Mathf.Exp(-Time.deltaTime / JetClearTime));
+            EaseChoked(draft);
             material.SetFloat(SmokeDensityId, SmokeDensity * (1f + ChokedSmoke * choked));
             material.SetFloat(WarpId, warp);
             material.SetFloat(SmokeClumpsId, SmokeClumps * (1f - 0.4f * choked));
@@ -453,6 +517,18 @@ namespace RealisticFiring.Visuals
 #else
             material.SetFloat(DebugId, FireboxTestBed.Enabled ? FireboxTestBed.VolumeView : 0);
 #endif
+        }
+
+        // A choked fire's soot gathers into a fuller cloud in still gas;
+        // a drawing fire keeps its thinner, broken wisps. Over a few seconds,
+        // as the smoke in the box is drawn off or burned: at once, opening the
+        // blower and the jets cleared a murky box between two frames (the
+        // council, round 1).
+        private void EaseChoked(float draft)
+        {
+            var smoky = Mathf.Clamp01(firebox.Model.SmokeDensity);
+            var chokedNow = (1f - Mathf.SmoothStep(0f, 1f, draft / 0.15f)) * smoky * smoky;
+            choked += (chokedNow - choked) * (1f - Mathf.Exp(-Time.deltaTime / JetClearTime));
         }
 
         private void Remember(float now, float value)

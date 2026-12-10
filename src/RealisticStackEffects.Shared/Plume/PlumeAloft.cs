@@ -18,7 +18,7 @@ namespace RealisticStackEffects
         private const float RoofBand = 0.2f;
 
         private const float FadeIn = 0.4f;
-        private const float FadeOut = 0.75f;
+        private const float FadeOut = 1.5f;
 
         // A particle is held narrow (the jet's width) going faster than this
         // through the air, and at its full size slower than this, in m/s.
@@ -133,6 +133,14 @@ namespace RealisticStackEffects
             // Below the share of smoky particles that take coal smoke's puffs, it does.
             internal float Sooty;
             internal bool Mirrored;
+            // Precomputed seed constants (saves Sin/Cos/Sqrt every turn!)
+            internal float OutwardCos;
+            internal float OutwardSin;
+            internal float DisperseRoot;
+            // Cached coal-smoke puff selection (invalidated only if look churn/puffs changes)
+            internal int PuffCacheVersion;
+            internal bool CachedAsSmoke;
+            internal float CachedPuffValue;
         }
 
         private static readonly Color SteamColor = new Color(PlumeModel.Steam.R, PlumeModel.Steam.G, PlumeModel.Steam.B);
@@ -461,7 +469,13 @@ namespace RealisticStackEffects
 
         private readonly ParticleSystem system;
         private readonly float nominalLife;
+        private readonly float invNominalLife;
         private readonly ParticleSystem.MinMaxCurve growth;
+        private const int GrowthLutSize = 256;
+        private readonly float[] growthLut = new float[GrowthLutSize];
+        private int puffCacheVersion;
+        private float cachedChurn = float.NaN, cachedChurnFrom = float.NaN, cachedChurnTo = float.NaN;
+        private int cachedPuffs = -1, cachedPuffFamilies = -1;
         // Every living particle's record, by its seed; those of the dead, to use again.
         private readonly Dictionary<uint, Record> records = new Dictionary<uint, Record>();
         private readonly Stack<Record> spare = new Stack<Record>();
@@ -479,6 +493,8 @@ namespace RealisticStackEffects
 
         /// <summary>Keeps the particle last carried at <paramref name="place"/> in the buffer: never past the place it was read from.</summary>
         public void Keep(int place) => placed[place] = Last;
+
+        internal void SetPlaced(int place, Record record) => placed[place] = record;
 
         private Record Fresh(uint seed, Parcel parcel)
         {
@@ -517,6 +533,11 @@ namespace RealisticStackEffects
             record.Puff = Hash(seed ^ 0x68e31da4u);
             record.Sooty = Hash(seed ^ 0x3c6ef372u);
             record.Mirrored = Hash(seed ^ 0xb5297a4du) < 0.5f;
+            var angle = Hash(seed ^ 0x5bd1e995u) * 2f * Mathf.PI;
+            record.OutwardCos = Mathf.Cos(angle);
+            record.OutwardSin = Mathf.Sin(angle);
+            record.DisperseRoot = Mathf.Sqrt(Hash(seed ^ 0x27d4eb2du));
+            record.PuffCacheVersion = -1;
             records[seed] = record;
             return record;
         }
@@ -534,8 +555,10 @@ namespace RealisticStackEffects
         private float eddySpeed;
         private float windAcross;
         private float windAlong;
+        private PlumeTurbulence.CurlClock curlClock;
         private PlumeTurbulence.MeanderClock meander;
         private float downwashStrength;
+        private bool hasRoof;
 
         // The particle Turn last looked at, for Work.
         private float turnAge;
@@ -569,11 +592,14 @@ namespace RealisticStackEffects
             this.system = system;
             var main = system.main;
             nominalLife = MeanLifetime(main.startLifetime);
+            invNominalLife = nominalLife > 0f ? 1f / nominalLife : 0f;
             main.startLifetime = Lifetime;
             main.maxParticles = Mathf.Max(main.maxParticles, maxParticles);
 
             var grows = system.sizeOverLifetime;
             growth = grows.enabled ? grows.size : new ParticleSystem.MinMaxCurve(1f);
+            for (var i = 0; i < GrowthLutSize; i++)
+                growthLut[i] = growth.Evaluate(i / (float)(GrowthLutSize - 1));
             grows.enabled = false;
 
             // The flipbook, played over the particle's life, would stay on its
@@ -673,8 +699,52 @@ namespace RealisticStackEffects
                 : 0f;
             windAcross = Vector3.Dot(frame.Wind, across);
             windAlong = Vector3.Dot(frame.Wind, along);
+            curlClock = PlumeTurbulence.CurlAt(now);
             meander = PlumeTurbulence.MeanderAt(now, windAcross, windAlong);
             downwashStrength = PlumeRise.DownwashStrength(frame.TrainSpeed, frame.ExitSpeed, frame.Flux);
+            hasRoof = frame.Roof != null && frame.Roof.HasAny;
+            if (frame.Churn != cachedChurn || frame.ChurnFrom != cachedChurnFrom || frame.ChurnTo != cachedChurnTo
+                || frame.Puffs != cachedPuffs || frame.PuffFamilies != cachedPuffFamilies)
+            {
+                cachedChurn = frame.Churn;
+                cachedChurnFrom = frame.ChurnFrom;
+                cachedChurnTo = frame.ChurnTo;
+                cachedPuffs = frame.Puffs;
+                cachedPuffFamilies = frame.PuffFamilies;
+                puffCacheVersion++;
+            }
+        }
+
+        private float EvaluateGrowth(float age)
+        {
+            if (invNominalLife <= 0f)
+                return growthLut[GrowthLutSize - 1];
+            var t = age * invNominalLife;
+            if (t <= 0f) return growthLut[0];
+            if (t >= 1f) return growthLut[GrowthLutSize - 1];
+            var idx = t * (GrowthLutSize - 1);
+            var i = (int)idx;
+            var f = idx - i;
+            return growthLut[i] + (growthLut[i + 1] - growthLut[i]) * f;
+        }
+
+        internal bool CanParallelWork => !shadowTurn;
+
+        internal void MergeParallelStats(in Stats s, float top)
+        {
+            stats.InStack += s.InStack;
+            stats.Aloft += s.Aloft;
+            stats.Retired += s.Retired;
+            stats.SizeSum += s.SizeSum;
+            stats.AlphaSum += s.AlphaSum;
+            if (s.Widest > stats.Widest)
+            {
+                stats.Widest = s.Widest;
+                stats.WidestDrawn = s.WidestDrawn;
+                stats.WidestHeight = s.WidestHeight;
+            }
+            if (top > cycleTop)
+                cycleTop = top;
         }
 
         // The turn ends; when every particle has had its turn, the dead are

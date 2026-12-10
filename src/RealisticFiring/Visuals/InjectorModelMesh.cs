@@ -14,10 +14,16 @@ namespace RealisticFiring.Visuals
         internal static Mesh Create(S282InjectorData.Piece p)
         {
             var mesh = new Mesh { name = "Lilla S282 injector " + p.Name };
-            mesh.vertices = p.Vertices.Select(V).ToArray(); mesh.normals = p.Normals.Select(V).ToArray();
+            // Any shell that came inside out (the steam handle's bar, #198) turned to face out.
+            var normals = p.Normals.ToList();
+            var triangles = (int[])p.Triangles.Clone();
+            var turned = Core.MeshShells.TurnOutward(p.Vertices, normals, triangles);
+            if (turned > 0)
+                Main.Mod?.Logger.Log($"Lilla's injector, {p.Name}: {turned} triangles of an inside-out shell turned to face out");
+            mesh.vertices = p.Vertices.Select(V).ToArray(); mesh.normals = normals.Select(V).ToArray();
             mesh.uv = p.Uv.Select(v => new Vector2(v[0], v[1])).ToArray();
             mesh.uv2 = p.Uv2.Select(v => new Vector2(v[0], v[1])).ToArray();
-            mesh.triangles = p.Triangles; mesh.RecalculateBounds(); mesh.RecalculateTangents();
+            mesh.triangles = triangles; mesh.RecalculateBounds(); mesh.RecalculateTangents();
             return mesh;
         }
 
@@ -99,7 +105,7 @@ namespace RealisticFiring.Visuals
             {
                 RestoreInputs?.Invoke();
                 foreach (var cut in Cuts)
-                    if (cut.Filter != null && cut.Filter.sharedMesh == cut.Replacement) cut.Filter.sharedMesh = cut.Original;
+                    if (cut.Filter != null && S282GaugePlumbing.Unwarped(cut.Filter.sharedMesh) == cut.Replacement) cut.Filter.sharedMesh = cut.Original;
                 if (StockControl != null && StockControl.activeSelf != StockControlWasActive) StockControl.SetActive(StockControlWasActive);
                 foreach (var item in StockRenderers) if (item.Renderer != null) item.Renderer.enabled = item.Enabled;
                 foreach (var item in StockColliders) if (item.Collider != null) item.Collider.enabled = item.Enabled;

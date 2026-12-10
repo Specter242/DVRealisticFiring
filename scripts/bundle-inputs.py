@@ -39,6 +39,7 @@ INPUT_SETS = {
         (PROJECT + "/Assets/Editor/PlumeBuilder.cs", True),
         (ASSETS + "/Shaders/**/*.shader", True),
         (ASSETS + "/Shaders/**/*.cginc", True),
+        (ASSETS + "/Shaders/**/*.compute", True),
         # A source tree without the typeface builds a bundle without it.
         (ASSETS + "/Fonts/*.ttf", False),
     ],

@@ -196,6 +196,7 @@ namespace RealisticFiring.Visuals
             spot.SetPositionAndRotation(center, Quaternion.LookRotation(intoBackhead, car.transform.up));
             var control = StokerCab.PlaceWheel(sourceValve, spot, Vector3.zero, valve, port);
             wheelLook.Dress(control, car.transform, lookSize: true);
+            HandwheelLook.Seat(control, loose);
             // Its hover and grip spheres are the S282 valve's, 8 and 12 cm
             // across: as wide as the wheel drawn, so its rim takes a click.
             foreach (var sphere in control.parent.GetComponentsInChildren<SphereCollider>(true))

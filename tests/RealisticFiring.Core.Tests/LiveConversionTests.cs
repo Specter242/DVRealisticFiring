@@ -24,6 +24,16 @@ namespace RealisticFiring.Core.Tests;
         Assert.Equal("it is moving", why);
     }
 
+    // #204: a guest left in the host's world as the session ended (its own settings back) rebuilt the host's S282s.
+    [Fact]
+    public void The_hosts_engines_are_never_rebuilt_in_a_world_joined_as_a_guest()
+    {
+        Assert.Equal(LiveConversionVerdict.NextLoad, LiveConversion.Decide(new LiveConversionFacts { HostsWorld = true }, out var why));
+        Assert.Equal("it is the host's engine, in the world of a multiplayer session", why);
+        // Even standing, with nobody aboard and the session over.
+        Assert.Equal(LiveConversionVerdict.NextLoad, Decide(new LiveConversionFacts { HostsWorld = true, Speed = 0f, MultiplayerSession = false }));
+    }
+
     [Fact]
     public void Aboard_driven_held_or_derailed_waits_until_safe()
     {
@@ -79,5 +89,14 @@ namespace RealisticFiring.Core.Tests;
         Assert.Contains("once it can (it is moving)", LiveConversion.Notice("L-071", true, LiveConversionVerdict.WhenSafe, "it is moving"));
         Assert.EndsWith("burning coal again when the game next loads (in a multiplayer session).",
             LiveConversion.Notice("L-071", false, LiveConversionVerdict.NextLoad, "in a multiplayer session"));
+    }
+
+    [Fact]
+    public void A_refit_notice_names_the_part()
+    {
+        Assert.Equal("L-071 is out of the shops, with its stoker fitted.",
+            LiveConversion.Notice("L-071", "with its stoker fitted", LiveConversionVerdict.Now, null));
+        Assert.EndsWith("It comes out with its booster fitted.",
+            LiveConversion.Notice("L-071", "with its booster fitted", LiveConversionVerdict.WhenSafe, "you are aboard"));
     }
 }

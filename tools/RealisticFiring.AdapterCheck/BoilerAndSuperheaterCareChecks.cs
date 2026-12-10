@@ -454,7 +454,7 @@ namespace RealisticFiring.AdapterCheck
                     hostSh.Step(hostEngine, 1f);
                 var packetHostOn = ClientMirror.Capture(null, null, hostWater, null, null, null, null, hostSh);
 
-                // Guest runs Relaxed (both toggles OFF) with Net.IsClient == true.
+                // Guest runs Relaxed (both toggles OFF) with Net.IsGuest == true.
                 Main.Settings = new Settings();
                 Main.Settings.ApplyRelaxed();
                 Net.ClientCheck = () => true;
@@ -500,7 +500,7 @@ namespace RealisticFiring.AdapterCheck
                 hostSh.Step(hostEngine, 1f);
                 var packetHostOff = ClientMirror.Capture(null, null, hostWater, null, null, null, null, hostSh);
 
-                // Guest runs Standard (both toggles ON) with Net.IsClient == true.
+                // Guest runs Standard (both toggles ON) with Net.IsGuest == true.
                 Main.Settings = new Settings { BoilerThermalShock = true }; 
                 Net.ClientCheck = () => true;
                 ClientMirror.Apply(packetHostOff, null, null, guestWater, null, null, "guest", null, null, guestSh);

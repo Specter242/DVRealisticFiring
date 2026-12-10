@@ -94,7 +94,7 @@ namespace RealisticStackEffects.Core
                 return;
             }
             var h = (double)height;
-            var decay = Math.Pow(1.0 + h / EddyHeightScale, -1.0 / 3.0);
+            var decay = 1.0 / PlumeRise.Cbrt(1.0 + h / EddyHeightScale);
             var decayDeriv = -decay / (3.0 * (EddyHeightScale + h));
             if (h >= EddyLipRamp)
             {
@@ -119,9 +119,30 @@ namespace RealisticStackEffects.Core
         /// <paramref name="height"/> m above the stack lip, and
         /// <paramref name="time"/> s. Zero at and below the stack lip.
         /// </summary>
-        public static void Curl(float x, float height, float z, float time, out float vx, out float vy, out float vz)
+        public readonly struct CurlClock
         {
-            if (!(height > 0f) || !IsFinite(x) || !IsFinite(height) || !IsFinite(z) || !IsFinite(time))
+            public readonly double T0, T1, T2, T3;
+            public readonly bool Finite;
+
+            public CurlClock(float time)
+            {
+                Finite = IsFinite(time);
+                var t = (double)time * EddyDrift;
+                T0 = Mode0.Omega * t + Mode0.Phase;
+                T1 = Mode1.Omega * t + Mode1.Phase;
+                T2 = Mode2.Omega * t + Mode2.Phase;
+                T3 = Mode3.Omega * t + Mode3.Phase;
+            }
+        }
+
+        public static CurlClock CurlAt(float time) => new CurlClock(time);
+
+        public static void Curl(float x, float height, float z, float time, out float vx, out float vy, out float vz) =>
+            Curl(x, height, z, new CurlClock(time), out vx, out vy, out vz);
+
+        public static void Curl(float x, float height, float z, in CurlClock clock, out float vx, out float vy, out float vz)
+        {
+            if (!(height > 0f) || !clock.Finite || !IsFinite(x) || !IsFinite(height) || !IsFinite(z))
             {
                 vx = 0f;
                 vy = 0f;
@@ -134,12 +155,11 @@ namespace RealisticStackEffects.Core
             var px = (double)x;
             var py = (double)height;
             var pz = (double)z;
-            var t = (double)time * EddyDrift;
 
-            var p0 = Mode0.Kx * px + Mode0.Ky * py + Mode0.Kz * pz + Mode0.Omega * t + Mode0.Phase;
-            var p1 = Mode1.Kx * px + Mode1.Ky * py + Mode1.Kz * pz + Mode1.Omega * t + Mode1.Phase;
-            var p2 = Mode2.Kx * px + Mode2.Ky * py + Mode2.Kz * pz + Mode2.Omega * t + Mode2.Phase;
-            var p3 = Mode3.Kx * px + Mode3.Ky * py + Mode3.Kz * pz + Mode3.Omega * t + Mode3.Phase;
+            var p0 = Mode0.Kx * px + Mode0.Ky * py + Mode0.Kz * pz + clock.T0;
+            var p1 = Mode1.Kx * px + Mode1.Ky * py + Mode1.Kz * pz + clock.T1;
+            var p2 = Mode2.Kx * px + Mode2.Ky * py + Mode2.Kz * pz + clock.T2;
+            var p3 = Mode3.Kx * px + Mode3.Ky * py + Mode3.Kz * pz + clock.T3;
 
             var s0 = Math.Sin(p0);
             var s1 = Math.Sin(p1);

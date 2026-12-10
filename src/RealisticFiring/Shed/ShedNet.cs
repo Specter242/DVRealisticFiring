@@ -34,7 +34,7 @@ namespace RealisticFiring.Shed
     {
         public PlugPlace Place;
         public byte Holder;
-        public ushort Car;
+        public uint Car;
         public Vector3 Position;
         public Quaternion Rotation;
         public bool Settled;
@@ -82,10 +82,10 @@ namespace RealisticFiring.Shed
         internal static Func<byte?> LocalPlayerId;
 
         /// <summary>A car's network ID, 0 for none; set by the add-on.</summary>
-        internal static Func<TrainCar, ushort> CarId;
+        internal static Func<TrainCar, uint> CarId;
 
         /// <summary>The car with a network ID, or null; set by the add-on.</summary>
-        internal static Func<ushort, TrainCar> CarOf;
+        internal static Func<uint, TrainCar> CarOf;
 
         /// <summary>
         /// Sends a stand's plug (key, report, a pose only): from a client to
@@ -293,7 +293,7 @@ namespace RealisticFiring.Shed
                 return;
             var now = Time.unscaledTime;
             var me = LocalPlayerId?.Invoke();
-            var client = Net.IsClient;
+            var client = Net.IsGuest;
             for (var i = Each.Count - 1; i >= 0; i--)
             {
                 var stand = Each[i];
@@ -319,7 +319,7 @@ namespace RealisticFiring.Shed
         // stand is its own again.
         private static void OnSessionChanged(bool inSession)
         {
-            if (inSession && Net.IsClient)
+            if (inSession && Net.IsGuest)
                 return;
             if (!inSession)
                 Reset();
@@ -389,7 +389,7 @@ namespace RealisticFiring.Shed
                     if (plug.Socket == stand.Home)
                         return OnStand;
                     var car = ShedConnections.CarAt(plug.Socket);
-                    var id = car != null && CarId != null ? CarId(car) : (ushort)0;
+                    var id = car != null && CarId != null ? CarId(car) : 0u;
                     return id != 0 ? WithPose(new PlugReport { Place = PlugPlace.InEngine, Car = id }, plug) : (PlugReport?)null;
                 default:
                     return WithPose(new PlugReport { Place = PlugPlace.Loose, Settled = stand.Known.Settled }, plug);
@@ -693,7 +693,7 @@ namespace RealisticFiring.Shed
                 Pull(stand, hose);
                 return true;
             }
-            if (Net.IsClient)
+            if (Net.IsGuest)
                 return true;
             if (stand.Following && stand.Known.Place == PlugPlace.Held)
             {

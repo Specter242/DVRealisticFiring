@@ -78,6 +78,14 @@ Shader "RealisticFiring/HeatHaze"
                 v2f o;
                 UNITY_SETUP_INSTANCE_ID(v);
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+                if (v.color.a <= 0.002)
+                {
+                    o.vertex = float4(2, 2, 2, 1);
+                    o.grab = 0;
+                    o.color = 0;
+                    o.texcoord = 0;
+                    return o;
+                }
                 o.vertex = UnityObjectToClipPos(v.vertex);
                 o.grab = ComputeGrabScreenPos(o.vertex);
                 o.color = v.color;
@@ -91,6 +99,8 @@ Shader "RealisticFiring/HeatHaze"
                 float2 centered = i.texcoord * 2 - 1;
                 half mask = saturate(1 - dot(centered, centered));
                 mask *= mask;
+                if (mask <= 0.002h)
+                    discard;
 
                 // Two layers of noise rising through it at different rates.
                 float rise = _Time.y * _Scroll;
