@@ -25,7 +25,9 @@ namespace RealisticFiring.Visuals
         public const string PlumeCompositeMaterialName = "PlumeComposite";
         public const string PlumeDepthMaterialName = "PlumeDepth";
         public const string PlumeTileCompositeMaterialName = "PlumeTileComposite";
+        public const string FireboxTileCompositeMaterialName = "FireboxTileComposite";
         public const string PlumeTileShaderName = "PlumeTile";
+        public const string FireboxVolumeGridShaderName = "FireboxVolumeGrid";
         public const string PlumeHullAssetName = "plume_hull";
         public const string StokerJetMaterialName = "StokerJet";
         public const string OverlayFontName = "FiraSansCondensed-Medium";
@@ -46,7 +48,9 @@ namespace RealisticFiring.Visuals
         private static Material plumeCompositeMaterial;
         private static Material plumeDepthMaterial;
         private static Material plumeTileCompositeMaterial;
+        private static Material fireboxTileCompositeMaterial;
         private static ComputeShader plumeTileShader;
+        private static ComputeShader fireboxVolumeGridShader;
         private static TextAsset plumeHullAsset;
         private static Material stokerJetMaterial;
         private static Texture2D fireIronIcon;
@@ -152,12 +156,30 @@ namespace RealisticFiring.Visuals
             }
         }
 
+        public static ComputeShader FireboxVolumeGridShader
+        {
+            get
+            {
+                Ensure();
+                return fireboxVolumeGridShader;
+            }
+        }
+
         public static Material PlumeTileCompositeMaterial
         {
             get
             {
                 Ensure();
                 return plumeTileCompositeMaterial;
+            }
+        }
+
+        public static Material FireboxTileCompositeMaterial
+        {
+            get
+            {
+                Ensure();
+                return fireboxTileCompositeMaterial;
             }
         }
 
@@ -248,7 +270,7 @@ namespace RealisticFiring.Visuals
 
         // An asset loaded once and since destroyed: Unity's null for a dead object.
         private static bool Unloaded() =>
-            Lost(prefab) || Lost(overflowPrefab) || Lost(fireboxPrefab) || Lost(fireIronMaterial) || Lost(fireboxWallMaterial) || Lost(fireboxVolumeMaterial) || Lost(coalLumpsMaterial) || Lost(plumeCompositeMaterial) || Lost(plumeDepthMaterial) || Lost(plumeTileCompositeMaterial) || Lost(plumeTileShader) || Lost(plumeHullAsset) || Lost(fireIronIcon) || Lost(fireIronIconDropped)
+            Lost(prefab) || Lost(overflowPrefab) || Lost(fireboxPrefab) || Lost(fireIronMaterial) || Lost(fireboxWallMaterial) || Lost(fireboxVolumeMaterial) || Lost(coalLumpsMaterial) || Lost(plumeCompositeMaterial) || Lost(plumeDepthMaterial) || Lost(plumeTileCompositeMaterial) || Lost(plumeTileShader) || Lost(fireboxVolumeGridShader) || Lost(plumeHullAsset) || Lost(fireIronIcon) || Lost(fireIronIconDropped)
             || Lost(stokerJetMaterial) || Lost(overlayFont) || Lost(plateFont) || Lost(startingFuelPrefab);
 
         private static bool Lost(Object asset) => !ReferenceEquals(asset, null) && asset == null;
@@ -273,6 +295,7 @@ namespace RealisticFiring.Visuals
             startingFuelAssets.Clear();
             fireIronMaterial = fireboxWallMaterial = fireboxVolumeMaterial = coalLumpsMaterial = plumeCompositeMaterial = plumeDepthMaterial = plumeTileCompositeMaterial = stokerJetMaterial = null;
             plumeTileShader = null;
+            fireboxVolumeGridShader = null;
             plumeHullAsset = null;
             fireIronIcon = fireIronIconDropped = null;
             overlayFont = plateFont = null;
@@ -302,7 +325,9 @@ namespace RealisticFiring.Visuals
                 plumeCompositeMaterial = Usable(Keep(bundle.LoadAsset<Material>(PlumeCompositeMaterialName)));
                 plumeDepthMaterial = Usable(Keep(bundle.LoadAsset<Material>(PlumeDepthMaterialName)));
                 plumeTileCompositeMaterial = Usable(Keep(bundle.LoadAsset<Material>(PlumeTileCompositeMaterialName)));
+                fireboxTileCompositeMaterial = Usable(Keep(bundle.LoadAsset<Material>(FireboxTileCompositeMaterialName)));
                 plumeTileShader = Keep(bundle.LoadAsset<ComputeShader>(PlumeTileShaderName));
+                fireboxVolumeGridShader = Keep(bundle.LoadAsset<ComputeShader>(FireboxVolumeGridShaderName));
                 plumeHullAsset = Keep(bundle.LoadAsset<TextAsset>(PlumeHullAssetName));
                 stokerJetMaterial = Usable(Keep(bundle.LoadAsset<Material>(StokerJetMaterialName)));
                 startingFuelPrefab = Keep(bundle.LoadAsset<GameObject>(StartingFuelPrefabName));

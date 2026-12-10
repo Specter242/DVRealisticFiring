@@ -71,6 +71,9 @@ namespace RealisticFiring.Visuals
         // between the lumps, m: about a lump's size, so they lie on it rather
         // than in it (drawn at the surface, it covered most of them).
         internal static float UnderDrop = 0.05f;
+        // Skip drawing the 89k-triangle lump mesh behind a completely shut steel door
+        // (the glowing continuous coal bed + fire volume remain behind the door perforations).
+        internal static float HideBehindClosedDoor = 1f;
 
         private ZonedCoalBed bed;
         private FireboxFlames flames;
@@ -278,7 +281,8 @@ namespace RealisticFiring.Visuals
 
         private void UpdateLumps()
         {
-            var show = Main.Settings != null && Main.Settings.ShowZonedCoalBed && bed != null && bed.Ready && bed.FromCab;
+            var show = Main.Settings != null && Main.Settings.ShowZonedCoalBed && bed != null && bed.Ready && bed.FromCab
+                       && (HideBehindClosedDoor < 0.5f || bed.DoorOpen);
             if (lumpRenderer != null && lumpRenderer.enabled != show)
                 lumpRenderer.enabled = show;
             // Unseen (ZonedCoalBed.Seen), the zones' upload waits.

@@ -45,6 +45,34 @@ namespace RealisticFiring.Visuals
         private static readonly int ArchUpId = Shader.PropertyToID("_FireArchUp");
         private static readonly int ArchGlowId = Shader.PropertyToID("_FireArchGlow");
 
+        // Prebaked 20x20x28 6-face Ambient Cube irradiance grid (FireboxVolumeGrid.compute).
+        internal static float UseIrradianceGrid = 1f;
+        private const int IrrW = 20;
+        private const int IrrH = 20;
+        private const int IrrD = 28;
+        private static readonly int FireIrradianceGridId = Shader.PropertyToID("_FireIrradianceGrid");
+        private static readonly int FireIrrOriginId = Shader.PropertyToID("_FireIrrOrigin");
+        private static readonly int FireIrrXId = Shader.PropertyToID("_FireIrrX");
+        private static readonly int FireIrrYId = Shader.PropertyToID("_FireIrrY");
+        private static readonly int FireIrrZId = Shader.PropertyToID("_FireIrrZ");
+
+        private static readonly int IrrGridOutId = Shader.PropertyToID("_IrrGridOut");
+        private static readonly int IrrGridSizeId = Shader.PropertyToID("_IrrGridSize");
+        private static readonly int IrrOriginId = Shader.PropertyToID("_IrrOrigin");
+        private static readonly int IrrAxisXId = Shader.PropertyToID("_IrrAxisX");
+        private static readonly int IrrAxisYId = Shader.PropertyToID("_IrrAxisY");
+        private static readonly int IrrAxisZId = Shader.PropertyToID("_IrrAxisZ");
+        private static readonly int IrrZonesId = Shader.PropertyToID("_IrrZones");
+        private static readonly int IrrZoneLightId = Shader.PropertyToID("_IrrZoneLight");
+        private static readonly int IrrFlamesId = Shader.PropertyToID("_IrrFlames");
+        private static readonly int IrrFlameLightId = Shader.PropertyToID("_IrrFlameLight");
+        private static readonly int IrrGrateUpId = Shader.PropertyToID("_IrrGrateUp");
+        private static readonly int IrrBedOriginId = Shader.PropertyToID("_IrrBedOrigin");
+        private static readonly int IrrArchCornerId = Shader.PropertyToID("_IrrArchCorner");
+        private static readonly int IrrArchAcrossId = Shader.PropertyToID("_IrrArchAcross");
+        private static readonly int IrrArchAlongId = Shader.PropertyToID("_IrrArchAlong");
+        private static readonly int IrrArchUpId = Shader.PropertyToID("_IrrArchUp");
+
         // A glowing zone's radiance against its heat, as the bed draws its glow
         // there on average (CoalBed: the glow's color, how much of the zone
         // glows, and its strength); and the flames' light against their
@@ -107,6 +135,14 @@ namespace RealisticFiring.Visuals
         private readonly Vector4[] flameLight = new Vector4[GrateLayout.ZoneCount];
         private int measuredFrame = -1;
         private Color fireRadiance;
+        private RenderTexture irrGrid;
+        private ComputeShader irrShaderBound;
+        private int irrKernel = -1;
+        private Vector4 irrOrigin;
+        private Vector4 irrX;
+        private Vector4 irrY;
+        private Vector4 irrZ;
+        private bool irrReady;
 
         // The same emission that lights the walls also colors the cab lights.
         internal Color FireRadiance
@@ -173,6 +209,10 @@ namespace RealisticFiring.Visuals
                 lit.SetTexture(BumpMapId, stock.GetTexture(BumpMapId));
             var holed = stock.IsKeywordEnabled("_ALPHATEST_ON") || stock.IsKeywordEnabled("_ALPHABLEND_ON") || stock.IsKeywordEnabled("_ALPHAPREMULTIPLY_ON");
             lit.SetFloat(CutoffId, holed ? HoleCutoff : 0f);
+            if (holed)
+                lit.EnableKeyword("_ALPHATEST_ON");
+            else
+                lit.DisableKeyword("_ALPHATEST_ON");
             return lit;
         }
 
@@ -206,6 +246,7 @@ namespace RealisticFiring.Visuals
             if (!bed.Seen && Time.unscaledTime < hiddenLightAt)
                 return;
             hiddenLightAt = Time.unscaledTime + 0.25f;
+            UpdateIrradianceGrid();
             var gain = LightGain(firebox.Car);
             foreach (var (renderer, _, _) in taken)
                 Apply(renderer, WallLight * gain);
@@ -318,7 +359,7 @@ namespace RealisticFiring.Visuals
             grateUp = new Vector4(up.x, up.y, up.z, lit ? 1f : 0f);
             // The arch's underside, for its shadow on what stands over it.
             archCorner = archAcross = archAlong = archUp = archGlow = Vector4.zero;
-            if (arch != null && arch.Renderer != null && arch.Renderer.enabled)
+            if (arch != null && arch.Shown)
             {
                 arch.Underside(out var corner, out var acrossArch, out var alongArch, out var upArch);
                 archCorner = new Vector4(corner.x, corner.y, corner.z, 1f);
@@ -435,6 +476,18 @@ namespace RealisticFiring.Visuals
             block.SetVector(ArchGlowId, archGlow);
             block.SetVector(DoorId, door);
             block.SetVector(DoorLightId, doorLight);
+            if (irrReady && irrGrid != null)
+            {
+                block.SetTexture(FireIrradianceGridId, irrGrid);
+                block.SetVector(FireIrrOriginId, irrOrigin);
+                block.SetVector(FireIrrXId, irrX);
+                block.SetVector(FireIrrYId, irrY);
+                block.SetVector(FireIrrZId, irrZ);
+            }
+            else
+            {
+                block.SetVector(FireIrrOriginId, Vector4.zero);
+            }
 #if PUBLIC_RELEASE
             block.SetFloat(DebugId, 0);
 #else
@@ -472,10 +525,121 @@ namespace RealisticFiring.Visuals
             return FireColors.At(Mathf.Clamp01(heat)) * (Mathf.Clamp01(0.25f + 0.45f * heat) * (0.4f + 1.2f * heat + 0.8f * forced * forced));
         }
 
+        private void UpdateIrradianceGrid()
+        {
+            if (UseIrradianceGrid < 0.5f || !SystemInfo.supportsComputeShaders
+                || !SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf))
+            {
+                irrReady = false;
+                return;
+            }
+            var cs = PlumeAssets.FireboxVolumeGridShader;
+            if (cs == null)
+            {
+                irrReady = false;
+                return;
+            }
+            if (irrShaderBound != cs)
+            {
+                irrShaderBound = cs;
+                irrKernel = cs.HasKernel("BakeFireboxLight") ? cs.FindKernel("BakeFireboxLight") : -1;
+            }
+            if (irrKernel < 0)
+            {
+                irrReady = false;
+                return;
+            }
+            if (irrGrid == null || !irrGrid.IsCreated())
+            {
+                if (irrGrid != null)
+                {
+                    irrGrid.Release();
+                    Destroy(irrGrid);
+                }
+                irrGrid = new RenderTexture(IrrW, IrrH, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+                {
+                    name = "RealisticFiring firebox irradiance grid",
+                    dimension = UnityEngine.Rendering.TextureDimension.Tex3D,
+                    volumeDepth = IrrD * 6,
+                    enableRandomWrite = true,
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                    useMipMap = false,
+                    autoGenerateMips = false,
+                };
+                if (!irrGrid.Create())
+                {
+                    Destroy(irrGrid);
+                    irrGrid = null;
+                    irrReady = false;
+                    return;
+                }
+            }
+
+            // Build a strictly orthonormal firebox frame covering the grate, walls, crown, and door/tube sheets.
+            var right = ((Vector3)bedAcross).normalized;
+            var up = ((Vector3)grateUp).normalized;
+            var along = Vector3.Cross(right, up);
+            if (along.sqrMagnitude < 1e-6f)
+            {
+                irrReady = false;
+                return;
+            }
+            along.Normalize();
+            if (Vector3.Dot(along, (Vector3)bedAlong) < 0f)
+                along = -along;
+            right = Vector3.Cross(up, along).normalized;
+            if (Vector3.Dot(right, (Vector3)bedAcross) < 0f)
+                right = -right;
+
+            const float padXZ = 0.20f;
+            const float padBelow = 0.25f;
+            const float padAbove = 0.35f;
+            var width = Mathf.Max(bedAcross.w, 0.4f);
+            var length = Mathf.Max(bedAlong.w, 0.4f);
+            var boxHeight = volume != null && volume.BoxTransform != null
+                ? Mathf.Max(volume.BoxTransform.lossyScale.y, 0.6f)
+                : Mathf.Max(1.2f * width, 0.9f);
+            var spanX = width + 2f * padXZ;
+            var spanY = boxHeight + padBelow + padAbove;
+            var spanZ = length + 2f * padXZ;
+            var origin = (Vector3)bedOrigin - right * padXZ - up * padBelow - along * padXZ;
+
+            irrOrigin = new Vector4(origin.x, origin.y, origin.z, 1f);
+            irrX = new Vector4(right.x, right.y, right.z, 1f / spanX);
+            irrY = new Vector4(up.x, up.y, up.z, 1f / spanY);
+            irrZ = new Vector4(along.x, along.y, along.z, 1f / spanZ);
+
+            cs.SetInts(IrrGridSizeId, IrrW, IrrH, IrrD);
+            cs.SetVector(IrrOriginId, irrOrigin);
+            cs.SetVector(IrrAxisXId, new Vector4(right.x, right.y, right.z, spanX));
+            cs.SetVector(IrrAxisYId, new Vector4(up.x, up.y, up.z, spanY));
+            cs.SetVector(IrrAxisZId, new Vector4(along.x, along.y, along.z, spanZ));
+            cs.SetVectorArray(IrrZonesId, zones);
+            cs.SetVectorArray(IrrZoneLightId, zoneLight);
+            cs.SetVectorArray(IrrFlamesId, flamePlaces);
+            cs.SetVectorArray(IrrFlameLightId, flameLight);
+            cs.SetVector(IrrGrateUpId, grateUp);
+            cs.SetVector(IrrBedOriginId, bedOrigin);
+            cs.SetVector(IrrArchCornerId, archCorner);
+            cs.SetVector(IrrArchAcrossId, archAcross);
+            cs.SetVector(IrrArchAlongId, archAlong);
+            cs.SetVector(IrrArchUpId, archUp);
+            cs.SetTexture(irrKernel, IrrGridOutId, irrGrid);
+            cs.Dispatch(irrKernel, IrrW / 4, IrrH / 4, IrrD / 4);
+            irrReady = true;
+        }
+
         private void OnDestroy()
         {
             if (showing)
                 Show(false);
+            if (irrGrid != null)
+            {
+                irrGrid.Release();
+                Destroy(irrGrid);
+                irrGrid = null;
+            }
             foreach (var (_, _, lit) in taken)
                 foreach (var material in lit)
                     if (material != null)

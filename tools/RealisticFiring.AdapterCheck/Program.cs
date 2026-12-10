@@ -335,6 +335,7 @@ namespace RealisticFiring.AdapterCheck
             CheckSmokeFees();
             CheckOwnedEngineFees();
             CheckShedStandReload();
+            CheckShedSitesWaitForWorld();
             CheckRetiredBrakeSetting();
             Check(AccessTools.Field(typeof(DV.Interaction.AGrabHandler), Visuals.FiringValvePassThrough.PassThroughField)?.FieldType
                   == typeof(DV.Interaction.AGrabHandler.InteractionPassThroughDelegate),
@@ -4506,6 +4507,34 @@ namespace RealisticFiring.AdapterCheck
                 sites.Remove("adapter live");
                 AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr").SetValue(live, IntPtr.Zero);
             }
+        }
+
+        // The registry's first read keeps its tracks for good: one while the
+        // world streams in keeps none and leaves the game's tracks and
+        // turntables unwired (dvmp.22's failed loads). The shed sites' and pit
+        // stops' track reads ask first whether the world has loaded.
+        private static void CheckShedSitesWaitForWorld()
+        {
+            // By name: the checker does not reference the game's track assembly.
+            var loaded = AccessTools.PropertyGetter(AccessTools.TypeByName("WorldStreamingInit"), "IsLoaded");
+            var registryBase = AccessTools.TypeByName("RailTrackRegistryBase");
+            // RailTracks is read as a property or a field, whichever the game has.
+            var registry = new MemberInfo[]
+            {
+                AccessTools.PropertyGetter(AccessTools.TypeByName("RailTrackRegistry"), "RailTrackToLogicTrack"),
+                (MemberInfo)AccessTools.PropertyGetter(registryBase, "RailTracks") ?? AccessTools.Field(registryBase, "RailTracks"),
+            };
+            var bad = new List<string>();
+            foreach (var name in new[] { "ExpectedSites", "PitStopTracks" })
+            {
+                var code = PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(Shed.ShedStands), name));
+                var asks = loaded == null ? -1 : code.FindIndex(i => i.Calls(loaded));
+                var reads = code.FindIndex(i => registry.Any(r => r != null && Equals(i.operand, r)));
+                if (registry.Any(r => r == null) || asks < 0 || reads < 0 || reads < asks)
+                    bad.Add($"{name} (asks at {asks}, reads at {reads})");
+            }
+            Check(bad.Count == 0, "the shed sites and pit stops read the track registry only once the world has loaded"
+                                  + (bad.Count > 0 ? $" (not: {string.Join(", ", bad)})" : ""));
         }
 
         private static void CheckInjectorModelPrototype()

@@ -100,7 +100,13 @@ namespace RealisticFiring.Visuals
         internal static float ArchShown = 1f;
 
         /// <summary>Whether the arch is drawn and holds the flames.</summary>
-        internal bool Shown => archRenderer != null && archRenderer.enabled;
+        /// <summary>Hide the brick arch mesh behind a completely shut steel door (logical state stays intact).</summary>
+        internal static float HideBehindClosedDoor = 1f;
+
+        private bool shown;
+
+        /// <summary>Whether the arch is fitted and active (even if hidden behind a shut door).</summary>
+        internal bool Shown => shown;
 
         /// <summary>Whether the engine has its arch now: it is an upgrade on the stock engines (<see cref="Upgrades.Fittings"/>).</summary>
         internal bool Fitted => firebox == null || firebox.ArchFitted;
@@ -774,10 +780,11 @@ namespace RealisticFiring.Visuals
 
         private void LateUpdate()
         {
-            var show = Main.Settings != null && Main.Settings.ShowZonedCoalBed && bed != null && bed.Ready && ArchShown > 0.5f && Fitted;
-            if (archRenderer != null && archRenderer.enabled != show)
-                archRenderer.enabled = show;
-            if (!show)
+            shown = Main.Settings != null && Main.Settings.ShowZonedCoalBed && bed != null && bed.Ready && ArchShown > 0.5f && Fitted;
+            var draw = shown && (bed.DoorOpen || HideBehindClosedDoor < 0.5f);
+            if (archRenderer != null && archRenderer.enabled != draw)
+                archRenderer.enabled = draw;
+            if (!shown)
                 return;
 #if PUBLIC_RELEASE
             if (builtVersion != 0)

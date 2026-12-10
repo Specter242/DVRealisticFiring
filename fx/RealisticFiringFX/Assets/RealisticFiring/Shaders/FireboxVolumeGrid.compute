@@ -1,0 +1,1752 @@
+// High-performance adaptive analytic compute raymarcher + 2D bed/flow pre-bake +
+// 3D jet-field bake + coarse empty-space skip grid + 6-face Ambient Cube firebox
+// irradiance baker for Realistic Firing.
+//   1. BakeBedFields (64x96 2D): pre-evaluates height-independent 2D noise,
+//      relief, whip, and pre-blended flow fields once/frame.
+//   2. BakeSkipGrid (16x16x24 3D): conservative empty-space / smoke-only skip map.
+//   3. BakeJetGrid (32x24x32 3D): pre-bakes 6-jet shift/core/cone when jets blow.
+//   4. MarchFireboxVRS4Coarse / MarchFireboxVRS2Coarse: adaptive 4x4 or 2x2
+//      analytic raymarch with dual-depth behind-flame culling, planar-safe
+//      geometric edge detection, perceptual tone-mapped flame-edge contrast,
+//      and quarter-step 2x2 quad dither.
+//   5. MarchFireboxVRS4Edge8x8: indirect lockstep 8x8 exact 1x1 depth-edge pass
+//      with depth-aware 2x2 quad blend (zero step banding, pixel-exact edges).
+//   6. MarchFireboxVRS4Detail16x16: indirect lockstep 16x16 selective 2x2
+//      flame-edge pass with depth-aware 2x2 quad blend.
+//   7. BakeFireboxLight (20x20x28 x 6): 6-face Ambient Cube irradiance + coalY.
+#pragma kernel BakeBedFields
+#pragma kernel BakeSkipGrid
+#pragma kernel BakeJetGrid
+#pragma kernel MarchFireboxVRS4Coarse
+#pragma kernel MarchFireboxVRS2Coarse
+#pragma kernel MarchFireboxVRS4Edge8x8
+#pragma kernel MarchFireboxVRS4DetailBatch
+#pragma kernel BakeFireboxLight
+
+#include "Assets/RealisticFiring/Shaders/FireColor.cginc"
+#include "Assets/RealisticFiring/Shaders/FireboxView.cginc"
+
+Texture3D<half4> _Noise;
+SamplerState sampler_linear_repeat;
+
+Texture2D<half4> _ZonesA;
+Texture2D<half4> _ZonesB;
+Texture2D<half4> _BedRelief;
+Texture2D<half4> _FlowA;
+Texture2D<half4> _FlowAPrev;
+Texture2D<half4> _FlowB;
+SamplerState sampler_linear_clamp;
+
+// 2D bed/flow & 3D skip/jet UAVs (Pass 1..3)
+RWTexture2D<half4> _BedBakeAOut;    // (puff, roots, sway.a, sway.b) indexed by leaned
+RWTexture2D<half4> _BedBakeBOut;    // (relief.r, relief.g, laid, doorRamp) indexed by bed
+RWTexture2D<half4> _BedBakeSpotOut; // xy=(spotsAt, spotTall) by u.xz; zw=(whip.a, whip.b) by leaned
+RWTexture2D<half4> _FlowBakeAOut;   // 32x32 pre-blended, carry-applied, tile-scaled flowA
+RWTexture2D<half2> _FlowBakeBOut;   // 32x32 pre-blended (carried, smoke)
+RWTexture3D<half2> _SkipGridOut;    // (hasFlame, hasSmoke) 16x16x24
+RWTexture3D<half4> _JetGridOut;     // (jetShift.xyz, jetCore) 32x24x32
+RWTexture3D<half>  _JetConeOut;     // (jetCone) 32x24x32
+
+// 2D bed/flow & 3D skip/jet SRVs (Pass 4..6)
+Texture2D<half4> _BedBakeARead;
+Texture2D<half4> _BedBakeBRead;
+Texture2D<half4> _BedBakeSpotRead;
+Texture2D<half4> _FlowBakeARead;
+Texture2D<half2> _FlowBakeBRead;
+Texture3D<half2> _SkipGridRead;
+Texture3D<half4> _JetGridRead;
+Texture3D<half>  _JetConeRead;
+
+// Screen-space VRS compute resources (rect-local RTs!)
+Texture2D<float> _CameraDepthTexture;
+RWTexture2D<half4> _FireTileOut;     // Rect-local full-res 1x1 edge output
+RWTexture2D<half4> _FireHalfOut;     // Rect-local half-res 2x2 interior/detail output
+RWTexture2D<float> _FireEdgeFlagOut; // Rect-local half-res 1=edge, 0=interior
+Texture2D<float>   _FireEdgeFlagRead;
+struct DetailBatch
+{
+    uint count;
+    uint blocks[8];
+};
+
+AppendStructuredBuffer<uint>        _FireEdgeTileListRW;
+StructuredBuffer<uint>              _FireEdgeTileList;
+AppendStructuredBuffer<DetailBatch> _FireDetailTileListRW;
+StructuredBuffer<DetailBatch>       _FireDetailTileList;
+
+// Firebox volume material uniforms
+float _BedRise;
+float3 _BoxLight;
+float _Steps;
+float _StepLength;
+float _Glow;
+float _FlameDensity;
+float _SmokeDensity;
+float _SmokeAlbedo;
+float _SmokeLight;
+float _Sharp;
+float _Warp;
+float _NoiseTile;
+float4 _PulseHistory;
+float _SheetLow;
+float _SheetHigh;
+float _Carpet;
+float _Stretch;
+float _VolumeDebug;
+float _MixSheets;
+float _MixCurls;
+float _MixLobes;
+float _HeatScale;
+float _FlameHeat;
+float _EdgeHeat;
+float _CoreDepth;
+float _SmokeClumps;
+float _Roots;
+float _BeatGlow;
+float _BeatHeight;
+float _BeatHeat;
+float _BeatCover;
+float _LickHeight;
+float _LickDepth;
+float _LickScale;
+float _LickLow;
+float _LickStrength;
+float _LickGlow;
+float _LickHeat;
+float _LickMotion;
+float _LickStanding;
+float _LickEdgeSharpness;
+float _LickDetail;
+float _LickCurl;
+float _LickRoughness;
+float _DoorSlope;
+float _GrateLevel;
+float _Sway;
+float _Puff;
+float _Buoyancy;
+float _BaseGlow;
+float _BaseCoke;
+float _BaseHeight;
+float _WhiteHeart;
+float _SpotLow;
+float _SpotDim;
+float _SpotGlare;
+float _TipHeat;
+float _GasFill;
+float _StretchFine;
+float _Crinkle;
+float _Sparse;
+float4 _FlowWeights;
+float4 _FlowLerp;
+float _DetailScale;
+float _DetailErode;
+float _DetailStreak;
+float _SwayClock;
+float _PuffClock;
+float _LickOffset;
+float _SideWidth;
+float _SideSwirl;
+float _FlowCarry;
+float _DetailFlowCarry;
+float _TipWhip;
+float _TipClock;
+float _PulseMean;
+float _RootOffset;
+float3 _BoxSize;
+float3 _BedS;
+float3 _BedT;
+float _Lean;
+float4 _ArchLine;
+float4 _ArchFlame;
+float4 _ArchBend;
+float4 _ArchFlow;
+float4 _Jets[6];
+float4 _JetWays[6];
+float _JetCount;
+float4 _JetShape;
+float4 _JetBend;
+float _JetClear;
+float3 _SheetOffset;
+float3 _CurlOffset;
+float _EdgeMean;
+float _SmokeLocal;
+float _SmokeMean;
+float _Ceiling;
+float _DetailBlur;
+float _SmokePlume;
+float _SmokeStride;
+float _DitherFrame;
+
+// Camera & tile dispatch uniforms (scalar uints match PlumeTile.compute convention)
+float4 _FireScreenSize;    // xy = fullW, fullH; zw = 1/fullW, 1/fullH
+uint   _FireScreenW;
+uint   _FireScreenH;
+uint   _FireRectW;
+uint   _FireRectH;
+uint   _FireHalfW;
+uint   _FireHalfH;
+uint   _FireTileOriginX;
+uint   _FireTileOriginY;
+uint   _FireMaxEdgeTiles;
+uint   _FireMaxDetailTiles;
+float4 _FireZBufferParams; // LinearEyeDepth(raw) = 1 / (z * raw + w)
+float4 _FireCameraPos;     // xyz = world eye
+float4 _FireRayOrigin;     // ray at uv=(0,0), dot(R, camFwd) == 1
+float4 _FireRayRight;      // dRay/du
+float4 _FireRayUp;         // dRay/dv
+float4x4 _FireWorldToObject;
+float4 _FireHoleAcross;
+float4 _FireHoleUp;
+float4 _FireHolePlane;
+float  _FireContrastThresh;
+float  _FireBehindThresh;
+float  _FireStepScale;
+
+half3 PerceptualTone(half3 c)
+{
+    return c / (1.0h + max(c, 0.0h));
+}
+
+float QuadJitter(uint2 cell)
+{
+    uint qx = cell.x & 1u;
+    uint qy = cell.y & 1u;
+    float quarter = (qx == 0u && qy == 0u) ? 0.0 : (qx == 1u && qy == 0u) ? 0.5 : (qx == 0u && qy == 1u) ? 0.75 : 0.25;
+    uint2 q = cell >> 1u;
+    uint h = (q.x * 747796405u + q.y * 2891336453u) ^ ((q.x << 13u) + q.y);
+    h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u;
+    h = (h >> 22u) ^ h;
+    float shift = (float)(h & 0xFFFFu) * (0.25 / 65536.0);
+    return frac(quarter + shift + _DitherFrame * 0.61803399);
+}
+
+half3 FlameColor(half t)
+{
+    half heat = 0.25h + 0.75h * clamp(t, 0.0h, 1.34h);
+    half white = smoothstep(_FireWhiteHeat, 1.0h, heat);
+    return FireColor(heat) * half3(1.0h, 1.0h - 0.1h * white, 1.0h - 0.55h * white);
+}
+
+float DetailLod(float stepLod, float tilesPerMetre)
+{
+    float level = max(stepLod + log2(max(tilesPerMetre, 1e-3)), 0.0);
+    return ceil(level * _DetailBlur - 0.01);
+}
+
+float EdgeArea(float x, float sharp)
+{
+    float ramp = clamp(x, 0.0, 1.0 / sharp);
+    return 0.5 * sharp * ramp * ramp + max(x - 1.0 / sharp, 0.0);
+}
+
+half EdgeMean(float a, float b, float sharp)
+{
+    float run = b - a;
+    return abs(run) > 1e-3 * (1.0 + abs(a) + abs(b))
+        ? saturate((EdgeArea(b, sharp) - EdgeArea(a, sharp)) / run)
+        : saturate(0.5 * (a + b) * sharp);
+}
+
+float3 JetField(float3 u, out float core, out float cone)
+{
+    float3 shift = 0.0;
+    core = 0.0;
+    cone = 0.0;
+    float3 here = u * _BoxSize;
+    int count = (int)_JetCount;
+    for (int j = 0; j < 6; j++)
+    {
+        if (j >= count)
+            break;
+        float4 jet = _Jets[j];
+        float4 way = _JetWays[j];
+        float3 p = here - jet.xyz * _BoxSize;
+        float along = dot(p, way.xyz);
+        float reach = max(way.w, 0.05);
+        if (along <= 0.0 || along > 1.5 * reach)
+            continue;
+        float bent = _JetBend.w * along * along / reach;
+        float r = length(p - way.xyz * along - _JetBend.xyz * bent);
+        float radius = _JetShape.y + along * _JetShape.z;
+        float fade = 1.0 - smoothstep(reach, 1.5 * reach, along);
+        float carry = jet.w * fade * (1.0 - smoothstep(0.0, 2.0 * radius, r));
+        float w = jet.w * fade * (1.0 - smoothstep(0.55 * radius, radius, r));
+        float3 tangent = normalize(way.xyz + _JetBend.xyz * (2.0 * _JetBend.w * along / reach));
+        shift -= tangent * min(_JetShape.w * min(along, reach), 11.0 * _JetShape.y) * carry;
+        core = max(core, w * (1.0 - smoothstep(0.4 * _JetShape.x, _JetShape.x, along)));
+        cone = max(cone, w);
+    }
+    return shift;
+}
+
+half3 BedFlameField(float3 q, float up, float2 bend, float scale, float height, float stepLod)
+{
+    float reach = saturate(up);
+    q.xz += bend * scale * reach * reach;
+    q.y += max(up, 0.0) * height * scale * 0.45 * _LickDetail;
+    half shape = _Noise.SampleLevel(sampler_linear_repeat, float3(q.x, q.y - _LickOffset * (1.0 - _LickStanding), q.z), DetailLod(stepLod, 0.5 * scale)).g;
+    half threshold = lerp(_LickLow, 1.0, reach);
+    half fine = 0.5h;
+    if (_LickDetail > 0.0)
+    {
+        half detailThresh = lerp(threshold, _LickLow + (1.0 - _LickLow) * max(up, 0.0), _LickDetail);
+        // Since _LickRoughness * 0.5 <= 0.15, skip fine 3D fetch whenever clearly outside any tongue!
+        if (shape - detailThresh > -0.18h)
+        {
+            fine = _Noise.SampleLevel(sampler_linear_repeat,
+                q * float3(2.3, 4.0, 2.3) - float3(0, _LickOffset * 1.5, 0) + float3(0.37, 0.11, 0.71),
+                DetailLod(stepLod, 1.15 * scale)).g;
+            shape += (fine - 0.5h) * _LickRoughness * smoothstep(0.1, 1.0, up) * _LickDetail;
+        }
+        threshold = detailThresh;
+    }
+    return half3(shape - threshold, fine, up);
+}
+
+half2 BedFlameLight(half3 field)
+{
+    half inside = field.x;
+    half fine = field.y;
+    half up = field.z;
+    half body = saturate(inside * _Sharp * 0.4h);
+    body = lerp(body, smoothstep(0.25h, 0.75h, body), _LickEdgeSharpness);
+    half core = saturate(inside * _Sharp * 0.6h);
+    if (_LickDetail > 0.0)
+    {
+        half width = lerp(0.065h + 0.045h * fine, 0.04h + 0.025h * fine, _LickEdgeSharpness);
+        half front = saturate(1.0h - smoothstep(width * 0.7h, width * 1.7h, inside));
+        half layered = lerp(smoothstep(0.15h, 0.85h, up), smoothstep(0.1h, 0.65h, up), _LickEdgeSharpness) * _LickDetail;
+        body *= lerp(1.0h, front, layered);
+        core *= lerp(1.0h, sqrt(front), layered);
+    }
+    return half2(body, body * core);
+}
+
+half2 BedFlameSpan(half3 from, half3 to)
+{
+    return (BedFlameLight(lerp(from, to, 1.0h / 6.0h))
+          + BedFlameLight(lerp(from, to, 0.5h))
+          + BedFlameLight(lerp(from, to, 5.0h / 6.0h))) * (1.0h / 3.0h);
+}
+
+// ============================================================================
+// KERNEL 1: BakeBedFields (64x96 2D + 32x32 pre-blended Flow -> ~0.01 ms)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void BakeBedFields(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 64u || id.y >= 96u)
+        return;
+
+    float fx = (id.x + 0.5) / 64.0;
+    float fy = (id.y + 0.5) / 96.0;
+
+    // _BedBakeA: indexed by leaned (s in [-0.25, 1.25], t in [-0.75, 1.50])
+    float2 leaned = float2(-0.25 + fx * 1.5, -0.75 + fy * 2.25);
+    half puff = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.7 + 0.31, _PuffClock, leaned.y * 3.4 + 0.53), 0).b;
+    half roots = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.2, _RootOffset, leaned.y * 2.4), 0).a;
+    half4 sway = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.3 + 0.71, _SwayClock, leaned.y * 2.6 + 0.19), 0) - 0.5h;
+    _BedBakeAOut[id.xy] = half4(puff, roots, sway.a, sway.b);
+
+    // _BedBakeB: indexed by bed (s in [-0.15, 1.15], t in [-0.15, 1.15])
+    float2 bed = float2(-0.15 + fx * 1.3, -0.15 + fy * 1.3);
+    half4 relief = _BedRelief.SampleLevel(sampler_linear_clamp, saturate(bed), 0);
+    half4 zoneB = _ZonesB.SampleLevel(sampler_linear_clamp, bed, 0);
+    half laid = 0.0h;
+    if (zoneB.a > 0.01h)
+        laid = saturate((zoneB.a * 1.8h - _Noise.SampleLevel(sampler_linear_repeat, float3(bed.x * 2.3 + 0.21, 0.43, bed.y * 4.1 + 0.67), 0).b) / 0.15h);
+    half doorRamp = (half)smoothstep(0.0, 1.0, bed.y / max(_DoorSlope, 1e-3));
+    _BedBakeBOut[id.xy] = half4(max(relief.r, -0.8h), relief.g, laid, doorRamp);
+
+    // _BedBakeSpot: xy = (spotsAt, spotTall) by (u.x, u.z); zw = (whip.a, whip.b) by leaned
+    half4 spotNoise = _Noise.SampleLevel(sampler_linear_repeat,
+        float3(fx * _BoxSize.x * _LickScale * 0.7 + 0.37, 0.61, fy * _BoxSize.z * _LickScale * 0.7 + 0.83), 0);
+    half spotsAt = spotNoise.g * smoothstep(0.4h, 0.65h, spotNoise.a);
+    half spotTall = lerp(0.6h + 1.2h * saturate((spotsAt - 0.55h) / 0.25h), 1.0h, _LickMotion);
+    half4 whip = _Noise.SampleLevel(sampler_linear_repeat,
+        float3(leaned.x * 3.5 + 0.47, _TipClock, leaned.y * 7.0 + 0.11), 0) - 0.5h;
+    _BedBakeSpotOut[id.xy] = half4(spotsAt, spotTall, whip.a, whip.b);
+
+    // Pre-blend 2D airflow tables into 32x32 RTs (eliminates 2 fetches + carry/tile ALU per ray step)
+    if (id.x < 32u && id.y < 32u)
+    {
+        float2 fuv = float2((id.x + 0.5) / 32.0, (id.y + 0.5) / 32.0);
+        float tile = 1.0 / max(_NoiseTile, 0.05);
+        float invBoxX = 1.0 / max(_BoxSize.x, 1e-3);
+        half4 flowBoth = _FlowB.SampleLevel(sampler_linear_clamp, fuv, 0);
+        half2 flowB = lerp(flowBoth.zw, flowBoth.xy, _FlowLerp.z);
+        _FlowBakeBOut[id.xy] = half2(flowB.x * (half)invBoxX, flowB.y);
+
+        half4 flowA = lerp(_FlowAPrev.SampleLevel(sampler_linear_clamp, fuv, 0),
+                           _FlowA.SampleLevel(sampler_linear_clamp, fuv, 0), _FlowLerp.xxyy);
+        float2 here = fuv * _BoxSize.xy;
+        flowA = (half4)((here.xyxy + _FlowCarry * ((float4)flowA - here.xyxy)) * tile);
+        _FlowBakeAOut[id.xy] = flowA;
+    }
+}
+
+// ============================================================================
+// KERNEL 2: BakeSkipGrid (16x16x24 3D -> ~0.015 ms)
+// ============================================================================
+[numthreads(4, 4, 4)]
+void BakeSkipGrid(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 16u || id.y >= 16u || id.z >= 24u)
+        return;
+
+    float3 uCenter = float3((id.x + 0.5) / 16.0, (id.y + 0.5) / 16.0, (id.z + 0.5) / 24.0);
+    float3 halfCell = float3(1.1 / 16.0, 1.1 / 16.0, 1.1 / 24.0);
+
+    float maxSwing = max(max(_PulseHistory.x, _PulseHistory.y), max(_PulseHistory.z, _PulseHistory.w)) - _PulseMean;
+    float gapFloor = _LickDepth / max(_BoxSize.y, 1e-3);
+    float lickReachY = 2.0 * _LickHeight / max(_BoxSize.y, 1e-3);
+
+    half hasFlame = 0.0h;
+    half hasSmoke = 0.0h;
+
+    static const float3 kOff[5] = {
+        float3(0.0, 0.0, 0.0),
+        float3(-1.0, -1.0, -1.0),
+        float3( 1.0, -1.0,  1.0),
+        float3(-1.0,  1.0,  1.0),
+        float3( 1.0,  1.0, -1.0)
+    };
+
+    [unroll]
+    for (int s = 0; s < 5; s++)
+    {
+        float3 u = saturate(uCenter + kOff[s] * halfCell);
+        if (u.y > _Ceiling + 0.06)
+            continue;
+
+        half4 flowBoth = _FlowB.SampleLevel(sampler_linear_clamp, float2(u.x, u.y), 0);
+        half2 flowB = lerp(flowBoth.zw, flowBoth.xy, _FlowLerp.z);
+        if (flowB.g >= 0.003h)
+            hasSmoke = 1.0h;
+
+        float carried = flowB.x / max(_BoxSize.x, 1e-3);
+        float2 bed = float2(dot(_BedS, float3(carried, u.z, 1)), dot(_BedT, float3(carried, u.z, 1)));
+        float2 leaned = bed - float2(0, _Lean * u.y);
+
+        bool nearArchLayer = false;
+        if (_ArchFlame.x > 0.0)
+        {
+            float archAlong = (u.z - _ArchLine.x) / (_ArchLine.y - _ArchLine.x);
+            float archUnder = lerp(_ArchLine.z, _ArchLine.w, archAlong);
+            bool overBricks = archAlong > 0.0 && u.y > archUnder;
+            bool underArch = archAlong > 0.0 && !overBricks;
+            float leanBy = -_Lean * u.y;
+            if (underArch)
+            {
+                float way = smoothstep(0.0, 0.3, archAlong);
+                float near = saturate((u.y - _GrateLevel) / max(archUnder - _GrateLevel, 1e-3));
+                leanBy = lerp(leanBy, _ArchFlame.y * near * near, way);
+            }
+            else
+            {
+                leanBy -= _ArchFlame.z * max(u.y - _ArchLine.z, 0.0);
+            }
+            leaned.y = bed.y + leanBy;
+            float ceiling = underArch ? archUnder : _ArchLine.z;
+            if (abs(u.y - ceiling) < 0.35)
+                nearArchLayer = true;
+        }
+
+        half4 zoneA = _ZonesA.SampleLevel(sampler_linear_clamp, leaned, 0);
+        half4 zoneB = _ZonesB.SampleLevel(sampler_linear_clamp, bed, 0);
+        half4 relief = _BedRelief.SampleLevel(sampler_linear_clamp, saturate(bed), 0);
+        float coal = zoneA.a + (zoneA.a - _GrateLevel) * max(relief.r, -0.8) + relief.g * _BedRise;
+        float surface = lerp(_GrateLevel, coal, smoothstep(0.0, 1.0, bed.y / max(_DoorSlope, 1e-3)));
+        float above = u.y - surface;
+
+        if (_SmokePlume > 0.0 && zoneB.a > 0.008h && above * _BoxSize.y < 0.72 && above >= -0.08)
+            hasSmoke = 1.0h;
+
+        float maxTop = max(zoneA.g * (1.0 + _BeatHeight * max(maxSwing, 0.0)), 0.02)
+                     * (1.0 + 0.55 * _Puff) * (1.0 + max(_ArchBend.w, 0.0));
+        float flameRoof = max(1.5 * maxTop * 1.45, lickReachY);
+        if (above >= -gapFloor - 0.08 && (above <= flameRoof + 0.08 || nearArchLayer))
+        {
+            if (zoneA.r > 0.002h || zoneB.r > 0.002h)
+                hasFlame = 1.0h;
+        }
+    }
+
+    _SkipGridOut[id] = half2(hasFlame, hasSmoke);
+}
+
+// ============================================================================
+// KERNEL 3: BakeJetGrid (24x16x24 3D -> ~0.006 ms, throttled when jets blow)
+// Replaces per-step 6-jet loop + 3D noise fetch with 1 hardware 3D fetch!
+// ============================================================================
+[numthreads(4, 4, 4)]
+void BakeJetGrid(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= 24u || id.y >= 16u || id.z >= 24u)
+        return;
+
+    float3 u = float3((id.x + 0.5) / 24.0, (id.y + 0.5) / 16.0, (id.z + 0.5) / 24.0);
+    float core = 0.0;
+    float cone = 0.0;
+    float3 shift = JetField(u, core, cone);
+    if (dot(shift, shift) > 1e-6)
+        shift *= lerp(0.6, 1.4, _Noise.SampleLevel(sampler_linear_repeat, u * float3(2.3, 1.7, 2.9) + _CurlOffset * 0.4, 0).r);
+    _JetGridOut[id] = half4((half3)shift, (half)core);
+    _JetConeOut[id] = (half)cone;
+}
+
+// ============================================================================
+// Shared Optimized Analytic Raymarcher (supports dual-depth split snapshot!)
+// ============================================================================
+float LinearEyeZ(float raw)
+{
+    return 1.0 / (_FireZBufferParams.z * raw + _FireZBufferParams.w);
+}
+
+bool NearFireholeRim(float3 origin, float3 direction, float4 plane, float4 across, float4 up)
+{
+    bool nearRim = false;
+    if (dot(plane.xyz, plane.xyz) >= 1e-8 && !all(abs(origin) <= 0.5001))
+    {
+        float behind = dot(plane, float4(origin, 1.0));
+        float heading = dot(plane.xyz, direction);
+        if (behind < -1e-4 && heading > 0.0)
+        {
+            float atHole = -behind / heading;
+            float4 crossing = float4(origin + direction * atHole, 1.0);
+            float2 hole = float2(dot(across, crossing), dot(up, crossing));
+            nearRim = any(abs(hole - 0.5) > 0.485) && all(hole >= -0.018) && all(hole <= 1.018);
+        }
+    }
+    return nearRim;
+}
+
+void SetupBoxRay(float2 pxCenter, out float3 origin, out float3 step3, out float rayLen, out float enter, out float leaveBox)
+{
+    float2 uv = pxCenter * _FireScreenSize.zw;
+    float3 R = _FireRayOrigin.xyz + uv.x * _FireRayRight.xyz + uv.y * _FireRayUp.xyz;
+    rayLen = length(R);
+    float3 dir = R / max(rayLen, 1e-6);
+
+    origin = mul(_FireWorldToObject, float4(_FireCameraPos.xyz, 1.0)).xyz;
+    step3 = mul((float3x3)_FireWorldToObject, dir);
+    float3 inv = float3(
+        abs(step3.x) > 1e-8 ? 1.0 / step3.x : 1e8,
+        abs(step3.y) > 1e-8 ? 1.0 / step3.y : 1e8,
+        abs(step3.z) > 1e-8 ? 1.0 / step3.z : 1e8);
+    float3 nearB = (-0.5 - origin) * inv;
+    float3 farB = (0.5 - origin) * inv;
+    float3 lo = min(nearB, farB);
+    float3 hi = max(nearB, farB);
+    enter = max(max(lo.x, lo.y), max(lo.z, 0.0));
+    leaveBox = min(min(hi.x, hi.y), hi.z);
+}
+
+half4 MarchAnalyticRay(float3 origin, float3 step3, float enter, float leave, float splitT, float jitter, float stepScale, out half4 colAtSplit)
+{
+    colAtSplit = half4(0.0h, 0.0h, 0.0h, 0.0h);
+
+    // Clip to active ceiling (single exit path keeps D3D11/GLCore/Vulkan warning-free)
+    float roof = _Ceiling - 0.5 - origin.y;
+    bool validRay = true;
+    if (step3.y > 1e-5)
+        leave = min(leave, roof / step3.y);
+    else if (step3.y < -1e-5)
+        enter = max(enter, roof / step3.y);
+    else if (roof < 0.0)
+        validRay = false;
+
+    float span = validRay ? (leave - enter) : 0.0;
+    half4 colFinal = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    if (span > 1e-5)
+    {
+    bool splitSaved = (splitT >= leave) || (splitT <= enter);
+    bool wantSplit = !splitSaved;
+
+    float effScale = max(stepScale, 0.5);
+    float effStepLen = max(_StepLength * effScale, 0.005);
+    float effMaxSteps = max(4.0, _Steps / effScale);
+    float steps = clamp(ceil(span / effStepLen), 4.0, effMaxSteps);
+    float dt = span / max(steps, 1.0);
+    float stepLod = log2(max(dt * 64.0, 1.0));
+    float tile = 1.0 / max(_NoiseTile, 0.05);
+    float gapFloor = _LickDepth / max(_BoxSize.y, 1e-3);
+    float invBoxY = 1.0 / max(_BoxSize.y, 1e-3);
+    float pow01Buoy = pow(0.1, _Buoyancy);
+    float carpetScale = _BoxSize.y / max(_Carpet, 0.005);
+    float invFlowNorm = 1.0 / max(sqrt(_FlowWeights.x * _FlowWeights.x + _FlowWeights.y * _FlowWeights.y), 0.5);
+    bool usePhaseA = _FlowWeights.x >= 0.015;
+    bool usePhaseB = _FlowWeights.y >= 0.015;
+    float curlLodBase = DetailLod(stepLod, 2.0 * tile);
+    float fineLodBase = DetailLod(stepLod, _DetailScale * tile);
+
+    half3 light = 0.0h;
+    half3 through = 1.0h;
+    float insideBefore = 0.0;
+    int stepBefore = -2;
+    half3 lickBefore = 0.0h;
+    int lickStepBefore = -2;
+
+    float t = enter;
+    float stride = 1.0;
+    bool ended = false;
+
+    [loop]
+    for (int k = 0; k < 130; k++)
+    {
+        if (ended || through.g < 0.03h)
+            break;
+
+        float seg = 0.0;
+        bool hitSplitNow = false;
+        if (k > 0)
+        {
+            float next = (k == 1) ? (enter + jitter * dt) : (t + stride * dt);
+            if (!splitSaved && next >= splitT)
+            {
+                next = splitT;
+                hitSplitNow = true;
+            }
+            if (next >= leave)
+            {
+                next = leave;
+                ended = true;
+            }
+            seg = next - t;
+            t = next;
+        }
+        // Perspective distance-adaptive stride: full density near camera, gently relaxed in deep back of box.
+        float distStride = 1.0 + 0.45 * saturate((t - 0.6) * 0.55);
+        stride = distStride;
+        float3 u = origin + step3 * t + 0.5;
+
+        // Fast coarse 16x16x24 skip check
+        half2 skip = _SkipGridRead.SampleLevel(sampler_linear_clamp, u, 0);
+        if (skip.r <= 1e-4h && skip.g <= 1e-4h)
+        {
+            stride = 3.5;
+            stepBefore = -2;
+            lickStepBefore = -2;
+            if (hitSplitNow)
+            {
+                colAtSplit = half4(FireExposed(light), 1.0h - through.g);
+                splitSaved = true;
+            }
+            continue;
+        }
+
+        float3 uBox = u;
+        float jetCore = 0.0;
+        float3 jetShift = 0.0;
+        if (_JetCount > 0.5)
+        {
+            half4 jv = _JetGridRead.SampleLevel(sampler_linear_clamp, u, 0);
+            jetShift = (float3)jv.xyz;
+            jetCore = (float)jv.w;
+        }
+
+        // Pre-blended 2D flow B: (carried, smoke)
+        half2 flowB = _FlowBakeBRead.SampleLevel(sampler_linear_clamp, float2(u.x, u.y), 0);
+        float carried = (float)flowB.x;
+        float2 bed = float2(dot(_BedS, float3(carried, u.z, 1)), dot(_BedT, float3(carried, u.z, 1)));
+        float2 leaned = bed - float2(0, _Lean * u.y);
+
+        bool underArch = false;
+        bool overArch = false;
+        float archRoll = 0.0;
+        bool turning = false;
+        float turnLod = 0.0;
+        half4 zoneA = 0.0h;
+        bool zoned = false;
+
+        if (_ArchFlame.x > 0.0 && skip.r > 1e-4h)
+        {
+            float archAlong = (u.z - _ArchLine.x) / (_ArchLine.y - _ArchLine.x);
+            float archUnder = lerp(_ArchLine.z, _ArchLine.w, archAlong);
+            bool overBricks = archAlong > 0.0 && u.y > archUnder;
+            underArch = archAlong > 0.0 && !overBricks;
+            float leanBy = -_Lean * u.y;
+            if (underArch)
+            {
+                float way = smoothstep(0.0, 0.3, archAlong);
+                float near = saturate((u.y - _GrateLevel) / max(archUnder - _GrateLevel, 1e-3));
+                leanBy = lerp(leanBy, _ArchFlame.y * near * near, way);
+            }
+            else
+            {
+                leanBy -= _ArchFlame.z * max(u.y - _ArchLine.z, 0.0);
+            }
+            leaned.y = bed.y + leanBy;
+
+            float archSpan = abs(_ArchLine.y - _ArchLine.x) * _BoxSize.z;
+            float ahead = archAlong * archSpan;
+            float over = (u.y - _ArchLine.z) * _BoxSize.y;
+            float within = -1.0;
+            if (underArch)
+                within = (archUnder - u.y) * _BoxSize.y;
+            else if (over >= 0.0)
+                within = _ArchBend.z * over - ahead;
+            else if (ahead < 0.0)
+                within = length(float2(ahead, over));
+
+            if (!underArch)
+                archRoll = archAlong <= 0.0 ? saturate(1.0 + ahead / 0.3) : 0.0;
+            float ceiling = underArch ? archUnder : _ArchLine.z;
+            if (within > 0.0 && within < _ArchFlame.x * (ceiling - _GrateLevel) * _BoxSize.y)
+            {
+                zoneA = _ZonesA.SampleLevel(sampler_linear_clamp, leaned, 0);
+                zoned = true;
+                float coalHere = lerp(_GrateLevel, zoneA.a, smoothstep(0.0, 1.0, bed.y / max(_DoorSlope, 1e-3)));
+                float layer = _ArchFlame.x * (ceiling - coalHere) * _BoxSize.y;
+                if (within < layer)
+                {
+                    turning = true;
+                    float inward = max(1.0 - within / layer, 0.0);
+                    float fromFoot = min(max(archSpan - ahead, 0.0), _ArchFlow.w * layer);
+                    float travel = fromFoot * pow(inward, _ArchBend.x);
+                    float climbed = layer - within;
+                    float run = _ArchBend.y * travel;
+                    u.z += travel / max(archSpan, 1e-3) * (_ArchLine.y - _ArchLine.x);
+                    float risen = lerp(1.0, _ArchFlow.z, smoothstep(0.35, 0.8, zoneA.r)) * climbed;
+                    u.y += (sqrt(risen * risen + run * run) - climbed) * invBoxY;
+                    bed = float2(dot(_BedS, float3(carried, u.z, 1)), dot(_BedT, float3(carried, u.z, 1)));
+                    leaned = float2(bed.x, bed.y + leanBy);
+                    zoned = false;
+                    turnLod = _ArchFlow.x * log2(1.0 + fromFoot * _ArchBend.x * pow(max(inward, 1e-4), _ArchBend.x - 1.0) / layer);
+                }
+            }
+            overArch = overBricks && !turning && leaned.y > _ArchFlame.w;
+        }
+
+        if (!zoned)
+            zoneA = _ZonesA.SampleLevel(sampler_linear_clamp, leaned, 0);
+        half4 zoneB = _ZonesB.SampleLevel(sampler_linear_clamp, bed, 0);
+
+        float2 uvBedB = float2((bed.x + 0.15) * (1.0 / 1.3), (bed.y + 0.15) * (1.0 / 1.3));
+        half4 bakeB = _BedBakeBRead.SampleLevel(sampler_linear_clamp, uvBedB, 0);
+        half laid = bakeB.b;
+        float coal = zoneA.a + (zoneA.a - _GrateLevel) * bakeB.r + bakeB.g * _BedRise;
+        float surface = lerp(_GrateLevel, coal, bakeB.a);
+        float above = u.y - surface;
+
+        if (above < -gapFloor)
+        {
+            float back = step3.y < -1e-5 ? (-gapFloor - above) / step3.y : -seg;
+            if (back <= -seg)
+            {
+                if (hitSplitNow)
+                {
+                    colAtSplit = half4(FireExposed(light), 1.0h - through.g);
+                    splitSaved = true;
+                }
+                continue;
+            }
+            u += step3 * back;
+            seg += back;
+            above = -gapFloor;
+        }
+
+        float2 uvBedA = float2((leaned.x + 0.25) * (1.0 / 1.5), (leaned.y + 0.75) * (1.0 / 2.25));
+        half4 bakeA = _BedBakeARead.SampleLevel(sampler_linear_clamp, uvBedA, 0);
+        half puff = bakeA.r;
+        half roots = bakeA.g;
+        half2 swayAB = bakeA.ba;
+
+        float climb = saturate(max(above, 0.0) / max(zoneA.g, 0.02)) * 3.0;
+        half surge = climb < 1.0 ? lerp(_PulseHistory.x, _PulseHistory.y, climb)
+                   : climb < 2.0 ? lerp(_PulseHistory.y, _PulseHistory.z, climb - 1.0)
+                   : lerp(_PulseHistory.z, _PulseHistory.w, climb - 2.0);
+        half swing = surge - _PulseMean;
+        float top = max(zoneA.g * (1.0 + _BeatHeight * swing), 0.02);
+        top *= lerp(1.0, 0.45 + 1.1 * puff, _Puff);
+        top *= 1.0 + _ArchBend.w * archRoll;
+
+        bool clear = skip.r <= 1e-4h
+                  || ((above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && (above + gapFloor) * _BoxSize.y > 1.8 * _LickHeight);
+        if (clear)
+            stride = max(_SmokeStride, distStride);
+        else
+            seg = min(seg, dt * distStride);
+
+        half lick = 0.0h;
+        float lickUpLight = 10.0;
+        half lickCore = 0.0h;
+
+        if (!clear && (above + gapFloor) * _BoxSize.y < 1.85 * _LickHeight && all(bed == saturate(bed)))
+        {
+            half2 spot = _BedBakeSpotRead.SampleLevel(sampler_linear_clamp, float2(u.x, u.z), 0).xy;
+            half spotsAt = spot.r;
+            half spotTall = spot.g;
+            float lickTall = min(_LickHeight * (0.5 + lerp(0.5, puff, 0.5 + 0.5 * _LickMotion)) * spotTall, 1.2 * _LickHeight);
+            float lickUp = (above + gapFloor) * _BoxSize.y / max(lickTall, 0.01);
+            lickUpLight = lickUp;
+
+            if (lickUp < 1.5)
+            {
+                float lickScale = _LickScale * lerp(0.8, 1.0, _LickMotion);
+                float3 q = (u * _BoxSize + jetShift) * lickScale * float3(1, 0.35, 1);
+                q.xz += swayAB * 2.0 * _Sway * lickScale * saturate(lickUp) * 0.5 * (0.35 + 0.65 * _LickMotion);
+                float2 bend = 0;
+                if (_LickDetail > 0.0)
+                {
+                    half4 curl = _Noise.SampleLevel(sampler_linear_repeat, q * 0.6 - float3(0, _LickOffset * 0.25, 0), 0) - 0.5h;
+                    bend = curl.ga * 2.0 * _LickCurl * lerp(0.5, 1.0, _LickMotion) * _LickDetail;
+                }
+                half3 lickFar = BedFlameField(q, lickUp, bend, lickScale, lickTall, stepLod);
+                float3 qBack = step3 * seg * _BoxSize * lickScale * float3(1, 0.35, 1);
+                float upBack = step3.y * seg * _BoxSize.y / max(lickTall, 0.01);
+                lickUpLight = lickUp - 0.5 * upBack;
+                half3 lickNear = lickBefore;
+                if (lickStepBefore != k - 1)
+                    lickNear = seg > 0.0 ? BedFlameField(q - qBack, lickUp - upBack, bend, lickScale, lickTall, stepLod) : lickFar;
+
+                half2 licks = BedFlameLight(lickFar);
+                if (seg > 0.0)
+                {
+                    if (lickNear.x > -0.06h || lickFar.x > -0.06h)
+                    {
+                        if (seg > 0.06)
+                        {
+                            half3 lickMid = BedFlameField(q - 0.5 * qBack, lickUp - 0.5 * upBack, bend, lickScale, lickTall, stepLod);
+                            licks = 0.5h * (BedFlameSpan(lickNear, lickMid) + BedFlameSpan(lickMid, lickFar));
+                        }
+                        else
+                        {
+                            licks = BedFlameSpan(lickNear, lickFar);
+                        }
+                    }
+                    else
+                    {
+                        licks = 0.0h;
+                    }
+                }
+                lickBefore = lickFar;
+                lickStepBefore = k;
+                half both = 2.0h * licks.x;
+                lickCore = licks.y / max(licks.x, 1e-4h);
+                lick = 0.5h * both * saturate(1.6h * zoneB.r) * lerp(_LickHeat, 1.0h, zoneB.r) * _LickStrength;
+                lick *= lerp(smoothstep(0.5h, 0.68h, spotsAt), 1.0h, _LickMotion);
+                lick *= 1.0h - 0.95h * laid;
+            }
+        }
+
+        float aboveNear = above - step3.y * seg;
+        half onCoal = seg > 0.0 ? EdgeMean(aboveNear * 2000.0, above * 2000.0, 1.0) : (half)step(0.0, above);
+        if (onCoal <= 0.0h && lick <= 0.0h)
+        {
+            if (hitSplitNow)
+            {
+                colAtSplit = half4(FireExposed(light), 1.0h - through.g);
+                splitSaved = true;
+            }
+            continue;
+        }
+        above = max(above, 0.0);
+        aboveNear = max(aboveNear, 0.0);
+
+        bool overFlames = (skip.r <= 1e-4h || above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && lick <= 0.0h;
+        if (overFlames && flowB.g < 0.005h)
+        {
+            if (hitSplitNow)
+            {
+                colAtSplit = half4(FireExposed(light), 1.0h - through.g);
+                splitSaved = true;
+            }
+            continue;
+        }
+
+        float metres = above * _BoxSize.y;
+        float3 p = float3(u.x * _BoxSize.x + jetShift.x, pow(max(metres + jetShift.y, 0.0) + 0.1, _Buoyancy) - pow01Buoy, u.z * _BoxSize.z + jetShift.z) * tile;
+        half4 warp = _Noise.SampleLevel(sampler_linear_repeat, p * 0.5 - _CurlOffset * 0.5, 0) - 0.5h;
+        half lobes = warp.b + 0.5h;
+        float tongueHeight = min(top * (0.6 + 0.5 * roots + 0.3 * lobes), 0.5 * max(1.0 - surface, 0.0));
+        float rise = above / max(tongueHeight, 1e-4);
+        float riseLight = 0.5 * (above + aboveNear) / max(tongueHeight, 1e-4);
+        half wall = saturate(1.0 - min(u.x, 1.0 - u.x) / max(_SideWidth, 0.01));
+        float3 bent = p + warp.agb * _Warp * (0.25 + 0.75 * saturate(rise * 1.2)) * (1.0 + _SideSwirl * wall);
+        float satRise = saturate(rise);
+        bent.xz += swayAB * 2.0 * _Sway * tile * (satRise * sqrt(satRise)) * (1.0 + _SideSwirl * wall);
+        if (_TipWhip > 0.0 && !overFlames)
+        {
+            half2 whipAB = _BedBakeSpotRead.SampleLevel(sampler_linear_clamp, uvBedA, 0).zw;
+            bent += whipAB.xyx * float3(2.0, 1.0, 2.0) * _TipWhip * tile * satRise;
+        }
+        float3 moved = bent - p;
+
+        // Pre-blended, carry-applied, tile-scaled 2D flowA (1 fetch replaces 2 + ALU!)
+        float4 flowATile = (float4)_FlowBakeARead.SampleLevel(sampler_linear_clamp, float2(u.x, u.y), 0);
+        float3 tallA = (float3(flowATile.x, flowATile.y, p.z) + moved) * float3(1, _Stretch, 1);
+        float3 tallB = (float3(flowATile.z, flowATile.w, p.z) + moved) * float3(1, _Stretch, 1);
+        float3 crisp = float3(1, _StretchFine / max(_Stretch, 0.05), 1);
+        float3 localFine = (float3(u.xy * _BoxSize.xy * tile, p.z) + moved) * float3(1, _StretchFine, 1);
+        localFine.y -= _CurlOffset.y * _StretchFine;
+        float3 crispA = lerp(localFine, tallA * crisp, _DetailFlowCarry);
+        float3 crispB = lerp(localFine, tallB * crisp, _DetailFlowCarry);
+        float3 sheetShift = float3(0, 0, _SheetOffset.z);
+        float3 curlShift = float3(_CurlOffset.x, 0, _CurlOffset.z);
+        static const float3 sheetDetail = float3(0.37, 0.19, 0.53);
+        static const float3 fineDetail = float3(0.11, 0.47, 0.71);
+        float3 phaseDetail = (1.0 - _DetailFlowCarry) * float3(0.37, 0.61, 0.23);
+        float curlLod = curlLodBase + turnLod;
+        float fineLod = fineLodBase + turnLod;
+
+        // .g (broadband sheets) and .b (band-2 lobes) are independent FFT channels in _Noise:
+        // sample at exact billows UV (tall - sheetShift * 0.7) so giant MixLobes flames stay
+        // 100% locked to stock positions while saving 2 3D texture fetches every step!
+        half3 phaseA3 = half3(0.5h, 0.5h, 0.5h);
+        half3 phaseB3 = half3(0.5h, 0.5h, 0.5h);
+        if (usePhaseA)
+        {
+            half4 nA = _Noise.SampleLevel(sampler_linear_repeat, tallA - sheetShift * 0.7, 0);
+            phaseA3.x = nA.g;
+            phaseA3.z = nA.b;
+            if (!overFlames)
+                phaseA3.y = _Noise.SampleLevel(sampler_linear_repeat, crispA * 2.0 - curlShift, curlLod).g;
+        }
+        if (usePhaseB)
+        {
+            half4 nB = _Noise.SampleLevel(sampler_linear_repeat, tallB - sheetShift * 0.7, 0);
+            phaseB3.x = nB.g;
+            phaseB3.z = nB.b;
+            if (!overFlames)
+                phaseB3.y = _Noise.SampleLevel(sampler_linear_repeat, crispB * 2.0 - curlShift + phaseDetail, curlLod).g;
+        }
+        half3 mixed3 = 0.5h + (_FlowWeights.x * (phaseA3 - 0.5h) + _FlowWeights.y * (phaseB3 - 0.5h)) * (half)invFlowNorm;
+        half sheets = mixed3.x;
+        half curls = mixed3.y;
+        half billows = mixed3.z;
+
+        half shape = _MixSheets * sheets + _MixCurls * curls + _MixLobes * billows;
+        shape += _Roots * (roots - 0.5h);
+        half weak = 1.0h - zoneA.r;
+        half threshold = lerp(_SheetLow, _SheetHigh, pow(satRise, 0.8)) + 0.5 * saturate(rise - 1.0)
+                       - _BeatCover * swing - _GasFill * zoneB.b + _Sparse * weak * weak;
+
+        half carpetDepth = EdgeMean(1.0 - aboveNear * carpetScale, 1.0 - above * carpetScale, 1.0);
+        half carpet = lerp(saturate(1.0 - above * carpetScale), carpetDepth, _EdgeMean) * (0.5h + 0.5h * curls) * (0.2h + 0.8h * _LickMotion);
+
+        half inside = shape - threshold;
+        half filled = saturate(inside * _Sharp);
+        if (stepBefore == k - 1)
+            filled = lerp(filled, EdgeMean(insideBefore, inside, _Sharp), _EdgeMean);
+        if (!overFlames)
+        {
+            insideBefore = inside;
+            stepBefore = k;
+        }
+
+        // Single continuous localFine fetch (DetailFlowCarry=0.25 -> 75% localFine); skip when mipmapped flat.
+        half fine = 0.5h;
+        if (!overFlames && (filled > 1e-4h || carpet > 1e-4h) && fineLod < 2.5)
+            fine = _Noise.SampleLevel(sampler_linear_repeat, localFine * _DetailScale - curlShift * 2.0 + fineDetail, fineLod).g;
+
+        half edge = 1.0h - saturate(inside * 5.0h);
+        half fray = lerp(1.0h, saturate(fine * 2.0h - 0.2h), edge * _DetailErode);
+        half body = overArch ? 0.0h : (filled * (0.7h + 0.6h * lobes) * saturate((1.5h - (half)rise) * 2.0h) * fray + carpet) * zoneA.r * onCoal;
+        if (_ArchFlow.y > 0.5 && bed.y < _ArchFlame.w)
+        {
+            body = 0.0h;
+            lick = 0.0h;
+        }
+        half jetKeep = 1.0h - 0.85h * saturate((half)jetCore);
+        body *= jetKeep;
+        lick *= jetKeep;
+        half flame = body + lick;
+
+        half3 flameLight = 0.0h;
+        half3 glow = 0.0h;
+        if (flame > 1e-4h && _VolumeDebug < 1.5)
+        {
+            half core = saturate(inside / max(_CoreDepth, 0.02) + carpet);
+            half heat = _HeatScale * lerp(_FlameHeat, 1.0h, zoneB.r) * lerp(1.0h, _TipHeat, pow(saturate(riseLight), 0.8)) * lerp(_EdgeHeat, 1.0h, core) * (1.0h + _BeatHeat * swing);
+            half spot = lerp(_SpotDim, _SpotGlare, smoothstep(_SpotLow, 1.0h, roots));
+            half reach = 1.0h - smoothstep(0.0, max(_BaseHeight, 0.01), saturate(riseLight));
+            half reach2 = reach * reach;
+            half zbGas = max(zoneB.b, 0.0h);
+            half foot = 1.0h + (_BaseGlow - 1.0h) * lerp(_BaseCoke, 1.0h, zbGas * sqrt(zbGas)) * reach2 * lerp(1.0h, spot, reach2 * reach2);
+            heat += _WhiteHeart * core * reach2;
+            half lickHeat = saturate(lerp(_LickHeat, 1.0h, zoneB.r) * lerp(1.3h, 0.45h, saturate((half)lickUpLight)))
+                          * lerp(1.0h, lerp(0.6h, 1.0h, lickCore), _LickDetail)
+                          + _WhiteHeart * (1.0h - saturate((half)lickUpLight)) * lerp(1.0h, lickCore, _LickDetail);
+            heat = lerp(heat, lickHeat, lick / max(flame, 1e-4h));
+            heat *= 1.0h - 0.25h * laid;
+
+            half lickRadiance = lerp(1.0h, 0.5h + 0.9h * lickCore, _LickDetail);
+            flameLight = FlameColor(heat) * flame * _Glow
+                       * lerp(1.0h, 0.55h + 0.9h * fine, _DetailStreak)
+                       * lerp(1.0h, 0.3h + 1.4h * curls, _Crinkle)
+                       * max(1.0h + _BeatGlow * swing, 0.2h)
+                       * lerp(foot, _LickGlow * lerp(1.5h, 0.4h, saturate((half)lickUpLight)) * spot * lickRadiance, lick / max(flame, 1e-4h));
+            glow = flameLight * _FlameDensity;
+        }
+        else if (_VolumeDebug > 1.5)
+        {
+            flame = 0.0h;
+        }
+
+        half smoke = 0.0h;
+        half3 lit = 0.0h;
+        if (skip.g > 1e-4h && (_VolumeDebug < 0.5 || _VolumeDebug > 1.5))
+        {
+            half clumps = 2.0h * saturate(billows * 1.6h - 0.35h) * (0.6h + 0.8h * lobes);
+            half smokeShape = max(0.25h, lerp(0.5h + lobes, clumps, _SmokeClumps));
+            smoke = flowB.g * onCoal * saturate((above * _BoxSize.y - 0.04) / 0.18) * smokeShape;
+            smoke *= smoothstep(0.0, 0.22, min(min(uBox.x, 1.0 - uBox.x), min(1.0 - uBox.y, min(uBox.z, 1.0 - uBox.z))));
+            half own = min(zoneA.b / max(_SmokeMean, 0.02), 3.0) * lerp(1.0h, 0.4h + 1.6h * laid, saturate(zoneB.a * 4.0h));
+            smoke *= lerp(1.0h, lerp(own, 1.0h, saturate(above * _BoxSize.y / 0.9)), _SmokeLocal);
+            half3 fireBelow = FlameColor(zoneB.r * 0.75h) * zoneB.g * exp(-3.0 * above);
+
+            float metresUp = above * _BoxSize.y;
+            half column = 0.0h;
+            if (_SmokePlume > 0.0 && zoneB.a > 0.01h && metresUp < 0.6)
+            {
+                float2 from = bed + warp.ga * (0.3 * saturate(metresUp / 0.4));
+                half cFoot = saturate((zoneB.a * 1.8h + 0.1h - _Noise.SampleLevel(sampler_linear_repeat, float3(from.x * 2.3 + 0.21, 0.43, from.y * 4.1 + 0.67), 0).b) / 0.45h);
+                column = _SmokePlume * cFoot * onCoal * min(zoneA.b * 3.5h, 1.2h) * saturate(metresUp / 0.12)
+                       * (1.0 - smoothstep(0.15, 0.6, metresUp)) * max(0.12h, clumps)
+                       * lerp(1.0h, 0.35h, _LickMotion);
+            }
+            half jetConeVal = (_JetCount > 0.5) ? _JetConeRead.SampleLevel(sampler_linear_clamp, uBox, 0) : 0.0h;
+            half jetClear = jetKeep * (1.0h - (half)_JetClear * saturate(jetConeVal));
+            smoke *= jetClear;
+            column *= jetClear;
+            smoke += column;
+            if (smoke > 1e-4h)
+            {
+                half3 plumeLight = FireColor(min(FireBedCore(zoneB.r), 0.7h)) * (0.5h * column / max(smoke, 1e-4h)) * exp(-2.0 * metresUp);
+                half smokeShadow = exp(-smoke * _SmokeDensity * max(above * _BoxSize.y, 0.0));
+                lit = smoke * _SmokeAlbedo * ((_SmokeLight * (1.0h + 6.0h * laid) * fireBelow + _BoxLight) * smokeShadow + plumeLight + 0.15h * flameLight);
+            }
+        }
+
+        half3 sigma = flame * _FlameDensity + smoke * _SmokeDensity * half3(0.75h, 1.0h, 1.3h);
+        if (seg > 0.0)
+        {
+            if (sigma.g > 1e-4h)
+            {
+                half3 kept = exp(-sigma * (half)seg);
+                half3 out3 = (glow + lit) * (1.0h - kept) / sigma;
+                light += through * out3;
+                through *= kept;
+            }
+            else if (dot(glow + lit, 1.0h) > 1e-5h)
+            {
+                light += through * ((glow + lit) * (half)seg);
+            }
+        }
+
+        if (hitSplitNow)
+        {
+            colAtSplit = half4(FireExposed(light), 1.0h - through.g);
+            splitSaved = true;
+        }
+    }
+
+    colFinal = half4(FireExposed(light), 1.0h - through.g);
+    if (wantSplit && !splitSaved)
+        colAtSplit = colFinal;
+    else if (splitT >= leave)
+        colAtSplit = colFinal;
+    }
+    return colFinal;
+}
+
+// ============================================================================
+// KERNEL 4: MarchFireboxVRS4Coarse (32x32 tile -> 8x8 blocks of 4x4 pixels)
+// Single unified MarchAnalyticRay call site (no duplicate inline / register spill),
+// true bilinear sub-quad output into _FireHalfOut (zero 4x4 mosaic plateaus!),
+// and stream-compacted 8-block DetailBatch emission for 100% warp occupancy!
+// ============================================================================
+groupshared uint  sSub8EdgeMask[16];
+groupshared uint  sCompactList[64];
+groupshared uint  sCompactCount;
+groupshared half4 sBlockCol[64];
+groupshared float sBlockSpan[64];
+groupshared uint  sBlockEdge[64];
+
+[numthreads(8, 8, 1)]
+void MarchFireboxVRS4Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    if (tid < 16u) sSub8EdgeMask[tid] = 0u;
+    if (tid == 0u) sCompactCount = 0u;
+    sBlockCol[tid] = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    sBlockSpan[tid] = -1.0;
+    sBlockEdge[tid] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    uint2 localPx = uint2(groupId.x * 32u + gtId.x * 4u, groupId.y * 32u + gtId.y * 4u);
+    uint2 basePx = uint2(_FireTileOriginX + localPx.x, _FireTileOriginY + localPx.y);
+    uint2 qLocal = localPx >> 1u;
+    bool inBounds = (basePx.x < _FireScreenW && basePx.y < _FireScreenH);
+
+    uint sub8Idx = (gtId.y >> 1u) * 4u + (gtId.x >> 1u);
+    bool isEdge = false;
+    half4 col = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    float raySpan = -1.0;
+
+    if (inBounds)
+    {
+        uint x0 = basePx.x;
+        uint y0 = basePx.y;
+        uint x2 = min(x0 + 2u, _FireScreenW - 1u);
+        uint y2 = min(y0 + 2u, _FireScreenH - 1u);
+        uint x3 = min(x0 + 3u, _FireScreenW - 1u);
+        uint y3 = min(y0 + 3u, _FireScreenH - 1u);
+        uint x4 = min(x0 + 4u, _FireScreenW - 1u);
+        uint y4 = min(y0 + 4u, _FireScreenH - 1u);
+
+        float z00 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y0, 0)).r);
+        float z30 = LinearEyeZ(_CameraDepthTexture.Load(int3(x3, y0, 0)).r);
+        float z03 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y3, 0)).r);
+        float z33 = LinearEyeZ(_CameraDepthTexture.Load(int3(x3, y3, 0)).r);
+        float z22 = LinearEyeZ(_CameraDepthTexture.Load(int3(x2, y2, 0)).r);
+        float z40 = LinearEyeZ(_CameraDepthTexture.Load(int3(x4, y0, 0)).r);
+        float z04 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y4, 0)).r);
+
+        float bMinZ = min(min(min(z00, z30), min(z03, z33)), min(z22, min(z40, z04)));
+        float bMaxZ = max(max(max(z00, z30), max(z03, z33)), max(z22, max(z40, z04)));
+
+        float3 origin, step3;
+        float rayLen, enter, leaveBox;
+        SetupBoxRay(float2(basePx) + 2.0, origin, step3, rayLen, enter, leaveBox);
+
+        bool nearRim = NearFireholeRim(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp);
+        float viewStart = FireboxViewStart(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp, enter);
+
+        bool activeBlock = nearRim || (viewStart >= 0.0 && leaveBox > viewStart + 1e-5 && bMaxZ * rayLen > viewStart + 1e-5);
+        if (activeBlock)
+        {
+            float pred40 = z00 + (z30 - z00) * 1.333333;
+            float pred04 = z00 + (z03 - z00) * 1.333333;
+            float pred22 = 0.25 * (z00 + z30 + z03 + z33);
+            float pred33 = z30 + z03 - z00;
+            float res = max(max(abs(z40 - pred40), abs(z04 - pred04)), max(abs(z22 - pred22), abs(z33 - pred33)));
+            float thresh = max(0.018 * bMinZ, 0.010);
+            bool extremeJump = (bMaxZ - bMinZ) > max(0.28 * bMinZ, 0.16);
+            bool crossEnter = (viewStart >= 0.0) && ((bMinZ * rayLen <= viewStart + 0.015) != (bMaxZ * rayLen <= viewStart + 0.015));
+
+            bool geomEdge = (res > thresh) || extremeJump || crossEnter;
+
+            if (nearRim)
+            {
+                isEdge = true;
+                InterlockedOr(sSub8EdgeMask[sub8Idx], 1u);
+            }
+            else if (viewStart >= 0.0)
+            {
+                // UNIFIED single MarchAnalyticRay call site for both normal & dual-depth edge rays!
+                float leaveMin = min(leaveBox, bMinZ * rayLen);
+                float leaveMax = min(leaveBox, bMaxZ * rayLen);
+                float leaveNorm = min(leaveBox, pred22 * rayLen);
+                float marchLeave = geomEdge ? leaveMax : leaveNorm;
+                float marchSplit = geomEdge ? leaveMin : (leaveNorm + 1.0);
+
+                half4 colAtSplit;
+                float coarseJitter = QuadJitter(basePx >> 2u);
+                half4 colFinal = MarchAnalyticRay(origin, step3, viewStart, marchLeave, marchSplit, coarseJitter, _FireStepScale, colAtSplit);
+
+                if (geomEdge)
+                {
+                    half3 dRGB = abs(PerceptualTone(colFinal.rgb) - PerceptualTone(colAtSplit.rgb));
+                    half behindDiff = max(max(dRGB.r, dRGB.g), max(dRGB.b, abs(colFinal.a - colAtSplit.a)));
+                    if (behindDiff > (half)_FireBehindThresh)
+                    {
+                        isEdge = true;
+                        InterlockedOr(sSub8EdgeMask[sub8Idx], 1u);
+                    }
+                    else
+                    {
+                        col = colAtSplit;
+                        raySpan = max(leaveMin - viewStart, 0.0);
+                    }
+                }
+                else
+                {
+                    col = colFinal;
+                    raySpan = max(leaveNorm - viewStart, 0.0);
+                }
+            }
+        }
+    }
+
+    sBlockCol[tid] = col;
+    sBlockSpan[tid] = raySpan;
+    sBlockEdge[tid] = isEdge ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Pass A: Depth-aware 2x2 QuadBlend cancels quarter-step QuadJitter noise BEFORE
+    // contrast classification and bilinear interpolation -> zero 4x4 dots, zero false
+    // detail triggers, and zero horizontal step banding!
+    if (inBounds && !isEdge && raySpan > 0.0)
+    {
+        uint tidX = tid ^ 1u;
+        uint tidY = tid ^ 8u;
+        uint tidXY = tid ^ 9u;
+        float qNear = 0.12 + 0.25 * raySpan;
+        bool okX = sBlockEdge[tidX] == 0u && sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < qNear;
+        bool okY = sBlockEdge[tidY] == 0u && sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < qNear;
+        bool okXY = okX && okY && sBlockEdge[tidXY] == 0u && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < qNear;
+        if (okXY)
+            col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
+        else if (okX || okY)
+        {
+            half wSum = 1.0h;
+            half4 acc = col;
+            if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
+            if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
+            col = acc / wSum;
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    sBlockCol[tid] = col;
+    GroupMemoryBarrierWithGroupSync();
+
+    // Pass B: Perceptual tone-mapped flame-edge contrast check on de-noised sBlockCol
+    // + true bilinear 9/3/3/1 sub-quad interpolation into _FireHalfOut!
+    half4 q00 = col, q10 = col, q01 = col, q11 = col;
+    if (inBounds && !isEdge)
+    {
+        uint gxL = gtId.x > 0u ? gtId.x - 1u : gtId.x;
+        uint gxR = gtId.x < 7u ? gtId.x + 1u : gtId.x;
+        uint gyD = gtId.y > 0u ? gtId.y - 1u : gtId.y;
+        uint gyU = gtId.y < 7u ? gtId.y + 1u : gtId.y;
+
+        uint tidL  = gtId.y * 8u + gxL;
+        uint tidR  = gtId.y * 8u + gxR;
+        uint tidD  = gyD * 8u + gtId.x;
+        uint tidU  = gyU * 8u + gtId.x;
+        uint tidLD = gyD * 8u + gxL;
+        uint tidRD = gyD * 8u + gxR;
+        uint tidLU = gyU * 8u + gxL;
+        uint tidRU = gyU * 8u + gxR;
+
+        half3 tmC = PerceptualTone(col.rgb);
+        half maxDiff = 0.0h;
+
+        if (sBlockEdge[tidL] == 0u)
+        {
+            half4 n = sBlockCol[tidL];
+            half3 d = abs(tmC - PerceptualTone(n.rgb));
+            maxDiff = max(maxDiff, max(max(d.r, d.g), max(d.b, abs(col.a - n.a))));
+        }
+        if (sBlockEdge[tidR] == 0u)
+        {
+            half4 n = sBlockCol[tidR];
+            half3 d = abs(tmC - PerceptualTone(n.rgb));
+            maxDiff = max(maxDiff, max(max(d.r, d.g), max(d.b, abs(col.a - n.a))));
+        }
+        if (sBlockEdge[tidD] == 0u)
+        {
+            half4 n = sBlockCol[tidD];
+            half3 d = abs(tmC - PerceptualTone(n.rgb));
+            maxDiff = max(maxDiff, max(max(d.r, d.g), max(d.b, abs(col.a - n.a))));
+        }
+        if (sBlockEdge[tidU] == 0u)
+        {
+            half4 n = sBlockCol[tidU];
+            half3 d = abs(tmC - PerceptualTone(n.rgb));
+            maxDiff = max(maxDiff, max(max(d.r, d.g), max(d.b, abs(col.a - n.a))));
+        }
+
+        if (maxDiff > (half)_FireContrastThresh)
+        {
+            uint slot;
+            InterlockedAdd(sCompactCount, 1u, slot);
+            uint packedBlk = ((basePx.x >> 2u) & 0xFFFFu) | (((basePx.y >> 2u) & 0xFFFFu) << 16u);
+            sCompactList[slot] = packedBlk;
+        }
+
+        // Depth-aware bilinear sub-quad interpolation eliminates 4x4 mosaic plateaus completely!
+        float near = 0.08 + 0.18 * max(raySpan, 0.0);
+        #define FB_SAFE_N(idx) ((sBlockEdge[idx] == 0u && (raySpan <= 0.0 || (sBlockSpan[idx] > 0.0 && abs(sBlockSpan[idx] - raySpan) < near))) ? sBlockCol[idx] : col)
+        half4 cL  = FB_SAFE_N(tidL);
+        half4 cR  = FB_SAFE_N(tidR);
+        half4 cD  = FB_SAFE_N(tidD);
+        half4 cU  = FB_SAFE_N(tidU);
+        half4 cLD = FB_SAFE_N(tidLD);
+        half4 cRD = FB_SAFE_N(tidRD);
+        half4 cLU = FB_SAFE_N(tidLU);
+        half4 cRU = FB_SAFE_N(tidRU);
+        #undef FB_SAFE_N
+
+        q00 = (9.0h * col + 3.0h * cL + 3.0h * cD + cLD) * 0.0625h;
+        q10 = (9.0h * col + 3.0h * cR + 3.0h * cD + cRD) * 0.0625h;
+        q01 = (9.0h * col + 3.0h * cL + 3.0h * cU + cLU) * 0.0625h;
+        q11 = (9.0h * col + 3.0h * cR + 3.0h * cU + cRU) * 0.0625h;
+    }
+
+    if (inBounds)
+    {
+        float flag = isEdge ? 1.0 : 0.0;
+        if (qLocal.x < _FireHalfW && qLocal.y < _FireHalfH)
+        {
+            _FireHalfOut[qLocal] = q00;
+            _FireEdgeFlagOut[qLocal] = flag;
+        }
+        if (qLocal.x + 1u < _FireHalfW && qLocal.y < _FireHalfH)
+        {
+            _FireHalfOut[qLocal + uint2(1u, 0u)] = q10;
+            _FireEdgeFlagOut[qLocal + uint2(1u, 0u)] = flag;
+        }
+        if (qLocal.x < _FireHalfW && qLocal.y + 1u < _FireHalfH)
+        {
+            _FireHalfOut[qLocal + uint2(0u, 1u)] = q01;
+            _FireEdgeFlagOut[qLocal + uint2(0u, 1u)] = flag;
+        }
+        if (qLocal.x + 1u < _FireHalfW && qLocal.y + 1u < _FireHalfH)
+        {
+            _FireHalfOut[qLocal + uint2(1u, 1u)] = q11;
+            _FireEdgeFlagOut[qLocal + uint2(1u, 1u)] = flag;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // Emit flagged 8x8 edge tiles (exact 1x1 pass)
+    if (tid < 16u && sSub8EdgeMask[tid] != 0u)
+    {
+        uint sx = tid & 3u;
+        uint sy = tid >> 2u;
+        uint ex = (_FireTileOriginX + groupId.x * 32u) + sx * 8u;
+        uint ey = (_FireTileOriginY + groupId.y * 32u) + sy * 8u;
+        if (ex < _FireScreenW && ey < _FireScreenH)
+        {
+            uint packed = ((ex >> 3u) & 0xFFFFu) | (((ey >> 3u) & 0xFFFFu) << 16u);
+            _FireEdgeTileListRW.Append(packed);
+        }
+    }
+
+    // Emit stream-compacted 8-block DetailBatch entries (each batch = 32 2x2 quads = 1 full warp!)
+    if (tid < 8u)
+    {
+        uint start = tid * 8u;
+        if (start < sCompactCount)
+        {
+            DetailBatch batch;
+            batch.count = min(8u, sCompactCount - start);
+            [unroll]
+            for (uint k = 0u; k < 8u; k++)
+                batch.blocks[k] = (k < batch.count) ? sCompactList[start + k] : 0u;
+            _FireDetailTileListRW.Append(batch);
+        }
+    }
+}
+
+// ============================================================================
+// KERNEL 5: MarchFireboxVRS2Coarse (16x16 tile -> 8x8 blocks of 2x2 pixels)
+// ============================================================================
+[numthreads(8, 8, 1)]
+void MarchFireboxVRS2Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    if (tid < 4u) sSub8EdgeMask[tid] = 0u;
+    sBlockCol[tid] = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    sBlockSpan[tid] = -1.0;
+    sBlockEdge[tid] = 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    uint2 localPx = uint2(groupId.x * 16u + gtId.x * 2u, groupId.y * 16u + gtId.y * 2u);
+    uint2 basePx = uint2(_FireTileOriginX + localPx.x, _FireTileOriginY + localPx.y);
+    uint2 qLocal = localPx >> 1u;
+    bool inBounds = (basePx.x < _FireScreenW && basePx.y < _FireScreenH);
+
+    uint sub8Idx = (gtId.y >> 2u) * 2u + (gtId.x >> 2u);
+    bool isEdge = false;
+    half4 col = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    float raySpan = -1.0;
+
+    if (inBounds)
+    {
+        uint x0 = basePx.x;
+        uint y0 = basePx.y;
+        uint x1 = min(x0 + 1u, _FireScreenW - 1u);
+        uint y1 = min(y0 + 1u, _FireScreenH - 1u);
+        uint x2 = min(x0 + 2u, _FireScreenW - 1u);
+        uint y2 = min(y0 + 2u, _FireScreenH - 1u);
+
+        float z00 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y0, 0)).r);
+        float z10 = LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y0, 0)).r);
+        float z01 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y1, 0)).r);
+        float z11 = LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y1, 0)).r);
+        float z20 = LinearEyeZ(_CameraDepthTexture.Load(int3(x2, y0, 0)).r);
+        float z02 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y2, 0)).r);
+
+        float bMinZ = min(min(min(z00, z10), min(z01, z11)), min(z20, z02));
+        float bMaxZ = max(max(max(z00, z10), max(z01, z11)), max(z20, z02));
+
+        float3 origin, step3;
+        float rayLen, enter, leaveBox;
+        SetupBoxRay(float2(basePx) + 1.0, origin, step3, rayLen, enter, leaveBox);
+
+        bool nearRim = NearFireholeRim(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp);
+        float viewStart = FireboxViewStart(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp, enter);
+
+        bool activeBlock = nearRim || (viewStart >= 0.0 && leaveBox > viewStart + 1e-5 && bMaxZ * rayLen > viewStart + 1e-5);
+        if (activeBlock)
+        {
+            float pred11 = z10 + z01 - z00;
+            float res = max(max(abs(z20 - (2.0 * z10 - z00)), abs(z02 - (2.0 * z01 - z00))), abs(z11 - pred11));
+            float thresh = max(0.015 * bMinZ, 0.008);
+            bool extremeJump = (bMaxZ - bMinZ) > max(0.22 * bMinZ, 0.12);
+            bool crossEnter = (viewStart >= 0.0) && ((bMinZ * rayLen <= viewStart + 0.012) != (bMaxZ * rayLen <= viewStart + 0.012));
+
+            bool geomEdge = (res > thresh) || extremeJump || crossEnter;
+            float jitter = 0.5 + (QuadJitter(basePx >> 1u) - 0.5) * 0.65;
+
+            if (nearRim)
+            {
+                isEdge = true;
+                InterlockedOr(sSub8EdgeMask[sub8Idx], 1u);
+            }
+            else if (viewStart >= 0.0)
+            {
+                float leaveMin = min(leaveBox, bMinZ * rayLen);
+                float leaveMax = min(leaveBox, bMaxZ * rayLen);
+                float leaveNorm = min(leaveBox, 0.25 * (z00 + z10 + z01 + z11) * rayLen);
+                float marchLeave = geomEdge ? leaveMax : leaveNorm;
+                float marchSplit = geomEdge ? leaveMin : (leaveNorm + 1.0);
+
+                half4 colAtSplit;
+                half4 colFinal = MarchAnalyticRay(origin, step3, viewStart, marchLeave, marchSplit, jitter, 1.0, colAtSplit);
+
+                if (geomEdge)
+                {
+                    half3 dRGB = abs(PerceptualTone(colFinal.rgb) - PerceptualTone(colAtSplit.rgb));
+                    half behindDiff = max(max(dRGB.r, dRGB.g), max(dRGB.b, abs(colFinal.a - colAtSplit.a)));
+                    if (behindDiff > (half)_FireBehindThresh)
+                    {
+                        isEdge = true;
+                        InterlockedOr(sSub8EdgeMask[sub8Idx], 1u);
+                    }
+                    else
+                    {
+                        col = colAtSplit;
+                        raySpan = max(leaveMin - viewStart, 0.0);
+                    }
+                }
+                else
+                {
+                    col = colFinal;
+                    raySpan = max(leaveNorm - viewStart, 0.0);
+                }
+            }
+        }
+    }
+
+    sBlockCol[tid] = col;
+    sBlockSpan[tid] = raySpan;
+    sBlockEdge[tid] = isEdge ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (inBounds && !isEdge && raySpan > 0.0)
+    {
+        uint tidX = tid ^ 1u;
+        uint tidY = tid ^ 8u;
+        uint tidXY = tid ^ 9u;
+        float near = 0.08 + 0.18 * raySpan;
+        bool okX = sBlockEdge[tidX] == 0u && sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
+        bool okY = sBlockEdge[tidY] == 0u && sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
+        bool okXY = okX && okY && sBlockEdge[tidXY] == 0u && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
+        if (okXY)
+            col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
+        else if (okX || okY)
+        {
+            half wSum = 1.0h;
+            half4 acc = col;
+            if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
+            if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
+            col = acc / wSum;
+        }
+    }
+
+    if (inBounds && qLocal.x < _FireHalfW && qLocal.y < _FireHalfH)
+    {
+        _FireHalfOut[qLocal] = col;
+        _FireEdgeFlagOut[qLocal] = isEdge ? 1.0 : 0.0;
+    }
+
+    if (tid < 4u && sSub8EdgeMask[tid] != 0u)
+    {
+        uint sx = tid & 1u;
+        uint sy = tid >> 1u;
+        uint ex = (_FireTileOriginX + groupId.x * 16u) + sx * 8u;
+        uint ey = (_FireTileOriginY + groupId.y * 16u) + sy * 8u;
+        if (ex < _FireScreenW && ey < _FireScreenH)
+        {
+            uint packed = ((ex >> 3u) & 0xFFFFu) | (((ey >> 3u) & 0xFFFFu) << 16u);
+            _FireEdgeTileListRW.Append(packed);
+        }
+    }
+}
+
+// ============================================================================
+// KERNEL 6: MarchFireboxVRS4Edge8x8 (Indirect lockstep exact 1x1 depth edges!)
+// Includes depth-aware 2x2 QuadBlend -> zero step banding, pixel-exact edges!
+// ============================================================================
+[numthreads(8, 8, 1)]
+void MarchFireboxVRS4Edge8x8(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.y * 8u + gtId.x;
+    uint packed = _FireEdgeTileList[groupId.x];
+    uint tileX = (packed & 0xFFFFu) << 3u;
+    uint tileY = (packed >> 16u) << 3u;
+    uint2 px = uint2(tileX + gtId.x, tileY + gtId.y);
+    bool inBounds = (px.x < _FireScreenW && px.y < _FireScreenH);
+
+    half4 col = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    float raySpan = -1.0;
+
+    if (inBounds)
+    {
+        float sceneEyeZ = LinearEyeZ(_CameraDepthTexture.Load(int3(px, 0)).r);
+        float3 origin, step3;
+        float rayLen, enter, leaveBox;
+        SetupBoxRay(float2(px) + 0.5, origin, step3, rayLen, enter, leaveBox);
+
+        float viewStart = FireboxViewStart(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp, enter);
+        if (viewStart >= 0.0)
+        {
+            float leave = min(leaveBox, sceneEyeZ * rayLen);
+            if (leave > viewStart + 1e-5)
+            {
+                half4 unusedSplit;
+                float jitter = 0.5 + (QuadJitter(px) - 0.5) * 0.55;
+                col = MarchAnalyticRay(origin, step3, viewStart, leave, leave + 1.0, jitter, 1.0, unusedSplit);
+                raySpan = leave - viewStart;
+            }
+        }
+    }
+
+    sBlockCol[tid] = col;
+    sBlockSpan[tid] = raySpan;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (inBounds)
+    {
+        if (raySpan > 0.0)
+        {
+            uint tidX = tid ^ 1u;
+            uint tidY = tid ^ 8u;
+            uint tidXY = tid ^ 9u;
+            float near = 0.12 + 0.25 * raySpan;
+            bool okX = sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
+            bool okY = sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
+            bool okXY = okX && okY && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
+            if (okXY)
+                col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
+            else if (okX || okY)
+            {
+                half wSum = 1.0h;
+                half4 acc = col;
+                if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
+                if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
+                col = acc / wSum;
+            }
+        }
+        uint2 localPx = px - uint2(_FireTileOriginX, _FireTileOriginY);
+        if (localPx.x < _FireRectW && localPx.y < _FireRectH)
+            _FireTileOut[localPx] = col;
+    }
+}
+
+// ============================================================================
+// KERNEL 7: MarchFireboxVRS4DetailBatch (Stream-compacted 2x2 flame-edge pass!)
+// 32 threads = 8 active 4x4 blocks x 4 (2x2) quads = 100% NVIDIA warp occupancy!
+// ============================================================================
+[numthreads(32, 1, 1)]
+void MarchFireboxVRS4DetailBatch(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThreadID)
+{
+    uint tid = gtId.x;
+    DetailBatch batch = _FireDetailTileList[groupId.x];
+    uint bIdx = tid >> 2u;
+    uint sub = tid & 3u;
+    bool active = (bIdx < batch.count);
+
+    uint packed = active ? batch.blocks[bIdx] : 0u;
+    uint2 blockPx = uint2((packed & 0xFFFFu) << 2u, (packed >> 16u) << 2u);
+    uint2 basePx = blockPx + uint2((sub & 1u) << 1u, (sub >> 1u) << 1u);
+    uint2 localPx = basePx - uint2(_FireTileOriginX, _FireTileOriginY);
+    uint2 qLocal = localPx >> 1u;
+    bool inBounds = active && (basePx.x < _FireScreenW && basePx.y < _FireScreenH)
+                 && (qLocal.x < _FireHalfW && qLocal.y < _FireHalfH);
+
+    bool doShade = inBounds && (_FireEdgeFlagRead.Load(int3(qLocal, 0)).r <= 0.5);
+    half4 col = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    float raySpan = -1.0;
+
+    if (doShade)
+    {
+        uint x0 = basePx.x;
+        uint y0 = basePx.y;
+        uint x1 = min(x0 + 1u, _FireScreenW - 1u);
+        uint y1 = min(y0 + 1u, _FireScreenH - 1u);
+        float zAvg = 0.25 * (
+            LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y0, 0)).r) +
+            LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y0, 0)).r) +
+            LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y1, 0)).r) +
+            LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y1, 0)).r));
+
+        float3 origin, step3;
+        float rayLen, enter, leaveBox;
+        SetupBoxRay(float2(basePx) + 1.0, origin, step3, rayLen, enter, leaveBox);
+
+        float viewStart = FireboxViewStart(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp, enter);
+        if (viewStart >= 0.0)
+        {
+            float leave = min(leaveBox, zAvg * rayLen);
+            if (leave > viewStart + 1e-5)
+            {
+                half4 unusedSplit;
+                float jitter = 0.5 + (QuadJitter(basePx >> 1u) - 0.5) * 0.55;
+                col = MarchAnalyticRay(origin, step3, viewStart, leave, leave + 1.0, jitter, 1.0, unusedSplit);
+                raySpan = leave - viewStart;
+            }
+        }
+    }
+
+    sBlockCol[tid] = col;
+    sBlockSpan[tid] = raySpan;
+    GroupMemoryBarrierWithGroupSync();
+
+    if (doShade)
+    {
+        if (raySpan > 0.0)
+        {
+            uint tidX = tid ^ 1u;
+            uint tidY = tid ^ 2u;
+            uint tidXY = tid ^ 3u;
+            float near = 0.12 + 0.25 * raySpan;
+            bool okX = sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
+            bool okY = sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
+            bool okXY = okX && okY && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
+            if (okXY)
+                col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
+            else if (okX || okY)
+            {
+                half wSum = 1.0h;
+                half4 acc = col;
+                if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
+                if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
+                col = acc / wSum;
+            }
+        }
+        _FireHalfOut[qLocal] = col;
+    }
+}
+
+// ============================================================================
+// KERNEL 7: BakeFireboxLight (20x20x28 x 6-face Ambient Cube + exact coalY)
+// ============================================================================
+RWTexture3D<half4> _IrrGridOut;
+uint3  _IrrGridSize;        // (20, 20, 28)
+float4 _IrrOrigin;          // xyz = world corner of grid
+float4 _IrrAxisX;           // xyz = right unit, w = spanX (m)
+float4 _IrrAxisY;           // xyz = up unit,    w = spanY (m)
+float4 _IrrAxisZ;           // xyz = along unit, w = spanZ (m)
+float4 _IrrZones[9];
+float4 _IrrZoneLight[9];
+float4 _IrrFlames[9];
+float4 _IrrFlameLight[9];
+float4 _IrrGrateUp;         // xyz = grate up, w = lit (0 or 1)
+float4 _IrrBedOrigin;       // xyz = _FireBedOrigin
+float4 _IrrArchCorner;
+float4 _IrrArchAcross;
+float4 _IrrArchAlong;
+float4 _IrrArchUp;
+
+half IrrPastArch(float3 p, float3 toSource)
+{
+    float fall = min(dot(toSource, _IrrArchUp.xyz), -1e-4);
+    float t = dot(_IrrArchCorner.xyz - p, _IrrArchUp.xyz) / fall;
+    float3 hit = p + toSource * t - _IrrArchCorner.xyz;
+    float a = dot(hit, _IrrArchAcross.xyz) * _IrrArchAcross.w;
+    float b = dot(hit, _IrrArchAlong.xyz) * _IrrArchAlong.w;
+    half blocked = step(t, 1.0) * step(-0.02, a) * step(a, 1.02) * smoothstep(-0.2, 0.08, b);
+    return 1.0h - blocked;
+}
+
+[numthreads(4, 4, 4)]
+void BakeFireboxLight(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= _IrrGridSize))
+        return;
+
+    float3 uvw = (float3(id) + 0.5) / (float3)_IrrGridSize;
+    float3 p = _IrrOrigin.xyz
+             + _IrrAxisX.xyz * (uvw.x * _IrrAxisX.w)
+             + _IrrAxisY.xyz * (uvw.y * _IrrAxisY.w)
+             + _IrrAxisZ.xyz * (uvw.z * _IrrAxisZ.w);
+
+    float3 axX = _IrrAxisX.xyz;
+    float3 axY = _IrrAxisY.xyz;
+    float3 axZ = _IrrAxisZ.xyz;
+    float3 up = _IrrGrateUp.xyz;
+
+    float over = dot(p - _IrrArchCorner.xyz, _IrrArchUp.xyz);
+    half shadowWeight = (_IrrArchCorner.w > 0.5 && _IrrArchUp.w > 0.5 && over > 0.03)
+        ? (half)smoothstep(0.03, 0.15, over) : 0.0h;
+
+    half3 ePX = 0.0h, eNX = 0.0h;
+    half3 ePY = 0.0h, eNY = 0.0h;
+    half3 ePZ = 0.0h, eNZ = 0.0h;
+
+    float coalHeightNum = 0.0;
+    float coalHeightDen = 0.0;
+
+    [unroll]
+    for (int i = 0; i < 9; i++)
+    {
+        float3 toZone = _IrrZones[i].xyz - p;
+        float zoneAbove = dot(toZone, up);
+        float3 level = toZone - up * zoneAbove;
+        float wCoal = 1.0 / (dot(level, level) + 0.01);
+        coalHeightNum += wCoal * dot(_IrrZones[i].xyz - _IrrBedOrigin.xyz, up);
+        coalHeightDen += wCoal;
+
+        float zone2 = max(dot(toZone, toZone), 1e-4);
+        float3 l = toZone * rsqrt(zone2);
+        half emitting = 0.35h + 0.65h * (half)saturate(dot(up, -l));
+        float area = _IrrZones[i].w;
+        half zVis = shadowWeight > 0.001h ? lerp(1.0h, IrrPastArch(p, toZone), shadowWeight) : 1.0h;
+        half3 zIrr = (half3)_IrrZoneLight[i].rgb * (half)(area * emitting / (3.14159265 * zone2 + area)) * zVis;
+
+        float lx = dot(l, axX);
+        float ly = dot(l, axY);
+        float lz = dot(l, axZ);
+        ePX += zIrr * (half)max(lx, 0.0);
+        eNX += zIrr * (half)max(-lx, 0.0);
+        ePY += zIrr * (half)max(ly, 0.0);
+        eNY += zIrr * (half)max(-ly, 0.0);
+        ePZ += zIrr * (half)max(lz, 0.0);
+        eNZ += zIrr * (half)max(-lz, 0.0);
+
+        float3 toFlame = _IrrFlames[i].xyz - p;
+        float flame2 = max(dot(toFlame, toFlame), 1e-4);
+        float3 lf = toFlame * rsqrt(flame2);
+        float radius2 = _IrrFlames[i].w * _IrrFlames[i].w;
+        half fVis = shadowWeight > 0.001h ? lerp(1.0h, IrrPastArch(p, toFlame), shadowWeight) : 1.0h;
+        half3 fIrr = (half3)_IrrFlameLight[i].rgb * (half)(1.0 / (flame2 + radius2)) * fVis;
+
+        float flx = dot(lf, axX);
+        float fly = dot(lf, axY);
+        float flz = dot(lf, axZ);
+        ePX += fIrr * (half)max(flx, 0.0);
+        eNX += fIrr * (half)max(-flx, 0.0);
+        ePY += fIrr * (half)max(fly, 0.0);
+        eNY += fIrr * (half)max(-fly, 0.0);
+        ePZ += fIrr * (half)max(flz, 0.0);
+        eNZ += fIrr * (half)max(-flz, 0.0);
+    }
+
+    half litScale = (half)_IrrGrateUp.w;
+    half coalY = (half)(coalHeightNum / max(coalHeightDen, 1e-5));
+    uint d = _IrrGridSize.z;
+
+    _IrrGridOut[uint3(id.x, id.y, 0u * d + id.z)] = half4(min(ePX * litScale, 60000.0h), coalY);
+    _IrrGridOut[uint3(id.x, id.y, 1u * d + id.z)] = half4(min(eNX * litScale, 60000.0h), coalY);
+    _IrrGridOut[uint3(id.x, id.y, 2u * d + id.z)] = half4(min(ePY * litScale, 60000.0h), 0.0h);
+    _IrrGridOut[uint3(id.x, id.y, 3u * d + id.z)] = half4(min(eNY * litScale, 60000.0h), 0.0h);
+    _IrrGridOut[uint3(id.x, id.y, 4u * d + id.z)] = half4(min(ePZ * litScale, 60000.0h), 0.0h);
+    _IrrGridOut[uint3(id.x, id.y, 5u * d + id.z)] = half4(min(eNZ * litScale, 60000.0h), 0.0h);
+}

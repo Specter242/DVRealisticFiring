@@ -5,6 +5,7 @@ using System.Text;
 using DV;
 using DV.CabControls;
 using DV.Simulation.Ports;
+using RealisticFiring.Core;
 using RealisticFiring.Visuals;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -180,7 +181,7 @@ namespace RealisticFiring.Shed
 
         private static ICollection<string> PitStopTracks()
         {
-            if (Time.unscaledTime < pitStopsLookedAt + PitStopLookEvery)
+            if (Time.unscaledTime < pitStopsLookedAt + PitStopLookEvery || !WorldStreamingInit.IsLoaded)
                 return pitStopTracks;
             pitStopsLookedAt = Time.unscaledTime;
             var stands = Resources.FindObjectsOfTypeAll<PitStop>()
@@ -321,6 +322,44 @@ namespace RealisticFiring.Shed
         private static float lookAt;
         private static Transform worldRoot;
 
+        // The sites this map can have (#239): the stock map's whose tracks are
+        // here, worked out again when the tracks change; null before the
+        // tracks have loaded. Another map (Murphy Branch) has none of them.
+        private static List<string> expectedSites;
+        private static int expectedFromTracks = -1;
+        // Looked for at first every 2 s, then less often while nothing new is
+        // found, at most every 30 s (#239: a scene-wide search on a large map
+        // costs about 50 ms).
+        private static readonly ScanBackoff Looking = new ScanBackoff(2f, 30f);
+
+        private static List<string> ExpectedSites()
+        {
+            // Never while the world streams in: the registry's first read keeps
+            // its tracks for good, and one before the railway has loaded keeps
+            // none, so the game never wires its tracks and turntables.
+            if (!WorldStreamingInit.IsLoaded)
+                return null;
+            // The game's own map of tracks to their logic tracks: its count is
+            // free to read, so the IDs are gathered only when it changes.
+            var logicTracks = RailTrackRegistry.RailTrackToLogicTrack;
+            var count = logicTracks?.Count ?? 0;
+            if (count == 0)
+                return null;
+            if (count == expectedFromTracks && expectedSites != null)
+                return expectedSites;
+            var ids = logicTracks.Values.Select(track => track?.ID?.FullID).Where(id => !string.IsNullOrEmpty(id)).ToList();
+            if (ids.Count == 0)
+                return null;
+            expectedFromTracks = count;
+            expectedSites = ShedSites.Expected(ids,
+                Roundhouses.Select(r => (r.Turntable, r.StallPrefix)),
+                Shops.Select(s => (s.Key, s.Track)));
+            Main.Mod.Logger.Log(expectedSites.Count == 0
+                ? $"Shed stands: none of their sites' tracks are on this map ({ids.Count} tracks); not looking for them"
+                : $"Shed stands: {expectedSites.Count} of {Roundhouses.Length + Shops.Length} sites' tracks on this map ({ids.Count} tracks)");
+            return expectedSites;
+        }
+
         private static void NewWorld(Transform root)
         {
             foreach (var stand in Built)
@@ -335,6 +374,9 @@ namespace RealisticFiring.Shed
             Hidden.Clear();
             HungStill.Clear();
             tracks = null;
+            expectedSites = null;
+            expectedFromTracks = -1;
+            Looking.Reset();
             lookAt = refloorAt = sleepAt = lastSleepCheck = 0f;
             ShedHoses.ForgetTemplate();
             worldRoot = root;
@@ -342,15 +384,20 @@ namespace RealisticFiring.Shed
 
         // World objects can also be destroyed without changing the origin
         // parent. Remove their site keys before testing whether setup is done.
-        internal static void ForgetDestroyedSites()
+        internal static bool ForgetDestroyedSites()
         {
+            var forgot = false;
             foreach (var site in ByRoundhouse.Keys.ToList())
             {
                 var stands = ByRoundhouse[site];
                 stands.RemoveAll(stand => stand == null);
                 if (stands.Count == 0)
+                {
                     ByRoundhouse.Remove(site);
+                    forgot = true;
+                }
             }
+            return forgot;
         }
 
         /// <summary>Whether a stand's hose of <paramref name="kind"/> reaches <paramref name="point"/>: its gooseneck within <paramref name="reach"/> m.</summary>
@@ -658,7 +705,8 @@ namespace RealisticFiring.Shed
             Built.RemoveAll(go => go == null);
             foreach (var gone in KindOf.Keys.Where(k => k == null).ToList())
                 KindOf.Remove(gone);
-            ForgetDestroyedSites();
+            if (ForgetDestroyedSites())
+                Looking.Reset();
             foreach (var gone in Valves.Keys.Where(k => k == null).ToList())
                 Valves.Remove(gone);
             foreach (var gone in SteamValves.Keys.Where(k => k == null).ToList())
@@ -667,9 +715,30 @@ namespace RealisticFiring.Shed
                 Controls.Remove(gone);
             foreach (var gone in Hidden.Keys.Where(k => k == null).ToList())
                 Hidden.Remove(gone);
-            if (ByRoundhouse.Count >= Roundhouses.Length + Shops.Length || ShedHoses.Template() == null)
+            // Only the sites this map has, and none of them once all are
+            // built: no scene-wide search for what isn't there (#239).
+            var expected = ExpectedSites();
+            if (expected == null)
                 return;
-            var found = Found(Object.FindObjectsOfType<TurntableController>());
+            var missing = expected.Where(key => !ByRoundhouse.ContainsKey(key)).ToList();
+            if (missing.Count == 0)
+            {
+                Looking.Reset();
+                return;
+            }
+            var sitesBefore = ByRoundhouse.Count;
+            BuildMissing(missing);
+            lookAt = Time.unscaledTime + Looking.After(ByRoundhouse.Count > sitesBefore);
+        }
+
+        private static void BuildMissing(List<string> missing)
+        {
+            if (ShedHoses.Template() == null)
+                return;
+            var roundhousesMissing = Roundhouses.Any(r => missing.Contains(r.Turntable));
+            var found = roundhousesMissing
+                ? Found(Object.FindObjectsOfType<TurntableController>())
+                : new List<(Roundhouse Roundhouse, TurntableController Controller)>();
             foreach (var (roundhouse, controller) in found)
             {
                 if (ByRoundhouse.ContainsKey(roundhouse.Turntable))
@@ -700,7 +769,7 @@ namespace RealisticFiring.Shed
             }
             foreach (var shop in Shops)
             {
-                if (ByRoundhouse.ContainsKey(shop.Key))
+                if (ByRoundhouse.ContainsKey(shop.Key) || !missing.Contains(shop.Key))
                     continue;
                 var track = TrackNamed(shop.Track);
                 if (track == null || !AlongTrack(track, shop.Along, out var rail, out var forward))

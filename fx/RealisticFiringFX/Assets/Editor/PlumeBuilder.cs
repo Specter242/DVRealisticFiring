@@ -54,7 +54,10 @@ namespace RealisticFiringFX
         public const string PlumeDepthMaterialName = "PlumeDepth";
         private const string PlumeTileCompositeShaderName = "RealisticFiring/PlumeTileComposite";
         public const string PlumeTileCompositeMaterialName = "PlumeTileComposite";
+        private const string FireboxTileCompositeShaderName = "RealisticFiring/FireboxTileComposite";
+        public const string FireboxTileCompositeMaterialName = "FireboxTileComposite";
         private const string PlumeTileComputePath = Root + "/Shaders/PlumeTile.compute";
+        private const string FireboxVolumeGridComputePath = Root + "/Shaders/FireboxVolumeGrid.compute";
         private const string PlumeHullPath = TexturesDir + "/plume_hull.bytes";
 
         [MenuItem("Realistic Firing/Build plume bundle")]
@@ -189,9 +192,15 @@ namespace RealisticFiringFX
             var tileComposite = new Material(FindShader(PlumeTileCompositeShaderName)) { name = PlumeTileCompositeMaterialName };
             SaveMaterial(tileComposite);
             AssetImporter.GetAtPath($"{MaterialsDir}/{PlumeTileCompositeMaterialName}.mat").SetAssetBundleNameAndVariant(BundleName, "");
+            var fireboxTileComposite = new Material(FindShader(FireboxTileCompositeShaderName)) { name = FireboxTileCompositeMaterialName };
+            SaveMaterial(fireboxTileComposite);
+            AssetImporter.GetAtPath($"{MaterialsDir}/{FireboxTileCompositeMaterialName}.mat").SetAssetBundleNameAndVariant(BundleName, "");
             var tileComputeImporter = AssetImporter.GetAtPath(PlumeTileComputePath)
                                       ?? throw new FileNotFoundException($"Missing compute shader {PlumeTileComputePath}");
             tileComputeImporter.SetAssetBundleNameAndVariant(BundleName, "");
+            var fireboxGridImporter = AssetImporter.GetAtPath(FireboxVolumeGridComputePath)
+                                      ?? throw new FileNotFoundException($"Missing compute shader {FireboxVolumeGridComputePath}");
+            fireboxGridImporter.SetAssetBundleNameAndVariant(BundleName, "");
             BuildPlumeHullLut();
             AssetImporter.GetAtPath(PlumeHullPath).SetAssetBundleNameAndVariant(BundleName, "");
             foreach (var icon in new[] { "fire_iron_icon.png", "fire_iron_icon_dropped.png" })

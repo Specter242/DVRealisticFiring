@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.32.1 (2026-12-10)
+
+- The firebox's fire and interior lighting cost much less to draw,
+  with the same look.
+- Fixed a hitch every two seconds on maps other than the stock one, where
+  the mod kept looking for the stock map's engine sheds.
+
 ## 1.32.0 (2026-12-10)
 
 **Multiplayer: everyone in a session needs 1.32.0.**

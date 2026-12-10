@@ -105,6 +105,9 @@ Shader "RealisticFiring/FireboxVolume"
         _DitherShift ("How far each quad's starts are shifted at random, share of a quarter step", Range(0, 1)) = 1
         _SmokePlume ("A fresh patch's own smoke rolling up from it (0 none)", Float) = 1
         _SmokeStride ("Steps between reads over the flames' reach, in smoke alone", Range(1, 6)) = 3
+        [Enum(UnityEngine.Rendering.CullMode)] _CullMode ("Cull mode", Float) = 1
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTestMode ("ZTest mode", Float) = 8
+        _UseFireTile ("Suppressed by FireboxOffscreen tiled compute composite", Float) = 0
     }
 
     SubShader
@@ -113,11 +116,12 @@ Shader "RealisticFiring/FireboxVolume"
 
         Pass
         {
-            // The box's far side, so a camera inside it still draws; the depth
-            // test is the march's own, against the depth buffer.
-            Cull Front
+            // Back faces of the box by default (ZTest Always), or a firehole
+            // portal quad with hardware Early-Z (Cull Off, ZTest LEqual) when
+            // viewing from the cab outside the firehole.
+            Cull [_CullMode]
             ZWrite Off
-            ZTest Always
+            ZTest [_ZTestMode]
             // Premultiplied: the volume's light plus what is behind times
             // the share that gets through. In alpha, the share alone, times
             // what the target held: drawn into its half-size target, cleared
@@ -326,9 +330,18 @@ Shader "RealisticFiring/FireboxVolume"
                 float4 screen : TEXCOORD1;
             };
 
+            float _UseFireTile;
+
             v2f vert(appdata v)
             {
                 v2f o;
+                if (_UseFireTile > 0.5)
+                {
+                    o.pos = float4(2, 2, 2, 1);
+                    o.world = 0;
+                    o.screen = 0;
+                    return o;
+                }
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.screen = ComputeScreenPos(o.pos);

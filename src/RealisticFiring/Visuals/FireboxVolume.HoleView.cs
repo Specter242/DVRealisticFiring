@@ -66,9 +66,24 @@ namespace RealisticFiring.Visuals
                     continue;
                 var eye = volume.box.InverseTransformPoint(camera.transform.position);
                 var at = new Vector4(eye.x, eye.y, eye.z, 1f);
+                var behind = Vector4.Dot(volume.holePlane, at);
                 volume.limitOff = FireholeView.AtDoor(Vector4.Dot(volume.holeAcross, at), Vector4.Dot(volume.holeUp, at),
-                    Vector4.Dot(volume.holePlane, at), camera.nearClipPlane);
+                    behind, camera.nearClipPlane);
                 volume.material.SetVector(HolePlaneId, volume.limitOff ? Vector4.zero : volume.holePlane);
+
+                // When outside the firehole in the cab, draw a 2-triangle portal quad
+                // with ZTest LEqual so hardware Early-Z rejects closed door and backhead pixels.
+                var usePortal = UsePortal > 0.5f && volume.portalMesh != null && volume.boxFilter != null
+                                && !volume.limitOff && behind < -(camera.nearClipPlane + 0.08f);
+                volume.usingPortal = usePortal;
+                if (volume.boxFilter != null)
+                {
+                    var targetMesh = usePortal ? volume.portalMesh : UnitCube();
+                    if (volume.boxFilter.sharedMesh != targetMesh)
+                        volume.boxFilter.sharedMesh = targetMesh;
+                }
+                volume.material.SetFloat(CullModeId, usePortal ? 0f : 1f);
+                volume.material.SetFloat(ZTestModeId, usePortal ? 4f : 8f);
             }
         }
     }

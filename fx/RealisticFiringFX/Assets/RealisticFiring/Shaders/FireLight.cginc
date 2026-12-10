@@ -39,6 +39,36 @@ float4 _FireBedAlong;
 // surface's albedo alone, 2 the fire's light on a white surface.
 float _FireDebug;
 
+// Prebaked 20x20x28 6-face Ambient Cube irradiance grid (packed 20x20x168 ARGBHalf),
+// baked once per frame by BakeFireboxLight in FireboxVolumeGrid.compute.
+// Face 0/1 alpha carries the exact coal surface height relative to _FireBedOrigin.
+sampler3D _FireIrradianceGrid;
+float4 _FireIrrOrigin; // xyz = world origin of grid, w = 1 when grid is active
+float4 _FireIrrX;      // xyz = unit right axis, w = 1 / spanX
+float4 _FireIrrY;      // xyz = unit up axis,    w = 1 / spanY
+float4 _FireIrrZ;      // xyz = unit along axis, w = 1 / spanZ
+
+half3 SampleFireIrradiance(float3 p, half3 n, out float coalY)
+{
+    float3 rel = p - _FireIrrOrigin.xyz;
+    float3 uvw = saturate(float3(
+        dot(rel, _FireIrrX.xyz) * _FireIrrX.w,
+        dot(rel, _FireIrrY.xyz) * _FireIrrY.w,
+        dot(rel, _FireIrrZ.xyz) * _FireIrrZ.w));
+    // Clamp Z inside the 28-texel face slice to prevent cross-face bleed.
+    float zFace = clamp(uvw.z, 0.5 / 28.0, 27.5 / 28.0);
+    half3 nl = half3(dot(n, _FireIrrX.xyz), dot(n, _FireIrrY.xyz), dot(n, _FireIrrZ.xyz));
+    half3 n2 = nl * nl;
+    float fX = nl.x >= 0.0h ? 0.0 : 1.0;
+    float fY = nl.y >= 0.0h ? 2.0 : 3.0;
+    float fZ = nl.z >= 0.0h ? 4.0 : 5.0;
+    half4 sx = tex3Dlod(_FireIrradianceGrid, float4(uvw.xy, (fX + zFace) * (1.0 / 6.0), 0));
+    half3 sy = tex3Dlod(_FireIrradianceGrid, float4(uvw.xy, (fY + zFace) * (1.0 / 6.0), 0)).rgb;
+    half3 sz = tex3Dlod(_FireIrradianceGrid, float4(uvw.xy, (fZ + zFace) * (1.0 / 6.0), 0)).rgb;
+    coalY = sx.a;
+    return n2.x * sx.rgb + n2.y * sy + n2.z * sz;
+}
+
 // A surface's light as the eye sees it (FireExposed), or a test bed view as it is.
 half3 FireSeen(half3 emission)
 {
@@ -142,33 +172,58 @@ half3 FacingCamera(half3 n, float3 p)
 half GlintLobe(half3 n, float3 l, half3 v)
 {
     half3 h = normalize(l + v);
-    half fresnel = FIRE_GLINT_F0 + (1.0 - FIRE_GLINT_F0) * pow(1.0 - saturate(dot(v, h)), 5.0);
-    return fresnel * (FIRE_GLINT_POWER + 8.0) / 8.0 * pow(saturate(dot(n, h)), FIRE_GLINT_POWER);
+    half om = 1.0h - saturate(dot(v, h));
+    half om2 = om * om;
+    half fresnel = FIRE_GLINT_F0 + (1.0h - FIRE_GLINT_F0) * (om2 * om2 * om);
+    half nh = saturate(dot(n, h));
+    half nh2 = nh * nh;
+    half nh4 = nh2 * nh2;
+    half nh8 = nh4 * nh4;
+    half nh16 = nh8 * nh8;
+    half nh32 = nh16 * nh16;
+    return fresnel * ((FIRE_GLINT_POWER + 8.0h) / 8.0h) * (nh32 * nh8);
 }
 
-// The fire's light glinting off a surface at p facing n toward the eye along
-// v: each source's light on it (as FireLight gives it) times its lobe.
-half3 FireGlint(float3 p, half3 n, half3 v)
+// Single-pass diffuse + specular glint over all 9 grate zones and flames,
+// sharing vector, rsqrt, and attenuation math (mathematically identical to
+// calling FireLight + FireGlint separately).
+void FireLightAndGlint(float3 p, half3 n, half3 glossy, half3 v, bool doGlint, out half3 light, out half3 glint)
 {
-    half3 glint = 0;
+    light = 0;
+    glint = 0;
     UNITY_UNROLL
     for (int i = 0; i < 9; i++)
     {
         float3 toZone = _FireZones[i].xyz - p;
         float zone2 = max(dot(toZone, toZone), 1e-4);
         float3 l = toZone * rsqrt(zone2);
-        half facing = saturate(dot(n, l));
         half emitting = FIRE_SIDE_GLOW + (1.0 - FIRE_SIDE_GLOW) * saturate(dot(_FireGrateUp.xyz, -l));
         float area = _FireZones[i].w;
-        glint += _FireZoneLight[i].rgb * (area * facing * emitting / (UNITY_PI * zone2 + area)) * GlintLobe(n, l, v);
+        half3 zoneIrr = _FireZoneLight[i].rgb * (area * emitting / (UNITY_PI * zone2 + area));
+        light += zoneIrr * saturate(dot(n, l));
+        if (doGlint)
+            glint += zoneIrr * (saturate(dot(glossy, l)) * GlintLobe(glossy, l, v));
 
         float3 toFlame = _FireFlames[i].xyz - p;
         float flame2 = max(dot(toFlame, toFlame), 1e-4);
         float3 lf = toFlame * rsqrt(flame2);
         float radius2 = _FireFlames[i].w * _FireFlames[i].w;
-        glint += _FireFlameLight[i].rgb * (saturate(dot(n, lf)) / (flame2 + radius2)) * GlintLobe(n, lf, v);
+        half3 flameIrr = _FireFlameLight[i].rgb / (flame2 + radius2);
+        light += flameIrr * saturate(dot(n, lf));
+        if (doGlint)
+            glint += flameIrr * (saturate(dot(glossy, lf)) * GlintLobe(glossy, lf, v));
     }
-    return glint * _FireGrateUp.w;
+    light *= _FireGrateUp.w;
+    glint *= _FireGrateUp.w;
+}
+
+// The fire's light glinting off a surface at p facing n toward the eye along
+// v: each source's light on it (as FireLight gives it) times its lobe.
+half3 FireGlint(float3 p, half3 n, half3 v)
+{
+    half3 unusedLight, glint;
+    FireLightAndGlint(p, n, n, v, true, unusedLight, glint);
+    return glint;
 }
 
 // The cab's light through the door glinting off it: the door's direct light

@@ -117,9 +117,14 @@ namespace RealisticFiring.Visuals
         private static readonly int BumpMapId = Shader.PropertyToID("_BumpMap");
         private static readonly int ArchId = Shader.PropertyToID("_Arch");
 
+        /// <summary>Hide the over-fire jet tubes mesh behind a completely shut steel door (logical state stays intact).</summary>
+        internal static float HideBehindClosedDoor = 1f;
+
         private RealisticFirebox firebox;
+        private ZonedCoalBed bed;
         private MeshRenderer tubeRenderer;
         private Transform carTransform;
+        private bool shown;
         private readonly List<(Vector3 Mouth, Vector3 Inward)> mouths = new List<(Vector3, Vector3)>();
 
         /// <summary>The tubes' bore radius, m.</summary>
@@ -128,8 +133,8 @@ namespace RealisticFiring.Visuals
         /// <summary>The tubes' renderer, for the fire's light (FireboxLighting).</summary>
         internal MeshRenderer Renderer => tubeRenderer;
 
-        /// <summary>Whether they are drawn now.</summary>
-        internal bool Shown => tubeRenderer != null && tubeRenderer.enabled;
+        /// <summary>Whether they are active now (even if hidden behind a shut door).</summary>
+        internal bool Shown => shown;
 
         /// <summary>Each jet's mouth in the world and the way it blows (level across the box), for the fire volume and the capture's views.</summary>
         internal IEnumerable<(Vector3 Mouth, Vector3 Inward)> Mouths
@@ -171,6 +176,7 @@ namespace RealisticFiring.Visuals
             }
             var tubes = fire.gameObject.AddComponent<JetTubes>();
             tubes.firebox = firebox;
+            tubes.bed = bed;
             tubes.carTransform = car.transform;
             tubes.Radius = layout.Radius;
             var holder = new GameObject("[RealisticFiring over-fire jet tubes]").transform;
@@ -247,7 +253,8 @@ namespace RealisticFiring.Visuals
             renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
             renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             tubes.tubeRenderer = renderer;
-            renderer.enabled = firebox.JetsFitted;
+            tubes.shown = firebox.JetsFitted;
+            renderer.enabled = tubes.shown && (bed.DoorOpen || HideBehindClosedDoor < 0.5f);
             return $"{layout.Jets.Length} over-fire jet tubes, {2f * layout.Radius * 1000f:F0} mm bore, at " +
                    string.Join(", ", tubes.mouths.Select(m => $"({m.Mouth.x:F3}, {m.Mouth.y:F2}, {m.Mouth.z:F2})")) + " m in the car";
         }
@@ -400,9 +407,10 @@ namespace RealisticFiring.Visuals
         {
             if (tubeRenderer == null || firebox == null)
                 return;
-            var show = firebox.JetsFitted && Main.Settings != null && Main.Settings.ShowZonedCoalBed;
-            if (tubeRenderer.enabled != show)
-                tubeRenderer.enabled = show;
+            shown = firebox.JetsFitted && Main.Settings != null && Main.Settings.ShowZonedCoalBed;
+            var draw = shown && (bed == null || bed.DoorOpen || HideBehindClosedDoor < 0.5f);
+            if (tubeRenderer.enabled != draw)
+                tubeRenderer.enabled = draw;
         }
 
         private void OnDestroy()

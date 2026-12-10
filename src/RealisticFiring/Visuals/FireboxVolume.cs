@@ -41,7 +41,11 @@ namespace RealisticFiring.Visuals
         private FireboxFlames flames;
         private RealisticFirebox firebox;
         private Transform box;
+        private MeshFilter boxFilter;
         private MeshRenderer boxRenderer;
+        private Mesh portalMesh;
+        private Vector3[] portalVerts;
+        private bool usingPortal;
         private Material material;
         private Texture2D zonesA;
         private Texture2D zonesB;
@@ -100,6 +104,7 @@ namespace RealisticFiring.Visuals
 
         /// <summary>The volume's renderer and material, for its half-resolution drawing (FireboxOffscreen).</summary>
         internal MeshRenderer VolumeRenderer => boxRenderer;
+        internal Vector3[] PortalVertices => portalVerts;
         internal Material VolumeMaterial => material;
 
         /// <summary>Whether a camera saw the volume last frame, through its open door.</summary>
@@ -111,7 +116,10 @@ namespace RealisticFiring.Visuals
         /// <summary>The zones' flames and smoke as the volume draws them, for the test bed's log.</summary>
         internal string Describe()
         {
-            var b = new System.Text.StringBuilder($"draft {flames.Draft:F2}, pulse {pulse:F2}; drawing {boxRenderer?.enabled}, viewed {Viewed}, quality {Main.Settings?.FireboxQuality}, half resolution {FireboxOffscreen.Drawing}, steps {material?.GetFloat(StepsId):F0}, spacing {material?.GetFloat(StepLengthId):F3} m; motion {lickOffset:F3}, dither {material?.GetFloat(DitherFrameId):F0}, source refreshes {sourceRefreshes}, clock {Time.unscaledTime:F3}; fire's light {FireColors.Light:F2}, exposure {FireColors.Exposed:F2}; gas burned over the fire {firebox.Model.OverFireBurnout:P0}, jets {firebox.Model.JetAirFlow:F2} kg/s of air (reach {firebox.Model.JetPenetration:P0}, burning {firebox.Model.JetBurnout:P0} of the gas, blowback {firebox.Model.Blowback:F2} kg/s, {material?.GetFloat(JetCountId):F0} drawn), overwhelm {FireColors.Overwhelm:F2}; ceiling {material?.GetFloat(CeilingId):F2}, smoke's {smokeCeiling:F2}; ");
+            var b = new System.Text.StringBuilder($"draft {flames.Draft:F2}, pulse {pulse:F2}; drawing {boxRenderer?.enabled}, viewed {Viewed}, quality {Main.Settings?.FireboxQuality}, grid {UsingGrid}, portal {usingPortal}, adaptive {FireboxOffscreen.AdaptiveDrawing}, half resolution {FireboxOffscreen.Drawing}, steps {material?.GetFloat(StepsId):F0}, spacing {material?.GetFloat(StepLengthId):F3} m; motion {lickOffset:F3}, dither {material?.GetFloat(DitherFrameId):F0}, source refreshes {sourceRefreshes}, clock {Time.unscaledTime:F3}; fire's light {FireColors.Light:F2}, exposure {FireColors.Exposed:F2}; gas burned over the fire {firebox.Model.OverFireBurnout:P0}, jets {firebox.Model.JetAirFlow:F2} kg/s of air (reach {firebox.Model.JetPenetration:P0}, burning {firebox.Model.JetBurnout:P0} of the gas, blowback {firebox.Model.Blowback:F2} kg/s, {material?.GetFloat(JetCountId):F0} drawn), overwhelm {FireColors.Overwhelm:F2}; ceiling {material?.GetFloat(CeilingId):F2}, smoke's {smokeCeiling:F2}; ");
+#if !PUBLIC_RELEASE
+            b.Append($"{FireboxOffscreen.DescribeTileStats()}; ");
+#endif
             if (arch != null)
                 b.Append($"brick arch's heat {arch.Heat:F2}; ");
             if (airflow != null)
@@ -252,7 +260,8 @@ namespace RealisticFiring.Visuals
             box.localPosition = bounds.center;
             box.localRotation = Quaternion.identity;
             box.localScale = bounds.size;
-            box.gameObject.AddComponent<MeshFilter>().sharedMesh = UnitCube();
+            boxFilter = box.gameObject.AddComponent<MeshFilter>();
+            boxFilter.sharedMesh = UnitCube();
             boxRenderer = box.gameObject.AddComponent<MeshRenderer>();
             boxRenderer.sharedMaterial = material;
             boxRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -292,7 +301,8 @@ namespace RealisticFiring.Visuals
             var livery = car != null && car.carLivery != null ? car.carLivery.id : null;
             if (livery != null && FireholeOpening.TryHole(livery, out var hole))
             {
-                var toCar = FiringFrame.Of(car).worldToLocalMatrix * box.localToWorldMatrix;
+                var firingFrame = FiringFrame.Of(car);
+                var toCar = firingFrame.worldToLocalMatrix * box.localToWorldMatrix;
                 var acrossHole = toCar.GetRow(0);
                 acrossHole.w -= hole.Middle - hole.Width / 2f;
                 var upHole = toCar.GetRow(1);
@@ -300,9 +310,40 @@ namespace RealisticFiring.Visuals
                 var plane = toCar.GetRow(2);
                 plane.w -= hole.Plane;
                 FitHole(acrossHole / hole.Width, upHole / hole.Height, plane);
+                portalMesh = BuildPortalMesh(firingFrame, hole);
             }
 
             InitAirflow();
+        }
+
+        private Mesh BuildPortalMesh(Transform firingFrame, (float Middle, float Foot, float Width, float Height, float Plane) hole)
+        {
+            // Small padding around the firehole opening (FireboxViewStart still clips
+            // exact 0..1) and 5 mm inside the plane so closed door leaves reject via Early-Z.
+            const float pad = 0.02f;
+            const float inset = 0.005f;
+            var x0 = hole.Middle - 0.5f * hole.Width - pad;
+            var x1 = hole.Middle + 0.5f * hole.Width + pad;
+            var y0 = hole.Foot - pad;
+            var y1 = hole.Foot + hole.Height + pad;
+            var z = hole.Plane + inset;
+            Vector3 ToBox(float x, float y) => box.InverseTransformPoint(firingFrame.TransformPoint(new Vector3(x, y, z)));
+            portalVerts = new[]
+            {
+                ToBox(x0, y0),
+                ToBox(x1, y0),
+                ToBox(x1, y1),
+                ToBox(x0, y1),
+            };
+            var m = new Mesh
+            {
+                name = "RealisticFiring firehole portal",
+                vertices = portalVerts,
+                triangles = new[] { 0, 2, 1, 0, 3, 2 },
+            };
+            // Keep the full firebox bounds so frustum culling and distance checks remain unchanged.
+            m.bounds = UnitCube().bounds;
+            return m;
         }
 
         private static Mesh cube;
@@ -379,7 +420,10 @@ namespace RealisticFiring.Visuals
             // into view this frame counts too, so the first frame drawn is current.
             Viewed = open && boxRenderer != null && (boxRenderer.isVisible || HoleInSight(whenUnknown: false));
             if (!show)
+            {
+                ReleaseGridIfIdle();
                 return;
+            }
             var dt = Time.deltaTime;
             var draft = flames.Draft;
             // A beat's surge rises over a few frames, as the footage's does
@@ -390,7 +434,10 @@ namespace RealisticFiring.Visuals
             jetBurnout += (firebox.Model.JetBurnout - jetBurnout) * (1f - Mathf.Exp(-dt / JetClearTime));
             Remember(Time.time, pulse);
             if (!Viewed && !closed)
+            {
+                ReleaseGridIfIdle();
                 return;
+            }
             // Read the local quality each frame, outside the closed door's
             // source-upload throttle. It changes only the ray sampling;
             // the fire's motion, lighting, and sources keep their budgets.
@@ -449,7 +496,11 @@ namespace RealisticFiring.Visuals
             if (closed)
             {
                 if (Time.unscaledTime < closedUpdateAt)
+                {
+                    if (constantsVersion >= 0)
+                        UpdateGrid(true);
                     return;
+                }
                 dt = Mathf.Clamp(Time.time - closedUpdated, 0f, ClosedUpdateTime);
                 closedUpdateAt = Time.unscaledTime + (hidden ? HiddenUpdateTime : ClosedUpdateTime);
 #if !PUBLIC_RELEASE
@@ -517,6 +568,7 @@ namespace RealisticFiring.Visuals
 #else
             material.SetFloat(DebugId, FireboxTestBed.Enabled ? FireboxTestBed.VolumeView : 0);
 #endif
+            UpdateGrid(closed);
         }
 
         // A choked fire's soot gathers into a fuller cloud in still gas;
@@ -566,6 +618,9 @@ namespace RealisticFiring.Visuals
         {
             FireboxOffscreen.Remove(this);
             ForgetHole();
+            DisposeGrid();
+            if (portalMesh != null)
+                Destroy(portalMesh);
             if (flames != null)
                 flames.VolumeDraws = false;
             if (box != null)

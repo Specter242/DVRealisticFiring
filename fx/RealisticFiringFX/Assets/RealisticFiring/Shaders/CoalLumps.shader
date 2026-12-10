@@ -277,17 +277,21 @@ HLSLPROGRAM
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -295,11 +299,22 @@ HLSLPROGRAM
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }
@@ -751,17 +766,21 @@ fixed4 frag_surf (v2f_surf IN) : SV_Target {
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -769,11 +788,22 @@ fixed4 frag_surf (v2f_surf IN) : SV_Target {
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }
@@ -1254,17 +1284,21 @@ HLSLPROGRAM
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -1272,11 +1306,22 @@ HLSLPROGRAM
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }
@@ -1662,17 +1707,21 @@ fixed3 originalNormal = o.Normal;
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -1680,11 +1729,22 @@ fixed3 originalNormal = o.Normal;
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }
@@ -2095,17 +2155,21 @@ HLSLPROGRAM
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -2113,11 +2177,22 @@ HLSLPROGRAM
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }
@@ -2408,17 +2483,21 @@ fixed4 frag_surf (v2f_surf IN) : SV_Target {
             // Highlights off the faces: fresh coal's fractures glossy, in
             // bright and dull bands along its bedding (vitrain and durain);
             // burned coke dull, ash not at all.
-            half band = smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g);
+            half band = fresh > 0.01h
+                ? smoothstep(0.35, 0.65, tex3D(_Noise, float3(seed * 5.0, IN.lump.y * _CrackScale * 2.5, seed * 3.0)).g)
+                : 0.0h;
             half gloss = lerp(0.05, 0.4 + 0.3 * band, fresh) * (1.0 - dusted) * (1.0 - crack) * lerp(1.0, 2.0 * chip.x * chip.x, fine);
             // Fresh coal lies on top in the flames' light and shows by it,
             // a dark shape with lit edges and faces: at the burning coal's
             // share of that light it drew as a flat black cutout.
             half shown = lerp(1.0, 5.0, fresh);
-            half3 fireGlint = 0;
+            bool doGlint = fresh > 0.05h && gloss > 0.02h && _FireDebug < 0.5;
+            half3 view = 0;
+            half3 glossy = facing;
             half3 doorGlint = 0;
-            if (gloss > 0.01 && _FireDebug < 0.5)
+            if (doGlint)
             {
-                half3 view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
+                view = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 // A broken face of coal is a little curved (conchoidal) and
                 // rippled, so its highlight is a broken spot sweeping across
                 // it: from a normal between the flat face's and the rock's
@@ -2426,11 +2505,22 @@ fixed4 frag_surf (v2f_surf IN) : SV_Target {
                 // flat-out fire's light sparkled on fresh coal like sand).
                 // By the flat face alone each face flashed whole, a white
                 // triangle.
-                half3 glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
-                fireGlint = gloss * open * _FireLightScale * FireGlint(IN.worldPos, glossy, view);
+                glossy = normalize(facing + (dot(rounded, facing) < 0.0 ? -rounded : rounded) + 0.08 * grain);
                 doorGlint = gloss * open * DoorGlint(IN.worldPos, glossy, view);
             }
-            o.Emission = FireSurface(glow + fireGlint, albedo, FireLight(IN.worldPos, facing) * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
+            half3 fireDiffuse, fireSpec;
+            if (_FireIrrOrigin.w > 0.5 && !doGlint)
+            {
+                float unusedCoalY;
+                fireDiffuse = SampleFireIrradiance(IN.worldPos, facing, unusedCoalY);
+                fireSpec = 0;
+            }
+            else
+            {
+                FireLightAndGlint(IN.worldPos, facing, glossy, view, doGlint, fireDiffuse, fireSpec);
+            }
+            half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
+            o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
                 + DoorExposed(doorGlint);
             o.Alpha = 1;
         }

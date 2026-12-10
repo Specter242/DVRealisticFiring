@@ -30,6 +30,7 @@ Shader "RealisticFiring/FireboxWallSurface"
 
         CGPROGRAM
         #pragma surface surf FireOnly noambient noforwardadd nolightmap nodynlightmap nodirlightmap nometa addshadow
+        #pragma multi_compile __ _ALPHATEST_ON
         #pragma target 3.0
         #include "Assets/RealisticFiring/Shaders/FireLight.cginc"
 
@@ -122,9 +123,9 @@ Shader "RealisticFiring/FireboxWallSurface"
             return _FireArchGlow.rgb * (facing / (1.0 + away2 / 0.02));
         }
 
-        // FireLight for a point over the arch: each zone's glow and flames
-        // as far as they are seen past it.
-        half3 FireLightPastArch(float3 p, half3 n)
+        // FireLight with optional blended arch shadowing in a single pass over
+        // the 9 zones (avoids evaluating all 18 lights twice in the transition band).
+        half3 FireLightArch(float3 p, half3 n, half shadowWeight)
         {
             half3 light = 0;
             UNITY_UNROLL
@@ -136,13 +137,15 @@ Shader "RealisticFiring/FireboxWallSurface"
                 half facing = saturate(dot(n, l));
                 half emitting = FIRE_SIDE_GLOW + (1.0 - FIRE_SIDE_GLOW) * saturate(dot(_FireGrateUp.xyz, -l));
                 float area = _FireZones[i].w;
-                light += _FireZoneLight[i].rgb * (area * facing * emitting / (UNITY_PI * zone2 + area)) * PastArch(p, toZone);
+                half zoneVis = shadowWeight > 0.001h ? lerp(1.0h, PastArch(p, toZone), shadowWeight) : 1.0h;
+                light += _FireZoneLight[i].rgb * (area * facing * emitting / (UNITY_PI * zone2 + area)) * zoneVis;
 
                 float3 toFlame = _FireFlames[i].xyz - p;
                 float flame2 = max(dot(toFlame, toFlame), 1e-4);
                 half flameFacing = saturate(dot(n, toFlame * rsqrt(flame2)));
                 float radius2 = _FireFlames[i].w * _FireFlames[i].w;
-                light += _FireFlameLight[i].rgb * (flameFacing / (flame2 + radius2)) * PastArch(p, toFlame);
+                half flameVis = shadowWeight > 0.001h ? lerp(1.0h, PastArch(p, toFlame), shadowWeight) : 1.0h;
+                light += _FireFlameLight[i].rgb * (flameFacing / (flame2 + radius2)) * flameVis;
             }
             return light * _FireGrateUp.w;
         }
@@ -150,7 +153,9 @@ Shader "RealisticFiring/FireboxWallSurface"
         void surf(Input IN, inout SurfaceOutput o)
         {
             fixed4 c = tex2D(_MainTex, IN.uv_MainTex) * _Color;
+            #ifdef _ALPHATEST_ON
             clip(c.a - _Cutoff);
+            #endif
             // The arch's tubes take the firebrick's texture blurred, for
             // scale's unevenness without the brick's pits and cracks (they
             // drew as cracked tubes).
@@ -227,22 +232,44 @@ Shader "RealisticFiring/FireboxWallSurface"
             // Dark where the coal lies against the sheet: the lumps keep the
             // fire's light off it there, and under the coal's surface the
             // sheet is not seen lit. The coal's surface here from the zones',
-            // the nearer the more.
-            if (_FireGrateUp.w > 0.0)
+            // the nearer the more. (Skipped on the brick arch itself, which
+            // hangs well above the coal and carries no soot.)
+            half3 fire = 0;
+            half over = dot(IN.worldPos - _FireArchCorner.xyz, _FireArchUp.xyz);
+            bool useGrid = _FireIrrOrigin.w > 0.5;
+            float gridCoalY = 0.0;
+            if (useGrid)
             {
-                float height = 0.0;
-                float weights = 0.0;
-                UNITY_UNROLL
-                for (int i = 0; i < 9; i++)
+                // Crowned brick-arch underside bricks stand slightly above _FireArchCorner;
+                // shift their sample just below the arch plane so they never self-shadow.
+                float3 irrPos = IN.worldPos;
+                if (_Arch > 0.5 && dot(n, _FireArchUp.xyz) < 0.3)
+                    irrPos -= _FireArchUp.xyz * max((float)over + 0.06, 0.0);
+                fire = SampleFireIrradiance(irrPos, n, gridCoalY);
+            }
+            if (_FireGrateUp.w > 0.0 && _Arch < 0.5)
+            {
+                float aboveCoal;
+                if (useGrid)
                 {
-                    float3 toZone = _FireZones[i].xyz - IN.worldPos;
-                    float above = dot(toZone, up);
-                    float3 level = toZone - up * above;
-                    float weight = 1.0 / (dot(level, level) + 0.01);
-                    height += weight * above;
-                    weights += weight;
+                    aboveCoal = local.y - gridCoalY;
                 }
-                float aboveCoal = -height / weights;
+                else
+                {
+                    float height = 0.0;
+                    float weights = 0.0;
+                    UNITY_UNROLL
+                    for (int i = 0; i < 9; i++)
+                    {
+                        float3 toZone = _FireZones[i].xyz - IN.worldPos;
+                        float above = dot(toZone, up);
+                        float3 level = toZone - up * above;
+                        float weight = 1.0 / (dot(level, level) + 0.01);
+                        height += weight * above;
+                        weights += weight;
+                    }
+                    aboveCoal = -height / weights;
+                }
                 occlusion *= lerp(0.35, 1.0, smoothstep(-0.01, 0.07, aboveCoal));
                 // Soot: thicker up the sheets and on the crown, away from
                 // the fire that burns it off, in uneven patches (the sheet's
@@ -257,20 +284,18 @@ Shader "RealisticFiring/FireboxWallSurface"
             // Under it, its glowing bricks light the sheets too; and its
             // tubes, hanging between the rows, take the bricks' glow on
             // their sides (lit from below alone they drew as flat strips).
-            half3 fire;
             half3 beside = 0;
-            half over = dot(IN.worldPos - _FireArchCorner.xyz, _FireArchUp.xyz);
             // (The arch's own faces take the fire as it falls on them: a
             // crowned arch's bricks stand over their own underside's
             // plane, and were shadowed by it.)
             // (Its shadow comes on over the first hand's breadth above that
             // plane: at once, it drew a crisp line along a side sheet.)
-            if (_Arch < 0.5 && _FireArchCorner.w > 0.5 && _FireArchUp.w > 0.5 && over > 0.15)
-                fire = FireLightPastArch(IN.worldPos, n);
-            else if (_Arch < 0.5 && _FireArchCorner.w > 0.5 && _FireArchUp.w > 0.5 && over > 0.03)
-                fire = lerp(FireLight(IN.worldPos, n), FireLightPastArch(IN.worldPos, n), smoothstep(0.03, 0.15, over));
-            else
-                fire = FireLight(IN.worldPos, n);
+            if (!useGrid)
+            {
+                half shadowWeight = (_Arch < 0.5 && _FireArchCorner.w > 0.5 && _FireArchUp.w > 0.5 && over > 0.03)
+                    ? smoothstep(0.03, 0.15, over) : 0.0h;
+                fire = shadowWeight > 0.001h ? FireLightArch(IN.worldPos, n, shadowWeight) : FireLight(IN.worldPos, n);
+            }
             if (_Arch < 0.5 && _FireArchCorner.w > 0.5)
             {
                 if (over <= 0.03)

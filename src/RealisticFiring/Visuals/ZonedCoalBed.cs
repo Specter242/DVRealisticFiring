@@ -122,6 +122,13 @@ namespace RealisticFiring.Visuals
         /// <summary>Whether the camera stands where the box can be seen into (FireboxVisibility.FromCab), this frame.</summary>
         public bool FromCab { get; private set; } = true;
 
+        /// <summary>Whether the firebox door is open enough to see the coal lumps inside.</summary>
+        internal bool DoorOpen =>
+#if !PUBLIC_RELEASE
+            FireboxCapture.KeepsVisible ||
+#endif
+            firebox == null || !firebox.HasDoorPort || firebox.DoorOpening > SeenDoor;
+
         /// <summary>
         /// Whether the coal can be seen now: its door open (or none) and the
         /// camera near enough, or a firebox capture running.

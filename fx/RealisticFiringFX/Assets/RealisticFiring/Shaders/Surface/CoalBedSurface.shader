@@ -198,7 +198,9 @@ Shader "RealisticFiring/CoalBedSurface"
 
             // The fire's light on the coal, the ash, and the bars: no other light reaches them.
             half3 n = normalize(WorldNormalVector(IN, o.Normal));
-            o.Emission = FireSurface(o.Emission, albedo, FireLight(IN.worldPos, n) * _FireLightScale, DoorLight(IN.worldPos, n));
+            float unusedCoalY;
+            half3 bedFire = _FireIrrOrigin.w > 0.5 ? SampleFireIrradiance(IN.worldPos, n, unusedCoalY) : FireLight(IN.worldPos, n);
+            o.Emission = FireSurface(o.Emission, albedo, bedFire * _FireLightScale, DoorLight(IN.worldPos, n));
 
             // The zone a loaded shovel is aimed at.
             float2 inside = step(_AimRect.xy, IN.bed) * step(IN.bed, _AimRect.zw);
