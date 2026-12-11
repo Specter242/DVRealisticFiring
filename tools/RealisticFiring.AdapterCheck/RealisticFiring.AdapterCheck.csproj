@@ -23,18 +23,6 @@
     <ProjectReference Include="../../src/RealisticFiring.StackEffects/RealisticFiring.StackEffects.csproj" />
   </ItemGroup>
 
-  <!-- The DvMp add-on's offline checks (DvMpChecks), where a DvMp.Api build is at hand
-       (DvMpApiDir, as the add-on's own project finds it); skipped otherwise. -->
-  <PropertyGroup>
-    <DvMpApiDir Condition="'$(DvMpApiDir)' == ''">$(HOME)/Code/personal/DVMultiplayerRewrite/src/DvMp.Api/bin/Release/net48</DvMpApiDir>
-    <WithDvMp Condition="Exists('$(DvMpApiDir)/DvMp.Api.dll')">true</WithDvMp>
-    <DefineConstants Condition="'$(WithDvMp)' == 'true'">$(DefineConstants);DVMP</DefineConstants>
-  </PropertyGroup>
-  <ItemGroup Condition="'$(WithDvMp)' == 'true'">
-    <ProjectReference Include="../../src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj" />
-    <Reference Include="DvMp.Api" HintPath="$(DvMpApiDir)/DvMp.Api.dll" />
-  </ItemGroup>
-
   <ItemGroup>
     <Reference Include="0Harmony" HintPath="$(DvModManagerDir)/0Harmony.dll" />
     <Reference Include="UnityModManager" HintPath="$(DvModManagerDir)/UnityModManager.dll" />

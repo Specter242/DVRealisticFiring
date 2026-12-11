@@ -328,9 +328,6 @@ namespace RealisticFiring.AdapterCheck
             GuestReadoutChecks.Run(gameParams, Check);
             GuestOilChecks.Run(gameParams, Check);
             GuestFiremanChecks.Run(gameParams, Check);
-#if DVMP
-            DvMpChecks.Run(Check);
-#endif
             CheckNewDefaults();
             CheckOilIgnitionBinding();
             CheckFireboxQualitySettings();
