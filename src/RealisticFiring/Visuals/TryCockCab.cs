@@ -11,18 +11,19 @@ namespace RealisticFiring.Visuals
     {
         internal const string RootName = "[RealisticFiring try cocks]";
 
-        // The body around the stem at the backhead, by the wheel's size: its
-        // radius over the wheel's width and its length over the wheel's
-        // depth off the backhead. The spout from its middle, down and a
-        // little out into the cab, m.
+        // The body sits around the valve stem behind the wheel toward the backhead; the discharge spout
+        // drops straight down from the underside of the body strictly behind the wheel plane (+z toward
+        // the backhead) so the nozzle never clips the lower handwheel spokes or rim.
         private const float BodyRadiusShare = 0.2f;
-        private const float BodyLengthShare = 0.4f;
-        private const float BodyInto = 0.003f;
-        private static readonly Vector3 SpoutWay = new Vector3(0f, -1f, -0.5f).normalized;
-        private const float SpoutLength = 0.03f;
-        private const float SpoutRadius = 0.0065f;
-        private const float NozzleRadius = 0.0085f;
-        private const float NozzleLength = 0.006f;
+        private const float BodyInto = 0.022f;
+        private const float BodyFront = -0.002f;
+        private const float SpoutBackZ = 0.007f;
+        private static readonly Vector3 SpoutWay = Vector3.down;
+        private const float SpoutLength = 0.024f;
+        private const float SpoutRadius = 0.0046f;
+        private const float NozzleRadius = 0.0064f;
+        private const float NozzleLength = 0.005f;
+        private static Mesh brassCylinder;
 
         /// <summary>Builds the try cocks in a newly loaded cab. Returns a line for the log, or null.</summary>
         public static string Attach(TrainCar car, Transform interior)
@@ -78,7 +79,7 @@ namespace RealisticFiring.Visuals
 
                 if (i < TryCockRig.TryCocks)
                 {
-                    var tip = BuildSpout(spot, look.Diameter, depth);
+                    var tip = BuildSpout(spot, look.Diameter, depth, interior);
                     var spout = tip.gameObject.AddComponent<TryCockSpout>();
                     spout.Init(car, rig, index, drip, interior);
                     if (i == 0)
@@ -108,22 +109,98 @@ namespace RealisticFiring.Visuals
             return Mathf.Max(0.01f, -front);
         }
 
-        // The valve's body around its stem at the backhead and the spout
-        // turned down from it; returns the spout's mouth, facing out of it.
-        private static Transform BuildSpout(Transform spot, float diameter, float depth)
+        // The valve's body behind its wheel at the backhead and the spout dropping straight down behind
+        // the handwheel plane; returns the spout's mouth, facing down. Uses the cab's weathered interior
+        // brass texture when available (e.g. S282), falling back to Steel on other locomotives.
+        private static Transform BuildSpout(Transform spot, float diameter, float depth, Transform interior)
         {
             var radius = BodyRadiusShare * diameter;
-            var length = BodyLengthShare * depth;
-            StokerCab.Pipe(spot, "try cock body", new Vector3(0f, 0f, BodyInto), new Vector3(0f, 0f, -length), radius);
-            var from = new Vector3(0f, 0f, -length / 2f);
+            var cabMat = S282CabFittingsModel.ResolveInteriorMaterial(interior);
+            SpoutPipe(spot, "try cock body", new Vector3(0f, 0f, BodyInto), new Vector3(0f, 0f, BodyFront), radius, cabMat);
+            var from = new Vector3(0f, -radius * 0.55f, SpoutBackZ);
             var mouth = from + SpoutWay * SpoutLength;
-            StokerCab.Pipe(spot, "try cock spout", from, mouth, SpoutRadius);
-            StokerCab.Pipe(spot, "try cock nozzle", mouth - SpoutWay * NozzleLength, mouth, NozzleRadius);
+            SpoutPipe(spot, "try cock spout", from, mouth, SpoutRadius, cabMat);
+            SpoutPipe(spot, "try cock nozzle", mouth - SpoutWay * NozzleLength, mouth, NozzleRadius, cabMat);
             var tip = new GameObject("try cock mouth").transform;
             tip.SetParent(spot, false);
             tip.localPosition = mouth;
             tip.localRotation = Quaternion.LookRotation(SpoutWay, Vector3.forward);
             return tip;
+        }
+
+        private static void SpoutPipe(Transform parent, string name, Vector3 from, Vector3 to, float radius, Material cabMat)
+        {
+            var pipe = StokerCab.Pipe(parent, name, from, to, radius);
+            if (cabMat == null)
+                return;
+            pipe.GetComponent<MeshFilter>().sharedMesh = BrassCylinder();
+            pipe.GetComponent<MeshRenderer>().sharedMaterial = cabMat;
+        }
+
+        // Unit cylinder along +z mapped onto the S282 interior atlas's weathered brass pipe strip
+        // (u in [0.573, 0.593], v in [0.460, 0.560]) with smooth seam-free wrap.
+        private static Mesh BrassCylinder()
+        {
+            if (brassCylinder != null)
+                return brassCylinder;
+            const int sides = 12;
+            const float u0 = 0.573f, u1 = 0.593f, v0 = 0.460f, v1 = 0.560f;
+            var vertices = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var triangles = new List<int>();
+            for (var i = 0; i <= sides; i++)
+            {
+                var a = 2f * Mathf.PI * i / sides;
+                var n = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f);
+                var s = 0.5f - 0.5f * Mathf.Cos(a);
+                var u = Mathf.Lerp(u0, u1, s);
+                vertices.Add(n);
+                normals.Add(n);
+                uvs.Add(new Vector2(u, v0));
+                vertices.Add(n + Vector3.forward);
+                normals.Add(n);
+                uvs.Add(new Vector2(u, v1));
+            }
+            for (var i = 0; i < sides; i++)
+            {
+                var k = i * 2;
+                triangles.AddRange(new[] { k, k + 1, k + 3, k, k + 3, k + 2 });
+            }
+            var uc = (u0 + u1) * 0.5f;
+            var vc = (v0 + v1) * 0.5f;
+            foreach (var end in new[] { 0f, 1f })
+            {
+                var center = vertices.Count;
+                var capN = end > 0f ? Vector3.forward : Vector3.back;
+                vertices.Add(new Vector3(0f, 0f, end));
+                normals.Add(capN);
+                uvs.Add(new Vector2(uc, vc));
+                var ring = vertices.Count;
+                for (var i = 0; i < sides; i++)
+                {
+                    var a = 2f * Mathf.PI * i / sides;
+                    vertices.Add(new Vector3(Mathf.Cos(a), Mathf.Sin(a), end));
+                    normals.Add(capN);
+                    uvs.Add(new Vector2(uc, vc));
+                }
+                for (var i = 0; i < sides; i++)
+                {
+                    var next = (i + 1) % sides;
+                    if (end > 0f)
+                        triangles.AddRange(new[] { center, ring + next, ring + i });
+                    else
+                        triangles.AddRange(new[] { center, ring + i, ring + next });
+                }
+            }
+            brassCylinder = new Mesh { name = "RealisticFiring try cock brass cylinder" };
+            brassCylinder.SetVertices(vertices);
+            brassCylinder.SetNormals(normals);
+            brassCylinder.SetUVs(0, uvs);
+            brassCylinder.SetTriangles(triangles, 0);
+            brassCylinder.RecalculateBounds();
+            brassCylinder.RecalculateTangents();
+            return brassCylinder;
         }
 
         private static string Hover(TryCockRig rig, int index)

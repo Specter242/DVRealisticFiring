@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.33.0 (2026-12-11)
+
+- S282: cast stands, brackets, and piping for added cab valves; redrawn 1P and 2P stoker manifolds; drifting valve moved to the engineer's side.
+- Weathered faces with graduated ticks on added cab gauges.
+- Firebox visuals: smoother flame edges, livelier animation, no whole-fire pulsing, no white-hot specks between coals.
+- "Firebox quality" simplified to High and Low (saved Medium becomes Low).
+- Automatic fireman engages the second injector (or injector beside a feed pump) on long climbs when one feed can't keep up.
+- More floor friction on starting firewood, rags, and their containers.
+- VR: oil S282 firing valve and peephole cover stay put when released.
+
 ## 1.32.1 (2026-12-10)
 
 - The firebox's fire and interior lighting cost much less to draw,

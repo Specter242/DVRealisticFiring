@@ -10,6 +10,7 @@ namespace RealisticFiring.Visuals
  internal sealed class S282ManifoldModel
     {
         internal const string ModelFile = "S282StokerManifold.json";
+        internal const string OnePersonModelFile = "S282StokerManifoldOnePerson.json";
         internal const string Livery = "LocoS282A";
 
         public int Version { get; set; }
@@ -59,33 +60,49 @@ namespace RealisticFiring.Visuals
             public float Radius { get; set; }
         }
 
-        private static S282ManifoldModel loaded;
-        private static bool attempted;
+        private static S282ManifoldModel loadedTwoPerson;
+        private static bool attemptedTwoPerson;
+        private static S282ManifoldModel loadedOnePerson;
+        private static bool attemptedOnePerson;
 
-        /// <summary>The model from the mod's folder, read once; false (and why, once) when it is missing or unusable.</summary>
-        internal static bool TryLoad(out S282ManifoldModel model)
+        /// <summary>The two-person model from the mod's folder, read once; false when missing or unusable.</summary>
+        internal static bool TryLoad(out S282ManifoldModel model) => TryLoad(twoPerson: true, out model);
+
+        /// <summary>The S282's modeled stoker manifold for the two-person or one-person cab, read once.</summary>
+        internal static bool TryLoad(bool twoPerson, out S282ManifoldModel model)
         {
+            ref var attempted = ref (twoPerson ? ref attemptedTwoPerson : ref attemptedOnePerson);
+            ref var loaded = ref (twoPerson ? ref loadedTwoPerson : ref loadedOnePerson);
             if (!attempted)
             {
                 attempted = true;
-                var path = Path.Combine(Main.Mod.Path, ModelFile);
+                var file = twoPerson ? ModelFile : OnePersonModelFile;
+                var path = Path.Combine(Main.Mod.Path, file);
                 try
                 {
-                    if (!File.Exists(path))
-                        throw new FileNotFoundException("not in the mod's folder");
-                    if (new FileInfo(path).Length > 8 * 1024 * 1024)
-                        throw new InvalidDataException("the model file is too large");
-                    var data = JsonConvert.DeserializeObject<S282ManifoldModel>(File.ReadAllText(path));
-                    data?.Validate();
-                    loaded = data;
+                    loaded = LoadFromFile(path);
                 }
                 catch (Exception e)
                 {
-                    Main.Mod.Logger.Warning($"S282 stoker manifold: the modeled one not used ({e.Message}); built from parts as before");
+                    Main.Mod.Logger.Warning($"S282 stoker manifold ({(twoPerson ? "two-person" : "one-person")}): the modeled one not used ({e.Message}); built from parts as before");
                 }
             }
             model = loaded;
             return model != null;
+        }
+
+        /// <summary>Loads and validates a manifold JSON file directly (also used by offline adapter checks).</summary>
+        internal static S282ManifoldModel LoadFromFile(string path)
+        {
+            if (!File.Exists(path))
+                throw new FileNotFoundException("not in the mod's folder", path);
+            if (new FileInfo(path).Length > 8 * 1024 * 1024)
+                throw new InvalidDataException("the model file is too large");
+            var data = JsonConvert.DeserializeObject<S282ManifoldModel>(File.ReadAllText(path));
+            if (data == null)
+                throw new InvalidDataException("empty manifold model");
+            data.Validate();
+            return data;
         }
 
         private void Validate()
@@ -129,12 +146,16 @@ namespace RealisticFiring.Visuals
             return Quaternion.LookRotation(forward, Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > 0.99f ? Vector3.forward : Vector3.up);
         }
 
+        private readonly Dictionary<int, Mesh> meshCache = new Dictionary<int, Mesh>();
+
         internal Mesh Mesh(int lod)
         {
+            if (meshCache.TryGetValue(lod, out var cached) && cached != null)
+                return cached;
             var p = Meshes.FirstOrDefault(m => m.Lod == lod);
             if (p == null)
                 return null;
-            var mesh = new Mesh { name = $"RealisticFiring S282 stoker manifold LOD{lod}" };
+            var mesh = new Mesh { name = $"RealisticFiring S282 stoker manifold ({Place}) LOD{lod}" };
             if (p.Vertices.Length > 65000)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.vertices = p.Vertices.Select(V).ToArray();
@@ -143,6 +164,7 @@ namespace RealisticFiring.Visuals
             mesh.triangles = p.Triangles;
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();
+            meshCache[lod] = mesh;
             return mesh;
         }
 

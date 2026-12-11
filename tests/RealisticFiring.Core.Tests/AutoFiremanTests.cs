@@ -445,6 +445,74 @@ namespace RealisticFiring.Core.Tests;
         Assert.True(engine.Glass > AutoFireman.GlassGoal - 0.06f);
     }
 
+    // A long climb whose work boils off more than one injector feeds
+    // (tracker #244): started with the glass full, he carried it to the top
+    // on one of the engine's two injectors, its other shut, and the water
+    // went under the crown sheet.
+    private static float LongClimbLow(Footplate engine)
+    {
+        engine.EngineSteam = Cruise;
+        engine.Run(300f);
+        engine.EngineSteam = 4.5f;
+        engine.WorkAhead = 1f;
+        var low = float.MaxValue;
+        engine.Run(1800f, e => low = Math.Min(low, e.Glass));
+        return low;
+    }
+
+    [Fact]
+    public void OnALongClimbHisOneInjectorWideOpenCannotHoldTheGlassWithoutTheOther()
+    {
+        // The test's baseline: one half-size injector alone loses the water.
+        var engine = new Footplate(glass: 1f, injectorDelivery: 2.6f);
+        var low = LongClimbLow(engine);
+        output.WriteLine($"one injector of two: glass {low:F2} at least");
+        Assert.True(low < 0f, "the climb boils off more than one injector feeds");
+    }
+
+    [Fact]
+    public void OnALongClimbHePutsOnTheSecondInjectorAndKeepsTheCrownSheetCovered()
+    {
+        var engine = new Footplate(glass: 1f, injectorDelivery: 2.6f, secondInjectorDelivery: 2.6f);
+        var low = LongClimbLow(engine);
+        output.WriteLine($"both injectors: glass {low:F2} at least, the second fed {engine.SecondFed:F0} kg; " +
+                         $"first {engine.InjectorLever:F2}, second {engine.SecondInjectorLever:F2}");
+        Assert.True(low > AutoFireman.GlassLeast, "the crown sheet kept covered");
+        Assert.True(engine.SecondFed > 1000f, "the second injector fed");
+        Assert.Equal(1f, engine.InjectorLever, 3);
+    }
+
+    [Fact]
+    public void OnTheLevelHeLeavesTheSecondInjectorShut()
+    {
+        var engine = new Footplate(injectorDelivery: 2.6f, secondInjectorDelivery: 2.6f);
+        engine.EngineSteam = Cruise;
+        engine.Run(1200f);
+        output.WriteLine($"cruising: glass {engine.Glass:F2}, the second fed {engine.SecondFed:F0} kg");
+        Assert.Equal(0f, engine.SecondFed);
+        Assert.InRange(engine.Glass, AutoFireman.GlassGoal - 0.1f, AutoFireman.GlassGoal + 0.1f);
+    }
+
+    [Fact]
+    public void OnALongClimbWithThePumpWideOpenHePutsTheInjectorOnToo()
+    {
+        var engine = new Footplate(glass: 1f, injectorDelivery: 4.6f, pumpFeed: 3.5f);
+        var injected = 0f;
+        engine.EngineSteam = Cruise;
+        engine.Run(300f);
+        engine.EngineSteam = 5f;
+        engine.WorkAhead = 1f;
+        var low = float.MaxValue;
+        engine.Run(1800f, e =>
+        {
+            low = Math.Min(low, e.Glass);
+            injected += e.Injector.State == InjectorState.Working ? Footplate.Dt : 0f;
+        });
+        output.WriteLine($"pump and injector: glass {low:F2} at least, the injector worked {injected:F0} s");
+        Assert.True(injected > 60f, "the injector backed the pump up");
+        Assert.True(low > AutoFireman.GlassLeast, "the crown sheet kept covered");
+    }
+
     private const float GlassFloorSlack = 0.08f;
 
     // A run as in OnTheRoad: cruising, then a climb, then drifting. Returns

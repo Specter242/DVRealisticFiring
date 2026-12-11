@@ -65,6 +65,7 @@ namespace RealisticFiring.Visuals
         private readonly Action<GameObject, TrainCar, Transform> built;
         private readonly bool byThrottle;
         private readonly Vector3 throttleOffset;
+        private readonly string s282FittingKey;
         private readonly Dictionary<TrainCar, LoadedCab> interiors = new Dictionary<TrainCar, LoadedCab>();
 
         /// <summary>Optional hook used by offline checks to observe sync decisions without Unity scene calls.</summary>
@@ -72,10 +73,11 @@ namespace RealisticFiring.Visuals
 
  public CabValve(string what, string rootName, string plate, StokerJetControls.Valve control, Func<string, Seat?> seatLookup, Seat fallback,
             Func<string, bool> ownHandle, Func<TrainCar, bool> fitted, Action<GameObject, TrainCar, Transform> built = null,
-            bool byThrottle = false, Vector3 throttleOffset = default)
+            bool byThrottle = false, Vector3 throttleOffset = default, string s282FittingKey = null)
         {
             this.byThrottle = byThrottle;
             this.throttleOffset = throttleOffset;
+            this.s282FittingKey = s282FittingKey;
             this.what = what;
             RootName = rootName;
             Plate = plate;
@@ -324,8 +326,45 @@ namespace RealisticFiring.Visuals
             if (sourceControl == null || sourceControl.name != StokerCab.SourceControl)
                 return $"no blower valve '{StokerCab.SourceControl}' in the {sourceLivery} cab to copy for the {what}";
 
-            var seat = SeatFor(car.carLivery.id);
             var cab = CabFrame.Of(car);
+#if !PUBLIC_RELEASE
+            var devOverride = DevSeats.ContainsKey(car.carLivery.id);
+#else
+            const bool devOverride = false;
+#endif
+            if (!devOverride && !string.IsNullOrEmpty(s282FittingKey) && car.carLivery.id == S282CabFittingsModel.Livery
+                && S282CabFittingsModel.TryGet(s282FittingKey, out var fitting) && fitting.Wheel != null)
+            {
+                var modeledRoot = new GameObject(RootName);
+                modeledRoot.SetActive(false);
+                modeledRoot.transform.SetParent(interior, false);
+                var modeledFrame = modeledRoot.transform;
+                modeledFrame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
+                fitting.AttachMeshes(modeledRoot, modeledFrame, interior, s282FittingKey);
+
+                var wheelSeat = new GameObject("wheel seat").transform;
+                wheelSeat.SetParent(modeledFrame, false);
+                wheelSeat.localPosition = S282ManifoldModel.V(fitting.Wheel.At);
+                wheelSeat.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(fitting.Wheel.Axis));
+                var modeledWheel = StokerCab.PlaceWheel(sourceValve, wheelSeat, Vector3.zero, control, port, fitting.Wheel.Scale);
+
+                if (sourceLabel != null && fitting.Plate != null)
+                {
+                    var plateFrame = new GameObject("plate seat").transform;
+                    plateFrame.SetParent(modeledFrame, false);
+                    plateFrame.localPosition = S282ManifoldModel.V(fitting.Plate.At);
+                    plateFrame.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(fitting.Plate.Facing));
+                    StokerCab.PlaceLabel(sourceControl, sourceLabel, plateFrame, modeledFrame, plateFrame.localPosition,
+                        string.IsNullOrEmpty(fitting.Plate.Text) ? Plate : fitting.Plate.Text, fitting.Plate.Scale);
+                }
+
+                built?.Invoke(modeledRoot, car, interior);
+                modeledRoot.SetActive(true);
+                var modeledLocal = car.transform.InverseTransformPoint(modeledWheel.position);
+                return $"{what} (modeled stand '{s282FittingKey}') at ({modeledLocal.x:F2}, {modeledLocal.y:F2}, {modeledLocal.z:F2}) m in the car";
+            }
+
+            var seat = SeatFor(car.carLivery.id);
             var throttle = byThrottle && !Seated(car.carLivery.id) ? Throttle(car, interior) : null;
             if (throttle != null)
                 seat = new Seat(cab.InverseTransformPoint(throttle.position) + throttleOffset, Vector3.zero, seat.PlateMove, seat.PlateSpin, seat.PlateTurn,

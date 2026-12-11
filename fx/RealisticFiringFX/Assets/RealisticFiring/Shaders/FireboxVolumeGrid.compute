@@ -343,7 +343,8 @@ void BakeBedFields(uint3 id : SV_DispatchThreadID)
 
     // _BedBakeA: indexed by leaned (s in [-0.25, 1.25], t in [-0.75, 1.50])
     float2 leaned = float2(-0.25 + fx * 1.5, -0.75 + fy * 2.25);
-    half puff = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.7 + 0.31, _PuffClock, leaned.y * 3.4 + 0.53), 0).b;
+    // Irregular broadband .g with spatial phase offset keeps patches dancing independently instead of throbbing in unison.
+    half puff = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.7 + 0.31, _PuffClock + leaned.x * 0.43 + leaned.y * 0.67, leaned.y * 3.4 + 0.53), 0).g;
     half roots = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.2, _RootOffset, leaned.y * 2.4), 0).a;
     half4 sway = _Noise.SampleLevel(sampler_linear_repeat, float3(leaned.x * 1.3 + 0.71, _SwayClock, leaned.y * 2.6 + 0.19), 0) - 0.5h;
     _BedBakeAOut[id.xy] = half4(puff, roots, sway.a, sway.b);
@@ -395,25 +396,31 @@ void BakeSkipGrid(uint3 id : SV_DispatchThreadID)
         return;
 
     float3 uCenter = float3((id.x + 0.5) / 16.0, (id.y + 0.5) / 16.0, (id.z + 0.5) / 24.0);
-    float3 halfCell = float3(1.1 / 16.0, 1.1 / 16.0, 1.1 / 24.0);
+    // Conservative 2-cell dilation + all 8 corners + center ensures trilinear _SkipGridRead
+    // only skips truly empty space high above all bed licks and rising flame tongues.
+    float3 halfCell = float3(2.0 / 16.0, 2.0 / 16.0, 2.0 / 24.0);
 
     float maxSwing = max(max(_PulseHistory.x, _PulseHistory.y), max(_PulseHistory.z, _PulseHistory.w)) - _PulseMean;
     float gapFloor = _LickDepth / max(_BoxSize.y, 1e-3);
-    float lickReachY = 2.0 * _LickHeight / max(_BoxSize.y, 1e-3);
+    float lickReachY = 2.2 * _LickHeight / max(_BoxSize.y, 1e-3);
 
     half hasFlame = 0.0h;
     half hasSmoke = 0.0h;
 
-    static const float3 kOff[5] = {
-        float3(0.0, 0.0, 0.0),
+    static const float3 kOff[9] = {
+        float3( 0.0,  0.0,  0.0),
         float3(-1.0, -1.0, -1.0),
+        float3( 1.0, -1.0, -1.0),
+        float3(-1.0,  1.0, -1.0),
+        float3( 1.0,  1.0, -1.0),
+        float3(-1.0, -1.0,  1.0),
         float3( 1.0, -1.0,  1.0),
         float3(-1.0,  1.0,  1.0),
-        float3( 1.0,  1.0, -1.0)
+        float3( 1.0,  1.0,  1.0)
     };
 
     [unroll]
-    for (int s = 0; s < 5; s++)
+    for (int s = 0; s < 9; s++)
     {
         float3 u = saturate(uCenter + kOff[s] * halfCell);
         if (u.y > _Ceiling + 0.06)
@@ -464,10 +471,10 @@ void BakeSkipGrid(uint3 id : SV_DispatchThreadID)
 
         float maxTop = max(zoneA.g * (1.0 + _BeatHeight * max(maxSwing, 0.0)), 0.02)
                      * (1.0 + 0.55 * _Puff) * (1.0 + max(_ArchBend.w, 0.0));
-        float flameRoof = max(1.5 * maxTop * 1.45, lickReachY);
-        if (above >= -gapFloor - 0.08 && (above <= flameRoof + 0.08 || nearArchLayer))
+        float flameRoof = max(2.0 * maxTop * 1.6, lickReachY);
+        if (above >= -gapFloor - 0.16 && (above <= flameRoof + 0.35 || nearArchLayer))
         {
-            if (zoneA.r > 0.002h || zoneB.r > 0.002h)
+            if (zoneA.r > 0.001h || zoneB.r > 0.001h)
                 hasFlame = 1.0h;
         }
     }
@@ -620,9 +627,10 @@ half4 MarchAnalyticRay(float3 origin, float3 step3, float enter, float leave, fl
         stride = distStride;
         float3 u = origin + step3 * t + 0.5;
 
-        // Fast coarse 16x16x24 skip check
+        // Fast coarse 16x16x24 skip check (never skips close to the coal bed, preventing hard voxel cuts on bed licks)
         half2 skip = _SkipGridRead.SampleLevel(sampler_linear_clamp, u, 0);
-        if (skip.r <= 1e-4h && skip.g <= 1e-4h)
+        bool nearBedBand = u.y < _GrateLevel + 0.36;
+        if (!nearBedBand && skip.r <= 1e-4h && skip.g <= 1e-4h)
         {
             stride = 3.5;
             stepBefore = -2;
@@ -761,8 +769,7 @@ half4 MarchAnalyticRay(float3 origin, float3 step3, float enter, float leave, fl
         top *= lerp(1.0, 0.45 + 1.1 * puff, _Puff);
         top *= 1.0 + _ArchBend.w * archRoll;
 
-        bool clear = skip.r <= 1e-4h
-                  || ((above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && (above + gapFloor) * _BoxSize.y > 1.8 * _LickHeight);
+        bool clear = (above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && (above + gapFloor) * _BoxSize.y > 1.8 * _LickHeight;
         if (clear)
             stride = max(_SmokeStride, distStride);
         else
@@ -844,7 +851,7 @@ half4 MarchAnalyticRay(float3 origin, float3 step3, float enter, float leave, fl
         above = max(above, 0.0);
         aboveNear = max(aboveNear, 0.0);
 
-        bool overFlames = (skip.r <= 1e-4h || above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && lick <= 0.0h;
+        bool overFlames = (above > 1.5 * top * (0.9 + 0.5 * roots) || overArch) && lick <= 0.0h;
         if (overFlames && flowB.g < 0.005h)
         {
             if (hitSplitNow)
@@ -1123,12 +1130,12 @@ void MarchFireboxVRS4Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThr
             float pred33 = z30 + z03 - z00;
             float res = max(max(abs(z40 - pred40), abs(z04 - pred04)), max(abs(z22 - pred22), abs(z33 - pred33)));
             float thresh = max(0.018 * bMinZ, 0.010);
-            bool extremeJump = (bMaxZ - bMinZ) > max(0.28 * bMinZ, 0.16);
+            bool extremeJump = (bMaxZ - bMinZ) > max(0.16 * bMinZ, 0.08);
             bool crossEnter = (viewStart >= 0.0) && ((bMinZ * rayLen <= viewStart + 0.015) != (bMaxZ * rayLen <= viewStart + 0.015));
 
             bool geomEdge = (res > thresh) || extremeJump || crossEnter;
 
-            if (nearRim)
+            if (nearRim || extremeJump || crossEnter)
             {
                 isEdge = true;
                 InterlockedOr(sSub8EdgeMask[sub8Idx], 1u);
@@ -1175,28 +1182,18 @@ void MarchFireboxVRS4Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThr
     sBlockEdge[tid] = isEdge ? 1u : 0u;
     GroupMemoryBarrierWithGroupSync();
 
-    // Pass A: Depth-aware 2x2 QuadBlend cancels quarter-step QuadJitter noise BEFORE
-    // contrast classification and bilinear interpolation -> zero 4x4 dots, zero false
-    // detail triggers, and zero horizontal step banding!
+    // Pass A: Depth-aware center-weighted cross filter cancels QuadJitter noise without
+    // smearing 2x2 groups of 4x4 blocks into flat 8x8 mosaic squares.
     if (inBounds && !isEdge && raySpan > 0.0)
     {
-        uint tidX = tid ^ 1u;
-        uint tidY = tid ^ 8u;
-        uint tidXY = tid ^ 9u;
         float qNear = 0.12 + 0.25 * raySpan;
-        bool okX = sBlockEdge[tidX] == 0u && sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < qNear;
-        bool okY = sBlockEdge[tidY] == 0u && sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < qNear;
-        bool okXY = okX && okY && sBlockEdge[tidXY] == 0u && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < qNear;
-        if (okXY)
-            col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
-        else if (okX || okY)
-        {
-            half wSum = 1.0h;
-            half4 acc = col;
-            if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
-            if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
-            col = acc / wSum;
-        }
+        half wSum = 4.0h;
+        half4 acc = col * 4.0h;
+        if (gtId.x > 0u) { uint tN = tid - 1u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < qNear) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.x < 7u) { uint tN = tid + 1u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < qNear) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.y > 0u) { uint tN = tid - 8u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < qNear) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.y < 7u) { uint tN = tid + 8u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < qNear) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        col = acc / wSum;
     }
     GroupMemoryBarrierWithGroupSync();
     sBlockCol[tid] = col;
@@ -1439,25 +1436,18 @@ void MarchFireboxVRS2Coarse(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupThr
     sBlockEdge[tid] = isEdge ? 1u : 0u;
     GroupMemoryBarrierWithGroupSync();
 
+    // Depth-aware center-weighted cross filter cancels QuadJitter noise while keeping full
+    // smooth 2x2 gradients (a disjoint 2x2 box average turned every 4x4 pixels into a flat square).
     if (inBounds && !isEdge && raySpan > 0.0)
     {
-        uint tidX = tid ^ 1u;
-        uint tidY = tid ^ 8u;
-        uint tidXY = tid ^ 9u;
         float near = 0.08 + 0.18 * raySpan;
-        bool okX = sBlockEdge[tidX] == 0u && sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
-        bool okY = sBlockEdge[tidY] == 0u && sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
-        bool okXY = okX && okY && sBlockEdge[tidXY] == 0u && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
-        if (okXY)
-            col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
-        else if (okX || okY)
-        {
-            half wSum = 1.0h;
-            half4 acc = col;
-            if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
-            if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
-            col = acc / wSum;
-        }
+        half wSum = 4.0h;
+        half4 acc = col * 4.0h;
+        if (gtId.x > 0u) { uint tN = tid - 1u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.x < 7u) { uint tN = tid + 1u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.y > 0u) { uint tN = tid - 8u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        if (gtId.y < 7u) { uint tN = tid + 8u; if (sBlockEdge[tN] == 0u && sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+        col = acc / wSum;
     }
 
     if (inBounds && qLocal.x < _FireHalfW && qLocal.y < _FireHalfH)
@@ -1526,23 +1516,14 @@ void MarchFireboxVRS4Edge8x8(uint3 groupId : SV_GroupID, uint3 gtId : SV_GroupTh
     {
         if (raySpan > 0.0)
         {
-            uint tidX = tid ^ 1u;
-            uint tidY = tid ^ 8u;
-            uint tidXY = tid ^ 9u;
             float near = 0.12 + 0.25 * raySpan;
-            bool okX = sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
-            bool okY = sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
-            bool okXY = okX && okY && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
-            if (okXY)
-                col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
-            else if (okX || okY)
-            {
-                half wSum = 1.0h;
-                half4 acc = col;
-                if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
-                if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
-                col = acc / wSum;
-            }
+            half wSum = 4.0h;
+            half4 acc = col * 4.0h;
+            if (gtId.x > 0u) { uint tN = tid - 1u; if (sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+            if (gtId.x < 7u) { uint tN = tid + 1u; if (sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+            if (gtId.y > 0u) { uint tN = tid - 8u; if (sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+            if (gtId.y < 7u) { uint tN = tid + 8u; if (sBlockSpan[tN] > 0.0 && abs(sBlockSpan[tN] - raySpan) < near) { acc += sBlockCol[tN]; wSum += 1.0h; } }
+            col = acc / wSum;
         }
         uint2 localPx = px - uint2(_FireTileOriginX, _FireTileOriginY);
         if (localPx.x < _FireRectW && localPx.y < _FireRectH)
@@ -1581,11 +1562,13 @@ void MarchFireboxVRS4DetailBatch(uint3 groupId : SV_GroupID, uint3 gtId : SV_Gro
         uint y0 = basePx.y;
         uint x1 = min(x0 + 1u, _FireScreenW - 1u);
         uint y1 = min(y0 + 1u, _FireScreenH - 1u);
-        float zAvg = 0.25 * (
-            LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y0, 0)).r) +
-            LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y0, 0)).r) +
-            LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y1, 0)).r) +
-            LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y1, 0)).r));
+        // Conservative minimum depth prevents a 2x2 quad straddling a foreground coal lump
+        // and a deep white-hot crevice from punching through the coal lump as bright 2x2 dots.
+        float z00 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y0, 0)).r);
+        float z10 = LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y0, 0)).r);
+        float z01 = LinearEyeZ(_CameraDepthTexture.Load(int3(x0, y1, 0)).r);
+        float z11 = LinearEyeZ(_CameraDepthTexture.Load(int3(x1, y1, 0)).r);
+        float zMin = min(min(z00, z10), min(z01, z11));
 
         float3 origin, step3;
         float rayLen, enter, leaveBox;
@@ -1594,7 +1577,7 @@ void MarchFireboxVRS4DetailBatch(uint3 groupId : SV_GroupID, uint3 gtId : SV_Gro
         float viewStart = FireboxViewStart(origin, step3, _FireHolePlane, _FireHoleAcross, _FireHoleUp, enter);
         if (viewStart >= 0.0)
         {
-            float leave = min(leaveBox, zAvg * rayLen);
+            float leave = min(leaveBox, zMin * rayLen);
             if (leave > viewStart + 1e-5)
             {
                 half4 unusedSplit;
@@ -1613,23 +1596,16 @@ void MarchFireboxVRS4DetailBatch(uint3 groupId : SV_GroupID, uint3 gtId : SV_Gro
     {
         if (raySpan > 0.0)
         {
+            // Center-weighted blend preserves distinct per-2x2-quad flame gradients
+            // instead of averaging all 4 quads into a flat 4x4 mosaic square.
             uint tidX = tid ^ 1u;
             uint tidY = tid ^ 2u;
-            uint tidXY = tid ^ 3u;
             float near = 0.12 + 0.25 * raySpan;
-            bool okX = sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near;
-            bool okY = sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near;
-            bool okXY = okX && okY && sBlockSpan[tidXY] > 0.0 && abs(sBlockSpan[tidXY] - raySpan) < near;
-            if (okXY)
-                col = 0.25h * (col + sBlockCol[tidX] + sBlockCol[tidY] + sBlockCol[tidXY]);
-            else if (okX || okY)
-            {
-                half wSum = 1.0h;
-                half4 acc = col;
-                if (okX) { acc += sBlockCol[tidX]; wSum += 1.0h; }
-                if (okY) { acc += sBlockCol[tidY]; wSum += 1.0h; }
-                col = acc / wSum;
-            }
+            half wSum = 6.0h;
+            half4 acc = col * 6.0h;
+            if (sBlockSpan[tidX] > 0.0 && abs(sBlockSpan[tidX] - raySpan) < near) { acc += sBlockCol[tidX]; wSum += 1.0h; }
+            if (sBlockSpan[tidY] > 0.0 && abs(sBlockSpan[tidY] - raySpan) < near) { acc += sBlockCol[tidY]; wSum += 1.0h; }
+            col = acc / wSum;
         }
         _FireHalfOut[qLocal] = col;
     }

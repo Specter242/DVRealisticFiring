@@ -26,7 +26,8 @@ namespace RealisticFiring.Visuals
             {
                 if (FireboxRegistry.TryGet(car, out var firebox))
                     root.AddComponent<JetsHiss>().Init(firebox, interior);
-            });
+            },
+            s282FittingKey: "jets");
 
 #if !PUBLIC_RELEASE
         internal static Dictionary<string, CabValve.Seat> DevSeats => Valve.DevSeats;

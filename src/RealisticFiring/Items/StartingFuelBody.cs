@@ -180,7 +180,39 @@ namespace RealisticFiring.Items
             if (hull != null) hull.sharedMesh = source;
         }
 
+        private static PhysicMaterial grip;
+
+        /// <summary>
+        /// Dry pine and sheet steel on the cab's boards (#245): they stay put
+        /// as the engine pulls and brakes, sliding only when shoved or tipped.
+        /// The shovel's colliders this copy was made from go with its other
+        /// parts, and an added collider's default material, averaged with the
+        /// floor's, let a crate skate off at the first pull; Maximum makes the
+        /// grip the item's whatever the floor has.
+        /// </summary>
+        internal static PhysicMaterial Grip
+        {
+            get
+            {
+                if (grip != null) return grip;
+                grip = new PhysicMaterial("[RF] starting fuel grip")
+                {
+                    staticFriction = 1.0f, dynamicFriction = 0.8f, bounciness = 0f,
+                    frictionCombine = PhysicMaterialCombine.Maximum,
+                    bounceCombine = PhysicMaterialCombine.Minimum,
+                };
+                return grip;
+            }
+        }
+
         internal static Collider[] AddColliders(GameObject item, StartingFuelKind kind)
+        {
+            var colliders = AddBareColliders(item, kind);
+            foreach (var collider in colliders) collider.sharedMaterial = Grip;
+            return colliders;
+        }
+
+        private static Collider[] AddBareColliders(GameObject item, StartingFuelKind kind)
         {
             var bounds = Bounds(kind);
             if (kind == StartingFuelKind.Wood)

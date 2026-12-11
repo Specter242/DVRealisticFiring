@@ -835,7 +835,12 @@ namespace RealisticFiring.Visuals
         /// valve's quadrant lever or a cover on its hinge does: the game's own
         /// springs it back to its middle when let go (its grab handler resets its
         /// target) or when a scroll ends (<see cref="Patches.HeldLeverScrollPatch"/>
-        /// keeps its target where it is).
+        /// keeps its target where it is). In VR the hand pulls the lever
+        /// against its spring, whose target nothing moves (a stepped lever's
+        /// notches move it; this has none): let go, it sprang back to where it
+        /// was taken hold of, the firing valve shut again at a light-up
+        /// (acepilot11189, Nexus, tracker #246). Held by a VR hand, its target
+        /// follows the lever, so it neither fights the hand nor springs back.
         /// </summary>
         internal sealed class HoldsWhereLeft : MonoBehaviour
         {
@@ -845,20 +850,43 @@ namespace RealisticFiring.Visuals
             private const float PassesEvery = 0.05f;
             private static readonly System.Reflection.FieldInfo Threshold = HarmonyLib.AccessTools.Field(typeof(LeverBase), "diffThreshold");
             private bool thresholdSet;
+            private bool handlerSet;
+            private LeverBase lever;
+            private HingeJoint joint;
+            private HingeJointAngleFix angle;
 
             private void Update()
             {
-                if (!thresholdSet && Threshold != null && GetComponent<LeverBase>() is LeverBase lever)
+                if (lever == null) lever = GetComponent<LeverBase>();
+                if (!thresholdSet && Threshold != null && lever != null)
                 {
                     Threshold.SetValue(lever, PassesEvery);
                     thresholdSet = true;
                 }
+                if (handlerSet)
+                    return;
                 var handler = GetComponent<DV.Interaction.GrabHandlerHingeJoint>();
                 if (handler == null)
                     return;
                 handler.resetTargetPositionOnUngrab = false;
-                if (thresholdSet || Threshold == null)
-                    enabled = false;
+                handlerSet = true;
+            }
+
+            private void FixedUpdate()
+            {
+                // Out of VR the grab handler moves the target with the mouse.
+                if (handlerSet || lever == null || !lever.IsGrabbed())
+                    return;
+                if (joint == null) joint = GetComponent<HingeJoint>();
+                if (angle == null) angle = GetComponent<HingeJointAngleFix>();
+                if (joint == null || angle == null)
+                    return;
+                var at = joint.useLimits ? Mathf.Clamp(angle.Angle, joint.limits.min, joint.limits.max) : angle.Angle;
+                var spring = joint.spring;
+                if (spring.targetPosition == at)
+                    return;
+                spring.targetPosition = at;
+                joint.spring = spring;
             }
         }
 

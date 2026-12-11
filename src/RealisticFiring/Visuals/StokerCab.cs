@@ -257,11 +257,12 @@ namespace RealisticFiring.Visuals
 
             TrackInterior(car, interior);
 
-            // The S282's modeled manifold, on its seat box front (#158), in the cab laid out for two (#159): the
-            // fireman's side. Any other engine's, the one-person S282's on the engineer's side, or the S282's without
-            // its model, built from parts.
-            if (car.carLivery.id == S282ManifoldModel.Livery && S282TwoPersonCab.Applies(car) && S282ManifoldModel.TryLoad(out var model))
-                return AttachModel(car, interior, flow, livery, sourceValve, sourceControl, sourceLabel, model);
+            // The S282's modeled manifold: on the seat box front (#158) in the two-person cab (#159), or on the
+            // stock right backhead shelf in the one-person cab. Any other engine, or an S282 without its model,
+            // falls back to the parts-built manifold.
+            var twoPerson = S282TwoPersonCab.Applies(car);
+            if (car.carLivery.id == S282ManifoldModel.Livery && S282ManifoldModel.TryLoad(twoPerson, out var model))
+                return AttachModel(car, interior, flow, livery, anchor, sourceValve, sourceControl, sourceLabel, model, twoPerson);
 
             // Built inactive, so nothing wakes before it is posed and rewired.
             var root = new GameObject(RootName);
@@ -342,20 +343,30 @@ namespace RealisticFiring.Visuals
         /// along its stem, a plate under each, the gauges on top, and the operating lever and feed pump as before.
         /// </summary>
         private static string AttachModel(TrainCar car, Transform interior, SimulationFlow flow, TrainCarLivery livery,
-            Transform sourceValve, Transform sourceControl, Transform sourceLabel, S282ManifoldModel model)
+            Transform mountAnchor, Transform sourceValve, Transform sourceControl, Transform sourceLabel, S282ManifoldModel model, bool twoPerson)
         {
             var root = new GameObject(RootName);
             root.SetActive(false);
             root.transform.SetParent(interior, false);
             var tracer = root.AddComponent<ManifoldTracer>();
             tracer.Car = car;
-            tracer.TwoPerson = true;
+            tracer.TwoPerson = twoPerson;
             var frame = root.transform;
             frame.localPosition = model.Origin;
             frame.localRotation = model.Turn;
+            // Keep the seating bench's 1P manifold sliders live without disturbing the signed-off 2P seat.
+            var mount = mountAnchor.parent != null ? mountAnchor.parent : mountAnchor;
+#if !PUBLIC_RELEASE
+            if (!twoPerson && DevPlacements.TryGetValue(car.carLivery.id, out var dev))
+            {
+                var baseP = LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerManifold ?? DefaultPlacement;
+                var delta = (dev.OffsetCm - baseP.OffsetCm) / 100f;
+                frame.position += mount.TransformVector(delta);
+                frame.rotation = frame.rotation * Quaternion.Euler(dev.Tilt - baseP.Tilt, dev.Turn - baseP.Turn, 0f);
+            }
+#endif
 
-            var material = interior.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
-                .FirstOrDefault(m => m != null && S282InjectorCab.Named(m.name, "LocoS282A_Interior"));
+            var material = S282CabFittingsModel.ResolveInteriorMaterial(interior);
             var body = new GameObject("model");
             body.transform.SetParent(frame, false);
             var near = model.Mesh(0);
@@ -371,7 +382,11 @@ namespace RealisticFiring.Visuals
                 var farRenderer = lod1.AddComponent<MeshRenderer>();
                 farRenderer.sharedMaterial = material;
                 var group = root.AddComponent<LODGroup>();
-                group.SetLODs(new[] { new LOD(0.25f, new Renderer[] { nearRenderer }), new LOD(0.02f, new Renderer[] { farRenderer }) });
+                group.SetLODs(new[]
+                {
+                    new LOD(twoPerson ? 0.25f : 0.10f, new Renderer[] { nearRenderer }),
+                    new LOD(twoPerson ? 0.02f : 0f, new Renderer[] { farRenderer }),
+                });
                 group.RecalculateBounds();
             }
 
@@ -421,8 +436,19 @@ namespace RealisticFiring.Visuals
             var gauges = gaugeSeats.All(g => g != null)
                 ? StokerGauges.Build(frame, livery.interiorPrefab.transform, car, gaugeSeats.Select(g => S282ManifoldModel.V(g.At)).ToList())
                 : StokerGauges.Build(frame, livery.interiorPrefab.transform, car);
+            Vector3? leverAboveOverride = null;
+            if (!twoPerson)
+            {
+                var p1 = PlacementFor(car);
+                var facing1 = mount.rotation * Quaternion.Euler(p1.Tilt, p1.Turn, 0f);
+                var into1 = facing1 * Vector3.forward;
+                var up1 = Vector3.ProjectOnPlane(car.transform.up, into1);
+                var rot1 = Quaternion.LookRotation(into1, up1.sqrMagnitude > 1e-6f ? up1 : facing1 * Vector3.up);
+                var pos1 = mount.TransformPoint(p1.OffsetCm / 100f);
+                leverAboveOverride = pos1 + rot1 * LeverAbove + car.transform.TransformVector(LeverMoveFor(car));
+            }
             var lever = flow.TryGetPort(StokerJetControls.Reverse.PortId, out var leverPort)
-                ? PlaceLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel)
+                ? PlaceLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel, leverAboveOverride)
                 : null;
             var feedPump = FeedPumpCab.BuildInManifold(car, flow, frame, livery.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, plateFacing,
                 plateDepth: model.PlateFront);
@@ -556,10 +582,10 @@ namespace RealisticFiring.Visuals
         // The operating lever on the floor: the S282's cylinder cock lever with
         // three named notches, working the lever's port. Returns where it
         // went, for the log, or null.
-        internal static string PlaceLever(Transform cabPrefab, Transform frame, Port port, TrainCar car, Transform sourceControl, Transform sourceLabel)
+        internal static string PlaceLever(Transform cabPrefab, Transform frame, Port port, TrainCar car, Transform sourceControl, Transform sourceLabel, Vector3? aboveOverride = null)
         {
             var move = LeverMoveFor(car);
-            var above = frame.TransformPoint(LeverAbove) + car.transform.TransformVector(move);
+            var above = aboveOverride ?? (frame.TransformPoint(LeverAbove) + car.transform.TransformVector(move));
             var qj = car.carLivery.id == QjStokerCab.Livery;
             Vector3 floor;
             var onFloor = qj;

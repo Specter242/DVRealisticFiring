@@ -136,6 +136,14 @@ namespace RealisticFiring.Visuals
                 var highlights = new Dictionary<Transform, List<Renderer>> {
                     [water] = new List<Renderer>(), [steam] = new List<Renderer>()
                 };
+                if (S282CabFittingsModel.TryGet("injectorShelfCutout", out var shelfCutout))
+                {
+                    var cutoutFrame = new GameObject("injector shelf cutout").transform;
+                    cutoutFrame.SetParent(root.transform, false);
+                    cutoutFrame.localPosition = new Vector3(shelfCutout.Seat[0], shelfCutout.Seat[1], shelfCutout.Seat[2]);
+                    cutoutFrame.localRotation = Quaternion.Euler(0f, shelfCutout.Seat[3], 0f);
+                    shelfCutout.AttachMeshes(cutoutFrame.gameObject, cutoutFrame, interior, "injectorShelfCutout");
+                }
                 foreach (var p in data.Meshes)
                 {
                     var parent = p.Role == "water" ? water : p.Role == "steam" ? handle

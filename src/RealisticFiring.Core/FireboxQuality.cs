@@ -6,7 +6,6 @@ namespace RealisticFiring.Core
     public enum FireboxQuality
     {
         High,
-        Medium,
         Low,
     }
 
@@ -24,7 +23,6 @@ namespace RealisticFiring.Core
 
         public static FireboxDetail For(FireboxQuality quality) =>
             quality == FireboxQuality.Low ? new FireboxDetail(4, 0.1f)
-            : quality == FireboxQuality.Medium ? new FireboxDetail(2, 0.05f)
             : new FireboxDetail(1, 0f);
     }
 
@@ -52,10 +50,10 @@ namespace RealisticFiring.Core
 
         /// <summary>
         /// High preserves the original open-door, in-box, and shut-door
-        /// budgets. Medium and Low halve and quarter the open fire's
-        /// samples, including short rays. Shut doors keep their existing
-        /// small budget so the fire seen through their holes stays intact.
-        /// The final two arguments retain development test-bed tuning.
+        /// budgets. Low quarters the open fire's samples, including short rays.
+        /// Shut doors keep their existing small budget so the fire seen through
+        /// their holes stays intact. The final two arguments retain development
+        /// test-bed tuning.
         /// </summary>
         /// <para>
         /// <paramref name="pixelLoad"/> is the pixels drawn over
@@ -67,15 +65,9 @@ namespace RealisticFiring.Core
         /// </para>
         /// <para>
         /// With <paramref name="halfResolution"/> the fire is marched over a
-        /// quarter as many pixels (the adapter's FireboxOffscreen, at Medium
-        /// and Low), and takes its samples twice as close along the ray, up
-        /// to the shader's limit: fewer pixels share out the dither's
-        /// pattern, which showed as a weave through the flames at High's
-        /// own spacing (the council, round 7). So Medium at half resolution
-        /// has High's full-resolution samples and Low has Medium's, cheaper
-        /// than their thinner samples at full resolution were. Where they
-        /// cannot draw so (VR, forward rendering), they thin their samples
-        /// as before.
+        /// quarter as many pixels (the adapter's FireboxOffscreen fallback at
+        /// Low when compute shaders are unavailable), and takes its samples
+        /// twice as close along the ray, up to the shader's limit.
         /// </para>
         public static FireboxSampling For(FireboxQuality quality, bool doorClosed, bool cameraInside,
             float highSteps = 128f, float highStepLength = 0.02f, float pixelLoad = 1f, bool halfResolution = false)
@@ -83,7 +75,7 @@ namespace RealisticFiring.Core
             if (doorClosed)
                 return new FireboxSampling(24f, Math.Max(highStepLength, 0.06f));
 
-            var divisor = quality == FireboxQuality.Medium ? 2f : quality == FireboxQuality.Low ? 4f : 1f;
+            var divisor = quality == FireboxQuality.Low ? 4f : 1f;
             if (halfResolution)
                 divisor /= 2f;
             if (pixelLoad > 1f && !float.IsInfinity(pixelLoad))

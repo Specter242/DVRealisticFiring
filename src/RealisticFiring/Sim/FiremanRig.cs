@@ -79,6 +79,9 @@ namespace RealisticFiring.Sim
         private readonly FiremanHand door;
         private readonly FiremanHand injector;
         private readonly FiremanHand injectorSteam;
+        private readonly FiremanHand secondInjector;
+        private readonly FiremanHand secondInjectorSteam;
+        private bool secondOn;
         private readonly FiremanHand pump;
         private readonly FiremanHand blower;
         private readonly FiremanHand damper;
@@ -139,6 +142,13 @@ namespace RealisticFiring.Sim
             // Its own steam valve, where it has one: the feed hand then works its water valve.
             var steamValve = rig != null && rig.Circuits.Count > 0 ? rig.Circuits[0].SteamValve : null;
             injectorSteam = steamValve != null ? new FiremanHand("injector steam", Control(steamValve), DoorPace) : null;
+            // The other side's, on an engine with two: his backup when the first,
+            // wide open, cannot hold the glass (tracker #244).
+            secondInjector = rig != null && rig.Circuits.Count > 1
+                ? new FiremanHand("second injector", Control(rig.Circuits[1].Feed), LeverPace)
+                : null;
+            var secondSteamValve = rig != null && rig.Circuits.Count > 1 ? rig.Circuits[1].SteamValve : null;
+            secondInjectorSteam = secondSteamValve != null ? new FiremanHand("second injector steam", Control(secondSteamValve), DoorPace) : null;
             // The valve port is there with the pump built, bought or not (an upgrade's), so his hand is ready once it is.
             pump = rig != null && rig.PumpValvePort != null ? new FiremanHand("feed pump", Control(rig.PumpValvePort), ValvePace) : null;
             blowdown = new FiremanHand("blowdown", Control(boiler.blowdownControl), LeverPace);
@@ -223,7 +233,7 @@ namespace RealisticFiring.Sim
         }
 
         private IEnumerable<FiremanHand> AllHands =>
-            new[] { door, injector, injectorSteam, pump, blower, damper, blowdown, glassBlow, firingValve, atomizer, heater, stokerThrottle, stokerLever }
+            new[] { door, injector, injectorSteam, secondInjector, secondInjectorSteam, pump, blower, damper, blowdown, glassBlow, firingValve, atomizer, heater, stokerThrottle, stokerLever }
                 .Concat(stokerJets ?? new FiremanHand[0])
                 .Where(h => h != null);
 
@@ -395,6 +405,18 @@ namespace RealisticFiring.Sim
                 rig.OpenTenderValve(0);
             injector.Work(actions.Injector, clock);
             injectorSteam?.Work(actions.InjectorSteam, clock);
+            // The second only while he has it on, and to shut it after: one the
+            // player opens is the player's.
+            if (secondInjector != null && (actions.SecondInjector > 0f || actions.SecondInjectorSteam > 0f || secondOn))
+            {
+                if (actions.SecondInjector > 0f && InjectorRig.TryGet(boiler, out var both))
+                    both.OpenTenderValve(1);
+                secondInjector.Work(actions.SecondInjector, clock);
+                secondInjectorSteam?.Work(actions.SecondInjectorSteam, clock);
+                secondOn = actions.SecondInjector > 0f || actions.SecondInjectorSteam > 0f
+                    || secondInjector.Port != null && secondInjector.Port.Value > InjectorSpec.OpenThreshold
+                    || secondInjectorSteam?.Port != null && secondInjectorSteam.Port.Value > 0f;
+            }
             pump?.Work(actions.Pump, clock);
             blower.Work(actions.Blower, clock);
             damper.Work(actions.Damper, clock);
@@ -498,6 +520,7 @@ namespace RealisticFiring.Sim
             var standing = Mathf.Abs(Car.GetForwardSpeed()) < StandingSpeed;
 
             var jet = rig != null && rig.Circuits.Count > 0 ? rig.Circuits[0].Injector : null;
+            var secondJet = secondInjector != null && secondInjector.Port != null && rig != null && rig.Circuits.Count > 1 ? rig.Circuits[1].Injector : null;
             var injectorState = jet != null ? jet.State
                 : injector.Port != null && injector.Port.Value > InjectorSpec.OpenThreshold ? InjectorState.Working : InjectorState.Off;
             var stokerModel = stoker != null && stoker.ThrottlePort != null ? stoker.Model : null;
@@ -535,6 +558,11 @@ namespace RealisticFiring.Sim
                 InjectorLever = injector.Port != null ? injector.Port.Value : 0f,
                 InjectorSteamValve = injectorSteam != null && injectorSteam.Port != null,
                 InjectorSteam = injectorSteam != null && injectorSteam.Port != null ? injectorSteam.Port.Value : 0f,
+                HasSecondInjector = secondJet != null,
+                SecondInjector = secondJet != null ? secondJet.State : InjectorState.Off,
+                SecondInjectorLever = secondJet != null ? secondInjector.Port.Value : 0f,
+                SecondInjectorSteamValve = secondJet != null && secondInjectorSteam != null && secondInjectorSteam.Port != null,
+                SecondInjectorSteam = secondJet != null && secondInjectorSteam != null && secondInjectorSteam.Port != null ? secondInjectorSteam.Port.Value : 0f,
                 InjectorCrack = jet != null ? jet.Spec.CrackOpening : 0.2f,
                 InjectorStartPressure = jet != null ? jet.Spec.StartPressure : InjectorSpec.DefaultStartPressure,
                 InjectorFullFeed = jet != null ? jet.FullDelivery(pressure) : 4f,

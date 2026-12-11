@@ -110,6 +110,51 @@ namespace RealisticFiring.Visuals
 
             // Upright on the side wall by the reverser, facing into the cab.
             var frame = root.transform;
+#if !PUBLIC_RELEASE
+            var devBoosterOverride = DevCarSeats.ContainsKey(car.carLivery.id);
+#else
+            const bool devBoosterOverride = false;
+#endif
+            if (!devBoosterOverride && car.carLivery.id == S282CabFittingsModel.Livery
+                && S282CabFittingsModel.TryGet("booster", out var fitting) && fitting.Wheel != null && fitting.Latch != null && fitting.Gauge != null)
+            {
+                var cab = CabFrame.Of(car);
+                frame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
+                fitting.AttachMeshes(root, frame, interior, "booster");
+
+                var modeledLatch = PlaceLatch(sourceLatch, frame, latchPort, booster, S282ManifoldModel.V(fitting.Latch.At));
+                var wheelSeat = new GameObject("wheel seat").transform;
+                wheelSeat.SetParent(frame, false);
+                wheelSeat.localPosition = S282ManifoldModel.V(fitting.Wheel.At);
+                wheelSeat.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(fitting.Wheel.Axis));
+                var modeledIdle = StokerCab.PlaceWheel(sourceValve, wheelSeat, Vector3.zero, BoosterFit.Idle, idlePort, fitting.Wheel.Scale);
+                modeledIdle.GetComponent<HoverName>().Source = () => $"{BoosterFit.Idle.Label}: " + (idlePort.Value > 0.5f
+                    ? $"Idling (latch locked out; warm {booster.Model.Warmth:P0})"
+                    : $"Running (warm {booster.Model.Warmth:P0})");
+
+                var modeledLabels = 0;
+                if (sourceLabel != null && fitting.Plates != null)
+                {
+                    foreach (var p in fitting.Plates)
+                    {
+                        var pf = new GameObject("plate seat " + p.Text).transform;
+                        pf.SetParent(frame, false);
+                        pf.localPosition = S282ManifoldModel.V(p.At);
+                        pf.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(p.Facing));
+                        if (StokerCab.PlaceLabel(sourceControl, sourceLabel, pf, frame, pf.localPosition, p.Text, p.Scale))
+                            modeledLabels++;
+                    }
+                }
+
+                var modeledGauge = StokerGauges.BuildOne(frame, cabPrefab, S282ManifoldModel.V(fitting.Gauge.At), "BOOSTER\nbar", 25f, 5f, () => booster.Flow.InletPressure);
+                root.SetActive(true);
+                modeledGauge.WriteScales();
+                BoosterSounds.Attach(car, booster, frame);
+                var modeledLocal = car.transform.InverseTransformPoint(frame.position);
+                return $"booster controls (modeled wall stand) at ({modeledLocal.x:F2}, {modeledLocal.y:F2}, {modeledLocal.z:F2}) m in the car frame, " +
+                       $"latch {(modeledLatch != null ? "placed" : "missing")}, {modeledLabels} labels, {modeledGauge.Count} gauge";
+            }
+
             float side;
             string where;
             if (pinned is Vector3 at)
@@ -278,14 +323,14 @@ namespace RealisticFiring.Visuals
         }
 
         // The latch: the S282's sander lever with two notches, Down and Up.
-        private static Transform PlaceLatch(Transform source, Transform frame, Port port, RealisticBooster booster)
+        private static Transform PlaceLatch(Transform source, Transform frame, Port port, RealisticBooster booster, Vector3? at = null)
         {
             var holder = Object.Instantiate(source.gameObject, frame, false).transform;
             CopiedMaterials.Own(holder.gameObject);
             holder.name = BoosterFit.Latch.Id;
             var control = holder.Find(SourceLatchControl);
             holder.rotation = frame.rotation * LatchOnWall * Quaternion.Inverse(control.localRotation);
-            holder.position += frame.TransformPoint(LatchAt) - control.position;
+            holder.position += frame.TransformPoint(at ?? LatchAt) - control.position;
 
             foreach (var input in control.GetComponents<MonoBehaviour>()
                          .Where(c => StokerCab.InputComponents.Contains(c.GetType().Name) || c.GetType().Name == "PercentageControlNames")

@@ -11,8 +11,8 @@ namespace RealisticFiring.Visuals
         internal static float UsePortal = 1f;
         internal static float UseAdaptive = 1f;
         internal static float UseVrs4 = 1f;           // 1 = auto (VRS4 at >=1080p), 2 = force VRS4, 0 = force VRS2
-        internal static float ContrastThresh = 0.105f; // Perceptual Reinhard [0,1] contrast threshold for 2x2 flame edges
-        internal static float BehindThresh = 0.03f;    // Perceptual behind-silhouette diff threshold for 1x1 depth edges
+        internal static float ContrastThresh = 0.055f; // Perceptual Reinhard [0,1] contrast threshold for 2x2 flame edges
+        internal static float BehindThresh = 0.015f;   // Perceptual behind-silhouette diff threshold for 1x1 depth edges
         internal static float AdaptiveStepScale = 1.35f; // >1440p coarse step multiplier (covered by 2x2 QuadBlend + EdgeMean)
 
         private const int BedW = 64;

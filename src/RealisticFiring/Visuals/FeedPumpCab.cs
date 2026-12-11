@@ -248,8 +248,54 @@ namespace RealisticFiring.Visuals
             var frame = new GameObject("frame").transform;
             frame.SetParent(root.transform, false);
             var cab = CabFrame.Of(car);
-            frame.SetPositionAndRotation(cab.TransformPoint(spot.ValveInCar.Value), Quaternion.LookRotation(cab.forward, cab.up));
             var toFloor = onSeatBox && !SeatBoxPanelBuilt(interior);
+
+#if !PUBLIC_RELEASE
+            var devPumpOverride = DevSpots.ContainsKey(id);
+#else
+            const bool devPumpOverride = false;
+#endif
+            var fittingKey = onSeatBox ? (toFloor ? "feedPumpTwoPersonFloor" : "feedPumpTwoPerson") : "feedPumpOnePerson";
+            if (!devPumpOverride && id == S282CabFittingsModel.Livery
+                && S282CabFittingsModel.TryGet(fittingKey, out var fitting) && fitting.Wheel != null && fitting.Gauge != null
+                && flow.TryGetPort(FeedwaterFit.Valve.PortId, out var pumpPort))
+            {
+                frame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
+                fitting.AttachMeshes(root, frame, interior, fittingKey);
+
+                var wheelSeat = new GameObject("wheel seat").transform;
+                wheelSeat.SetParent(frame, false);
+                wheelSeat.localPosition = S282ManifoldModel.V(fitting.Wheel.At);
+                wheelSeat.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(fitting.Wheel.Axis));
+                var control = StokerCab.PlaceWheel(sourceValve, wheelSeat, Vector3.zero, FeedwaterFit.Valve, pumpPort, fitting.Wheel.Scale);
+                control.GetComponent<HoverName>().Source = () => Hover(rig);
+
+                if (sourceLabel != null && fitting.Plate != null)
+                {
+                    var plateFrame = new GameObject("plate seat").transform;
+                    plateFrame.SetParent(frame, false);
+                    plateFrame.localPosition = S282ManifoldModel.V(fitting.Plate.At);
+                    plateFrame.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(fitting.Plate.Facing));
+                    StokerCab.PlaceLabel(sourceControl, sourceLabel, plateFrame, frame, plateFrame.localPosition,
+                        string.IsNullOrEmpty(fitting.Plate.Text) ? "FEED PUMP" : fitting.Plate.Text, fitting.Plate.Scale);
+                }
+
+                var open = fit.Type == FeedHeaterType.Open;
+                var gauge = StokerGauges.BuildOne(frame, source.interiorPrefab.transform, S282ManifoldModel.V(fitting.Gauge.At),
+                    open ? "FEED PUMP\nbar" : "FEEDWATER\nbar", open ? 5f : 30f, open ? 1f : 5f, () => rig.PumpFlow.Gauge);
+                FeedPumpSounds.Attach(car, rig, fit.Type, frame);
+
+                if (onSeatBox)
+                    new GameObject(SeatBoxMark).transform.SetParent(root.transform, false);
+                if (toFloor)
+                    new GameObject(FloorMark).transform.SetParent(root.transform, false);
+                root.SetActive(true);
+                gauge.WriteScales();
+                var orig = fitting.Origin;
+                return $"{rig.PumpName} feed pump (modeled stand '{fittingKey}') at ({orig.x:F2}, {orig.y:F2}, {orig.z:F2}) m in the car frame";
+            }
+
+            frame.SetPositionAndRotation(cab.TransformPoint(spot.ValveInCar.Value), Quaternion.LookRotation(cab.forward, cab.up));
             var plateDepth = onSeatBox && !toFloor ? SeatBoxPlateDepth(interior, frame) : null;
             var cabMaterial = toFloor ? interior.Find(S282OilCab.InteriorMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial : null;
             var built = BuildInManifold(car, flow, frame, source.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, null, spot,

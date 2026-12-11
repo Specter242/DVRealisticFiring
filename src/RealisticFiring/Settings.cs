@@ -23,11 +23,24 @@ namespace RealisticFiring
             "stock visuals. Applies immediately.")]
         public bool ShowZonedCoalBed = true;
 
+        [XmlIgnore]
         [Draw("Firebox quality", DrawType.ToggleGroup, Tooltip =
-            "High: full detail. Medium: flames at half resolution, half the coal lumps, 20\n" +
-            "surface updates/s; much cheaper leaning into the firebox. Low: fewer flame\n" +
-            "samples too, a quarter of the lumps, 10 updates/s. Firelight stays the same.")]
+            "High: full detail. Low: fewer flame samples, a quarter of the coal lumps, and\n" +
+            "10 surface updates/s for VR or older GPUs. Firelight stays the same.")]
         public Core.FireboxQuality FireboxQuality = Core.FireboxQuality.High;
+
+        // Legacy Settings.xml files may still hold "Medium" from before the
+        // setting was simplified to High / Low; map it to Low without failing
+        // XmlSerializer.
+        [XmlElement("FireboxQuality")]
+        public string FireboxQualityValue
+        {
+            get => FireboxQuality.ToString();
+            set => FireboxQuality = string.Equals(value, "Low", System.StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(value, "Medium", System.StringComparison.OrdinalIgnoreCase)
+                ? Core.FireboxQuality.Low
+                : Core.FireboxQuality.High;
+        }
 
         [Draw("Ashpan glow, ×", DrawType.Slider, Min = 0, Max = 3, Precision = 1, Tooltip =
             "Light from the ashpan beneath the engine: bright over clean grates, dimmed by\n" +

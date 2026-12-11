@@ -10,7 +10,7 @@ namespace RealisticFiring
     internal sealed class SettingsMenu
     {
         internal static readonly string[] Pages = { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" };
-        private static readonly string[] Quality = { "High", "Medium", "Low" };
+        private static readonly string[] Quality = { "High", "Low" };
         private static readonly string[] UpgradeScopeChoices = { "Fleet-wide", "Per locomotive" };
         private static readonly string[] UpgradeChoices = { "Buy in career", "Always fitted", "Never fitted" };
         private static readonly string[] SmokeChoices = { "High", "Medium", "Low", "Auto" };
@@ -100,7 +100,7 @@ namespace RealisticFiring
             s.ShowZonedCoalBed = Toggle("Detailed firebox", s.ShowZonedCoalBed,
                 "Coal heaps, flames, smoke, and firelight. Turn off to use the stock visuals. Applies immediately.");
             s.FireboxQuality = Choice("Firebox quality", s.FireboxQuality, Quality,
-                "High: full detail. Medium: flames at half resolution, half the coal lumps, 20 surface updates/s; much cheaper leaning into the firebox. Low: fewer flame samples too, a quarter of the lumps, 10 updates/s. Firelight stays the same.");
+                "High: full detail. Low: fewer flame samples, a quarter of the coal lumps, and 10 surface updates/s for VR or older GPUs. Firelight stays the same.");
             s.AshpanGlow = Slider("Ashpan glow", s.AshpanGlow, 0f, 3f, 1, "×",
                 "Light beneath the engine, dimmed by ash. 0 turns it off.");
             s.NearbyCabs = (int)Slider("Cabs loaded nearby", Mathf.Clamp(s.NearbyCabs, 0, Settings.MaxNearbyCabs), 0f, Settings.MaxNearbyCabs, 0, "",

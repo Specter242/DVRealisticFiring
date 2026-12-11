@@ -270,6 +270,7 @@ namespace RealisticFiring.AdapterCheck
             CheckOilBurner(gameParams);
             TenderSandChecks.Run(Check);
             S282OilTenderChecks.Run(Check);
+            S282CabFittingsChecks.Run(Check);
             LiveConversionChecks.Run(Check);
             StartingSupplyChecks.Run(Check);
             ThrowAimChecks.Run(Check);
@@ -327,6 +328,9 @@ namespace RealisticFiring.AdapterCheck
             GuestReadoutChecks.Run(gameParams, Check);
             GuestOilChecks.Run(gameParams, Check);
             GuestFiremanChecks.Run(gameParams, Check);
+#if DVMP
+            DvMpChecks.Run(Check);
+#endif
             CheckNewDefaults();
             CheckOilIgnitionBinding();
             CheckFireboxQualitySettings();
@@ -4662,6 +4666,12 @@ namespace RealisticFiring.AdapterCheck
                         }
                     }
                 }
+            using (var reader = new StringReader("<Settings><FireboxQuality>Medium</FireboxQuality></Settings>"))
+            {
+                var migrated = (Settings)serializer.Deserialize(reader);
+                Check(migrated.FireboxQuality == FireboxQuality.Low,
+                    "legacy Medium firebox preset migrates cleanly to Low");
+            }
             Check(retained, "all firebox and chimney quality combinations survive settings saves independently of the visual-off switch");
         }
 

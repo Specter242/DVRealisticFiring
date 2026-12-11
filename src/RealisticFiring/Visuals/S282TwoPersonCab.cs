@@ -132,7 +132,17 @@ namespace RealisticFiring.Visuals
                 if (move.Paths[0] == PressureGauge)
                     notes.Add(S282GaugePlumbing.Fit(car, interior, root, stockPivot, interior.InverseTransformPoint(to), move.Turn));
                 else if (move.Paths[0] == TemperatureGauge)
+                {
                     notes.Add(Stem(car, root.transform, parts[0]));
+                    if (S282CabFittingsModel.TryGet("tempGaugeCap", out var capModel))
+                    {
+                        var capFrame = new GameObject("temperature gauge capillary").transform;
+                        capFrame.SetParent(root.transform, false);
+                        capFrame.localPosition = new Vector3(capModel.Seat[0], capModel.Seat[1], capModel.Seat[2]);
+                        capFrame.localRotation = Quaternion.Euler(0f, capModel.Seat[3], 0f);
+                        capModel.AttachMeshes(capFrame.gameObject, capFrame, interior, "tempGaugeCap");
+                    }
+                }
             }
             foreach (var (path, by) in Plates)
             {

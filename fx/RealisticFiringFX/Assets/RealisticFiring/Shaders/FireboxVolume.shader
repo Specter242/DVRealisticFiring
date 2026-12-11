@@ -990,7 +990,7 @@ Shader "RealisticFiring/FireboxVolume"
 
 
 
-                    half puff = tex3Dlod(_Noise, float4(leaned.x * 1.7 + 0.31, _PuffClock, leaned.y * 3.4 + 0.53, 0)).b;
+                    half puff = tex3Dlod(_Noise, float4(leaned.x * 1.7 + 0.31, _PuffClock + leaned.x * 0.43 + leaned.y * 0.67, leaned.y * 3.4 + 0.53, 0)).g;
 
 
 

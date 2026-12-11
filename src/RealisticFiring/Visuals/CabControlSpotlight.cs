@@ -194,8 +194,8 @@ namespace RealisticFiring.Visuals
             var root = interior.Find(BoosterCab.Root);
             if (root == null)
                 return;
-            var latch = root.Find(BoosterFit.Latch.Id);
-            var idle = root.Find(BoosterFit.Idle.Id);
+            var latch = FindChild(root, BoosterFit.Latch.Id);
+            var idle = FindChild(root, BoosterFit.Idle.Id);
             if (latch != null)
                 results.Add(new Marker { Label = "BOOSTER LATCH", Detail = "cut booster in (full forward)", Target = latch });
             if (idle != null)
@@ -209,12 +209,12 @@ namespace RealisticFiring.Visuals
             var root = interior.Find(StokerCab.RootName);
             if (root == null)
                 return;
-            var engine = root.Find(StokerJetControls.Engine.Id);
+            var engine = FindChild(root, StokerJetControls.Engine.Id);
             if (engine == null)
-                engine = root.Find("stoker engine valve");
-            var master = root.Find(StokerJetControls.Master.Id);
-            var lever = root.Find(StokerJetControls.Reverse.Id);
-            var pump = root.Find(FeedwaterFit.Valve.Id);
+                engine = FindChild(root, "stoker engine valve");
+            var master = FindChild(root, StokerJetControls.Master.Id);
+            var lever = FindChild(root, StokerJetControls.Reverse.Id);
+            var pump = FindChild(root, FeedwaterFit.Valve.Id);
 
             if (engine != null)
                 results.Add(new Marker { Label = "STOKER", Detail = "stoker engine throttle", Target = engine });

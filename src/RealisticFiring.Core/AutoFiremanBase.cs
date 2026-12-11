@@ -246,6 +246,7 @@ namespace RealisticFiring.Core
         private float pumpLever = float.NaN;
         private float pumpPerWork = float.NaN;
         private bool onPump;
+        private bool backupFeeding;
         private float pumpRest;
         private float sinceGlance;
         private float fillSteam;
@@ -692,9 +693,9 @@ namespace RealisticFiring.Core
             // least and the glass still high does it go off.
             feedingFor += dt;
             var stray = 3f * GlassBand;
-            var least = onPump ? PumpLeast
-                : r.InjectorLeast > 0f ? Math.Min(1f, r.InjectorLeast + LeastMargin)
+            var injectorLeast = r.InjectorLeast > 0f ? Math.Min(1f, r.InjectorLeast + LeastMargin)
                 : InjectorSpec.OpenThreshold + 0.02f;
+            var least = onPump ? PumpLeast : injectorLeast;
             var turnedDown = onPump
                 ? float.IsNaN(pumpLever) || pumpLever <= least + 0.01f
                 : r.Injector != InjectorState.Working || float.IsNaN(feedLever) || feedLever <= least + 0.01f;
@@ -722,6 +723,18 @@ namespace RealisticFiring.Core
             if (r.Injector == InjectorState.Broken)
                 brokenRest = BrokenRest;
             var canFeed = feeding && r.TenderWater > 0f;
+            // His first feed wide open and the glass still going well under his
+            // goal, he puts on another, wide open, until the glass is back: on
+            // the pump the injector, on the injector the engine's second one.
+            // With the first alone, a long hard climb took the water down to
+            // the crown sheet (tracker #244).
+            var firstFull = onPump ? pumpLever >= 1f - 1e-3f : r.Injector == InjectorState.Working && feedLever >= 1f - 1e-3f;
+            var backupBelow = Math.Max(GlassLeast - down, goal - stray);
+            var hasBackup = onPump || r.HasSecondInjector;
+            if (!hasBackup || !canFeed || seenGlass > Math.Max(backupBelow + GlassBand, goal))
+                backupFeeding = false;
+            else if (firstFull && seenGlass < backupBelow && glassTrend <= 0f)
+                backupFeeding = true;
             if (onPump)
             {
                 actions.Injector = 0f;
@@ -825,6 +838,13 @@ namespace RealisticFiring.Core
                 }
             }
 
+            if (onPump)
+                (actions.Injector, actions.InjectorSteam) = Backup(backupFeeding && brokenRest <= 0f, r, r.Injector, r.InjectorLever,
+                    r.InjectorSteamValve, r.InjectorSteam, injectorLeast);
+            if (r.HasSecondInjector)
+                (actions.SecondInjector, actions.SecondInjectorSteam) = Backup(!onPump && backupFeeding, r, r.SecondInjector, r.SecondInjectorLever,
+                    r.SecondInjectorSteamValve, r.SecondInjectorSteam, injectorLeast);
+
             // Blowdown in bursts while the solids are high and the glass has water to spare.
             if (r.Solids >= BlowdownFrom)
                 blowingDown = true;
@@ -923,6 +943,9 @@ namespace RealisticFiring.Core
                 lever += GlanceShare * (wantTrend - glassTrend) * glassMass / full;
             }
             lever = Clamp(lever, least, 1f);
+            // With a backup feed on, his first stays wide open under it.
+            if (backupFeeding)
+                lever = 1f;
 
             // Charge only the optional water he still intends to store, and
             // no more than his chosen feed can supply beyond replacing steam.
@@ -935,6 +958,47 @@ namespace RealisticFiring.Core
             if (Math.Abs(glassTrend) < SteadyTrend && HeardWork > LearnFromWork && lever > least && lever < 1f)
                 perWork += (lever / HeardWork - perWork) * Math.Min(1f, dt / LearnTime);
             return lever;
+        }
+
+        /// <summary>
+        /// A backup injector, as he works his own but wide open once it sings:
+        /// water then steam to start, steam then water to stop.
+        /// </summary>
+        private static (float Water, float Steam) Backup(bool on, FiremanReadings r, InjectorState state, float lever,
+            bool steamValve, float steam, float least)
+        {
+            on &= r.TenderWater > 0f;
+            if (steamValve)
+            {
+                var start = Math.Max(least, StartWater);
+                switch (state)
+                {
+                    case InjectorState.Off:
+                    case InjectorState.NoWater when r.TenderWater > 0f:
+                        var go = on && r.Pressure >= r.InjectorStartPressure;
+                        return (go ? start : 0f, go && lever > InjectorSpec.OpenThreshold + 0.05f ? InjectorSpec.SteamPrime : 0f);
+                    case InjectorState.Priming:
+                    case InjectorState.Hot:
+                        return on ? (start, InjectorSpec.SteamPrime) : (0f, 0f);
+                    case InjectorState.Working:
+                        return on ? (1f, 1f) : (0f, 0f);
+                    default:
+                        return (steam < InjectorSpec.SteamPrimeFrom ? 0f : lever, 0f);
+                }
+            }
+            var crack = 0.5f * r.InjectorCrack;
+            switch (state)
+            {
+                case InjectorState.Off:
+                    return (on && r.Pressure >= r.InjectorStartPressure ? crack : 0f, 0f);
+                case InjectorState.Priming:
+                case InjectorState.Hot:
+                    return (on ? crack : 0f, 0f);
+                case InjectorState.Working:
+                    return (on ? 1f : 0f, 0f);
+                default:
+                    return (0f, 0f);
+            }
         }
 
         /// <summary>What every fireman says: the water, and the tender.</summary>

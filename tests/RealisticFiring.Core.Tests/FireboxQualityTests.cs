@@ -6,7 +6,6 @@ public class FireboxQualityTests
 {
     [Theory]
     [InlineData(FireboxQuality.High, 1, 0f)]
-    [InlineData(FireboxQuality.Medium, 2, 0.05f)]
     [InlineData(FireboxQuality.Low, 4, 0.1f)]
     [InlineData((FireboxQuality)999, 1, 0f)]
     public void QualityAlsoBoundsCoalGeometryAndSurfaceUploads(FireboxQuality quality, int stride, float interval)
@@ -34,13 +33,9 @@ public class FireboxQualityTests
     public void LowerDetailReducesBothLongAndShortRaySampling(bool inside)
     {
         var high = FireboxSampling.For(FireboxQuality.High, false, inside);
-        var medium = FireboxSampling.For(FireboxQuality.Medium, false, inside);
         var low = FireboxSampling.For(FireboxQuality.Low, false, inside);
-        Assert.Equal(high.MaxSteps / 2f, medium.MaxSteps);
         Assert.Equal(high.MaxSteps / 4f, low.MaxSteps);
-        Assert.Equal(high.StepLength * 2f, medium.StepLength);
         Assert.Equal(high.StepLength * 4f, low.StepLength);
-        Assert.Equal(high.MaxSteps * high.StepLength, medium.MaxSteps * medium.StepLength);
         Assert.Equal(high.MaxSteps * high.StepLength, low.MaxSteps * low.StepLength);
     }
 
@@ -68,18 +63,14 @@ public class FireboxQualityTests
     public void AtHalfResolutionEachQualityTakesItsSamplesTwiceAsCloseWithinTheShadersLimit(bool inside)
     {
         var high = FireboxSampling.For(FireboxQuality.High, false, inside, halfResolution: true);
-        var medium = FireboxSampling.For(FireboxQuality.Medium, false, inside, halfResolution: true);
         var low = FireboxSampling.For(FireboxQuality.Low, false, inside, halfResolution: true);
         var plain = FireboxSampling.For(FireboxQuality.High, false, inside);
-        var plainMedium = FireboxSampling.For(FireboxQuality.Medium, false, inside);
 
         Assert.Equal(plain.StepLength / 2f, high.StepLength);
         Assert.Equal(System.Math.Min(128f, plain.MaxSteps * 2f), high.MaxSteps);
-        Assert.Equal(plain.MaxSteps, medium.MaxSteps);
-        Assert.Equal(plain.StepLength, medium.StepLength);
-        Assert.Equal(plainMedium.MaxSteps, low.MaxSteps);
-        Assert.Equal(plainMedium.StepLength, low.StepLength);
-        Assert.All(new[] { high, medium, low }, s => Assert.InRange(s.MaxSteps, 4f, 128f));
+        Assert.Equal(plain.MaxSteps / 2f, low.MaxSteps);
+        Assert.Equal(plain.StepLength * 2f, low.StepLength);
+        Assert.All(new[] { high, low }, s => Assert.InRange(s.MaxSteps, 4f, 128f));
     }
 
     [Fact]

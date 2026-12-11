@@ -30,12 +30,12 @@ namespace RealisticFiring.Visuals
         private const float Column = 0.165f;
         private const float Depth = 0.035f;
 
-        // Where the numbers sit, and the title, as shares of the dial's radius.
-        private const float NumberRadius = 0.7f;
-        private const float TitleDrop = 0.42f;
+        // Where the numbers sit (inside the r=0.705 major tick inner tips), and the title, as shares of the dial's radius.
+        private const float NumberRadius = 0.56f;
+        private const float TitleDrop = 0.35f;
 
-        private static readonly Color Face = new Color(0.9f, 0.87f, 0.78f);
-        private static readonly Color Ink = new Color(0.1f, 0.09f, 0.08f);
+        private static readonly Color Face = new Color(0.84f, 0.80f, 0.69f);
+        private static readonly Color Ink = new Color(0.08f, 0.07f, 0.06f);
         private static readonly Color RedHand = new Color(0.75f, 0.08f, 0.05f);
         private static readonly Color BlueHand = new Color(0.1f, 0.35f, 0.85f);
         private static readonly Color BlackHand = new Color(0.05f, 0.05f, 0.05f);
@@ -45,6 +45,7 @@ namespace RealisticFiring.Visuals
 
         private static Mesh disc;
         private static Material faceMaterial;
+        private static readonly Dictionary<(int, int, int, int, int), Material> dialFaceMaterials = new Dictionary<(int, int, int, int, int), Material>();
         private static readonly Dictionary<Color, Material> handMaterials = new Dictionary<Color, Material>();
         private static readonly Dictionary<(int, int), Mesh> handMeshes = new Dictionary<(int, int), Mesh>();
 
@@ -260,8 +261,9 @@ namespace RealisticFiring.Visuals
             return mesh;
         }
 
-        // Writes the scale where the needle actually points at each value, and
-        // the title below the pivot.
+        // Writes the scale where the needle actually points at each value, applies
+        // a matching weathered dial texture with major/medium/minor hatch marks, and
+        // places the title below the pivot.
         private static void WriteScale(Transform gauge, Transform dial, Bounds bounds, IndicatorGauge needle, Spec spec, TextMeshPro font)
         {
             if (gauge == null || needle == null)
@@ -270,14 +272,95 @@ namespace RealisticFiring.Visuals
             var center = dial.TransformPoint(bounds.center - new Vector3(0f, 0f, 0.0012f));
             var worldRadius = dial.TransformVector(new Vector3(radius, 0f, 0f)).magnitude;
             var pivot = needle.needle != null ? needle.needle : needle.transform;
+
+            // Measure the exact needle start and continuous sweep angles in the dial's local (right, up) plane
+            // so the painted graduation hatch marks align exactly with where the needle points.
+            var a0 = NeedleAngle(needle, pivot, dial, 0f);
+            var aMid = NeedleAngle(needle, pivot, dial, spec.FullScale * 0.5f);
+            var a1 = NeedleAngle(needle, pivot, dial, spec.FullScale);
+            var sweep = DeltaAngleRad(a0, aMid) + DeltaAngleRad(aMid, a1);
+            var faceObj = dial.Find("face");
+            var faceRenderer = faceObj != null ? faceObj.GetComponent<MeshRenderer>() : null;
+            if (faceRenderer != null && Mathf.Abs(sweep) > 0.1f)
+                faceRenderer.sharedMaterial = DialFaceMaterial(spec.FullScale, spec.Step, a0, sweep, StableSeed(spec.Title));
+
             for (var value = 0f; value <= spec.FullScale + 0.01f; value += spec.Step)
             {
                 needle.Value = value;
                 var direction = Vector3.ProjectOnPlane(NeedleTip(pivot) - pivot.position, dial.forward).normalized;
-                Text(gauge, font, value.ToString("0"), center + direction * worldRadius * NumberRadius, dial, worldRadius * 0.34f, worldRadius * 0.16f);
+                Text(gauge, font, value.ToString("0"), center + direction * worldRadius * NumberRadius, dial, worldRadius * 0.40f, worldRadius * 0.22f, bold: true);
             }
             needle.Value = 0f;
-            Text(gauge, font, spec.Title, center - dial.up * worldRadius * TitleDrop, dial, worldRadius * 0.95f, worldRadius * 0.34f);
+            Text(gauge, font, spec.Title, center - dial.up * worldRadius * TitleDrop, dial, worldRadius * 0.88f, worldRadius * 0.30f, bold: false);
+        }
+
+        private static float NeedleAngle(IndicatorGauge needle, Transform pivot, Transform dial, float value)
+        {
+            needle.Value = value;
+            var dir = Vector3.ProjectOnPlane(NeedleTip(pivot) - pivot.position, dial.forward).normalized;
+            return Mathf.Atan2(Vector3.Dot(dir, dial.up), Vector3.Dot(dir, dial.right));
+        }
+
+        private static float DeltaAngleRad(float from, float to)
+        {
+            var d = (to - from) % (2f * Mathf.PI);
+            if (d > Mathf.PI) d -= 2f * Mathf.PI;
+            if (d <= -Mathf.PI) d += 2f * Mathf.PI;
+            return d;
+        }
+
+        private static int StableSeed(string text)
+        {
+            unchecked
+            {
+                var h = 2166136261u;
+                if (!string.IsNullOrEmpty(text))
+                    foreach (var ch in text)
+                        h = (h ^ ch) * 16777619u;
+                return (int)h;
+            }
+        }
+
+        private static Material DialFaceMaterial(float fullScale, float step, float startRad, float sweepRad, int seed)
+        {
+            var key = (
+                Mathf.RoundToInt(fullScale * 100f),
+                Mathf.RoundToInt(step * 100f),
+                Mathf.RoundToInt(startRad * Mathf.Rad2Deg * 2f),
+                Mathf.RoundToInt(sweepRad * Mathf.Rad2Deg * 2f),
+                seed
+            );
+            if (dialFaceMaterials.TryGetValue(key, out var mat) && mat != null && mat.mainTexture != null)
+                return mat;
+
+            const int size = GaugeFaceArt.DefaultSize;
+            var pixels = GaugeFaceArt.RenderPixels(size, fullScale, step, startRad, sweepRad, seed);
+            var colors = new Color32[size * size];
+            for (var i = 0; i < colors.Length; i++)
+            {
+                var p = i * 4;
+                colors[i] = new Color32(pixels[p], pixels[p + 1], pixels[p + 2], pixels[p + 3]);
+            }
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
+            {
+                name = $"RealisticFiring gauge dial {fullScale:0}bar",
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 4,
+            };
+            tex.SetPixels32(colors);
+            tex.Apply(true, true);
+
+            mat = new Material(Shader.Find("Standard"))
+            {
+                name = $"RealisticFiring gauge face {fullScale:0}bar",
+                color = Color.white,
+                mainTexture = tex,
+            };
+            mat.SetFloat("_Glossiness", 0.16f);
+            mat.SetFloat("_Metallic", 0f);
+            dialFaceMaterials[key] = mat;
+            return mat;
         }
 
         // The stock needle's tip: the far end of its mesh along its longest axis.
@@ -295,7 +378,7 @@ namespace RealisticFiring.Visuals
 
         // Text measured once laid out and scaled to fit the given world size,
         // whatever TextMeshPro's own units are. The parent must be active.
-        private static void Text(Transform parent, TextMeshPro font, string text, Vector3 position, Transform facing, float width, float height)
+        private static void Text(Transform parent, TextMeshPro font, string text, Vector3 position, Transform facing, float width, float height, bool bold)
         {
             var go = new GameObject("text " + text.Replace('\n', ' '));
             go.transform.SetParent(parent, false);
@@ -303,6 +386,7 @@ namespace RealisticFiring.Visuals
             tmp.font = font.font;
             tmp.fontSharedMaterial = font.fontSharedMaterial;
             tmp.richText = true;
+            tmp.fontStyle = bold ? FontStyles.Bold : FontStyles.Normal;
             tmp.text = text;
             tmp.color = Ink;
             tmp.alignment = TextAlignmentOptions.Center;
@@ -328,19 +412,24 @@ namespace RealisticFiring.Visuals
         {
             if (disc != null)
                 return disc;
-            const int sides = 32;
+            const int sides = 48;
             var vertices = new List<Vector3> { Vector3.zero };
+            var uvs = new List<Vector2> { new Vector2(0.5f, 0.5f) };
             var triangles = new List<int>();
             for (var i = 0; i <= sides; i++)
             {
                 var angle = 2f * Mathf.PI * i / sides;
-                vertices.Add(new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f));
+                var x = Mathf.Cos(angle);
+                var y = Mathf.Sin(angle);
+                vertices.Add(new Vector3(x, y, 0f));
+                uvs.Add(new Vector2(0.5f + 0.5f * x, 0.5f + 0.5f * y));
             }
             for (var i = 1; i <= sides; i++)
                 triangles.AddRange(new[] { 0, i + 1, i });
             disc = new Mesh { name = "RealisticFiring disc" };
             disc.SetVertices(vertices);
             disc.SetNormals(Enumerable.Repeat(Vector3.back, vertices.Count).ToList());
+            disc.SetUVs(0, uvs);
             disc.SetTriangles(triangles, 0);
             disc.RecalculateBounds();
             return disc;

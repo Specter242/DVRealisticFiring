@@ -86,8 +86,8 @@ namespace RealisticFiring.Visuals
         // height, at a full draft; and each beat's surge of that speed. Much
         // faster and the noise moves a feature a frame, which reads as
         // flicker, not flame.
-        internal static float RiseForced = 1.2f;
-        internal static float RiseDrifting = 0.08f;
+        internal static float RiseForced = 1.6f;
+        internal static float RiseDrifting = 0.16f;
         internal static float LeanForced = 0.6f;
         internal static float BeatSurge = 0.5f;
 
@@ -112,8 +112,8 @@ namespace RealisticFiring.Visuals
 
         // How fast the short flames flicker beyond their rise, in their
         // noise's tiles a second, under a full draft and with none.
-        internal static float LickFlickerForced = 0.6f;
-        internal static float LickFlickerDrifting = 0.25f;
+        internal static float LickFlickerForced = 0.85f;
+        internal static float LickFlickerDrifting = 0.42f;
         // The draft under which they are calm and over which a working
         // fire's, a share of a full one.
         internal static float LickCalmDraft = 0.03f;
@@ -132,30 +132,30 @@ namespace RealisticFiring.Visuals
         internal static float EddyRadius = 0.2f;
         internal static float EddyLow = 0.05f;
         internal static float EddyHigh = 0.3f;
-        internal static float EddySpinForced = 6f;
-        internal static float EddySpinDrifting = 2f;
+        internal static float EddySpinForced = 8f;
+        internal static float EddySpinDrifting = 3f;
         internal static float DetailErode = 0.9f;
         internal static float DetailStreak = 0.55f;
 
         internal static float Sway = 0.12f;
-        internal static float SwayForced = 1.2f;
-        internal static float SwayDrifting = 0.35f;
+        internal static float SwayForced = 1.6f;
+        internal static float SwayDrifting = 0.55f;
         internal static float PuffSizeForced = 0.25f;
-        internal static float PuffSizeDrifting = 0.6f;
-        internal static float PuffForced = 1.5f;
-        internal static float PuffDrifting = 0.4f;
+        internal static float PuffSizeDrifting = 0.28f;
+        internal static float PuffForced = 2.0f;
+        internal static float PuffDrifting = 0.65f;
         internal static float Buoyancy = 0.7f;
 
         internal static float CarryForced = 0.3f;
         internal static float CarryDrifting = 1f;
-        internal static float FlowPeriod = 0.7f;
+        internal static float FlowPeriod = 1.4f;
         // Fine curls renew locally before the large sheets stretch them into
         // parallel filaments. They still travel up with the gas.
         internal static float DetailFlowCarry = 0.25f;
         internal static float TipWhipForced = 0.2f;
         internal static float TipWhipDrifting = 0f;
-        internal static float TipWhipRateForced = 6f;
-        internal static float TipWhipRateDrifting = 0.5f;
+        internal static float TipWhipRateForced = 8f;
+        internal static float TipWhipRateDrifting = 0.8f;
         internal static float TipWhipBeat = 3f;
 
         internal static float BaseGlowForced = 5f;
@@ -186,7 +186,7 @@ namespace RealisticFiring.Visuals
         // drifting fire's 0.2 to 0.8 s).
         internal static float WarpDrifting = 0.35f;
         internal static float WarpForced = 0.6f;
-        internal static float ChurnForced = 0.4f;
+        internal static float ChurnForced = 0.55f;
 
         // The coal's hot spots, the flames standing over them: how much they
         // shape the flames, and how fast they wander, in tiles a second,
@@ -194,8 +194,8 @@ namespace RealisticFiring.Visuals
         // much over a second as from frame to frame, its flames standing
         // where they burn; the flow alone changed it a quarter as much).
         internal static float Roots = 0.35f;
-        internal static float RootDriftForced = 0.1f;
-        internal static float RootDriftDrifting = 0.03f;
+        internal static float RootDriftForced = 0.14f;
+        internal static float RootDriftDrifting = 0.05f;
 
         // The test bed's still: the flow held where it is (1), to tell the
         // flames' motion from anything else that changes a frame.

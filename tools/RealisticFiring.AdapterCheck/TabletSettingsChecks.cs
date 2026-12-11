@@ -181,7 +181,7 @@ namespace RealisticFiring.AdapterCheck
                 old = (Settings)serializer.Deserialize(reader);
             bool Kept(Settings s) => !s.ReplaceStockFireboxes && !s.RealisticInjectors && s.BoilerWaterQuality == Core.FeedWaterQuality.Bad
                 && s.ClinkerTendency == 2.5f && s.SteamVentVolume == 0.5f && s.SmokeQuality.ToString() == "Low"
-                && s.FireboxQuality == Core.FireboxQuality.Medium && s.SmokeSeason.ToString() == "Winter"
+                && s.FireboxQuality == Core.FireboxQuality.Low && s.SmokeSeason.ToString() == "Winter"
                 && s.SteamVisibility == 1f && s.WindStrength == 1f
                 && s.ShovelfulMass == 4.5f && s.Aim == ShovelAim.Grate && s.OpenSettingsKey.keyCode == KeyCode.F9
                 && s.GrateLeverSensitivity == 0.5f && !s.ShowOverlay && s.HostHidesHud && s.OverlayPage == 2 && !s.ShowZonedCoalBed
@@ -201,8 +201,8 @@ namespace RealisticFiring.AdapterCheck
             Settings again;
             using (var reader = new StringReader(saved))
                 again = (Settings)serializer.Deserialize(reader);
-            check(Kept(again) && OneTime.All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules"),
-                "saved again and loaded, it keeps every value, and writes no one-time switch, hand-off, or host-override property");
+            check(Kept(again) && OneTime.All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules") && !saved.Contains("FireboxQualityValue"),
+                "saved again and loaded, it keeps every value, and writes no one-time switch, hand-off, host-override, or serialization shim property");
             old.SteamVisibility = 1.7f;
             old.WindStrength = 0.3f;
             string customPlume;

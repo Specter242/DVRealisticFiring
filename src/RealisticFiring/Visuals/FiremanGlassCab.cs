@@ -127,10 +127,26 @@ namespace RealisticFiring.Visuals
                 return "no fireman's glass: the stock glass has no shader water to copy";
             }
             root.gameObject.AddComponent<Binding>().Readers = glass.GetComponentsInChildren<IndicatorPortReader>(true);
+            var notes = new List<string>();
+
+            // Modeled top/bottom bronze cocks, backhead flanges, and curved brass drain line (aligned to the
+            // mirrored glass fittings, textured on the stock S282 interior brass/bronze atlas). Falls back to
+            // procedural pipes only if S282CabFittings.json is unavailable.
+            var modeled = false;
+            if (S282CabFittingsModel.TryGet("firemanGlass", out var plumbing))
+            {
+                var plumbingFrame = new GameObject("fireman's glass plumbing").transform;
+                plumbingFrame.SetParent(root, false);
+                plumbingFrame.SetPositionAndRotation(
+                    frame.TransformPoint(new Vector3(plumbing.Seat[0], plumbing.Seat[1], plumbing.Seat[2])),
+                    frame.rotation * Quaternion.Euler(0f, plumbing.Seat[3], 0f));
+                plumbing.AttachMeshes(plumbingFrame.gameObject, plumbingFrame, interior, "firemanGlass");
+                modeled = true;
+                notes.Add("modeled brass cocks, flanges and blowdown drain");
+            }
 
             // Its cocks, top and foot, made as the stock glass's are, where the stock glass's stand from it.
             var cocks = new Transform[2];
-            var notes = new List<string>();
             for (var i = 0; i < 2; i++)
             {
                 var name = rig.Meshes[i == 0 ? TryCockRig.GlassTop : TryCockRig.GlassBottom];
@@ -158,26 +174,26 @@ namespace RealisticFiring.Visuals
                 var index = i;
                 control.GetComponent<HoverName>().Source = () => Hover(rig, index);
                 cocks[i] = spot;
-                CabRay.Settle(car);
-                var straight = new GameObject(valve.Id + " to the backhead").transform;
-                straight.SetParent(spot, false);
-                straight.rotation = frame.rotation;
-                notes.Add(StokerCab.PipeToBackhead(straight, car, Vector2.zero, 0f, CockStemRadius, CockFlangeRadius,
-                    $"{(i == 0 ? "top" : "foot")} cock body", CockBackFallback));
-                // And up or down to the glass's own end, so the cock carries the glass as the stock ones do.
-                var glassBounds = GlassBounds(glass);
-                if (glassBounds.HasValue)
+                if (!modeled)
                 {
-                    var end = spot.InverseTransformPoint(i == 0 ? glassBounds.Value.max : glassBounds.Value.min).y;
-                    var reach = i == 0 ? Mathf.Min(end, 0f) - 0.004f : Mathf.Max(end, 0f) + 0.004f;
-                    if (Mathf.Abs(reach) < 0.08f)
-                        StokerCab.Pipe(spot, $"{(i == 0 ? "top" : "foot")} cock to the glass", Vector3.zero, new Vector3(0f, reach, 0f), CockStemRadius);
+                    CabRay.Settle(car);
+                    var straight = new GameObject(valve.Id + " to the backhead").transform;
+                    straight.SetParent(spot, false);
+                    straight.rotation = frame.rotation;
+                    notes.Add(StokerCab.PipeToBackhead(straight, car, Vector2.zero, 0f, CockStemRadius, CockFlangeRadius,
+                        $"{(i == 0 ? "top" : "foot")} cock body", CockBackFallback));
+                    var glassBounds = GlassBounds(glass);
+                    if (glassBounds.HasValue)
+                    {
+                        var end = spot.InverseTransformPoint(i == 0 ? glassBounds.Value.max : glassBounds.Value.min).y;
+                        var reach = i == 0 ? Mathf.Min(end, 0f) - 0.004f : Mathf.Max(end, 0f) + 0.004f;
+                        if (Mathf.Abs(reach) < 0.08f)
+                            StokerCab.Pipe(spot, $"{(i == 0 ? "top" : "foot")} cock to the glass", Vector3.zero, new Vector3(0f, reach, 0f), CockStemRadius);
+                    }
                 }
             }
 
-            // The drain from its foot (230.52): a short spout out to the try cocks' side and turned down, clear of the
-            // injector steam housing below it (a drop straight down ran into the housing, job 4465).
-            if (cocks[1] != null)
+            if (!modeled && cocks[1] != null)
             {
                 var foot = cocks[1];
                 var from = new Vector3(0f, -0.012f, -0.006f);

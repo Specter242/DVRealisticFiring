@@ -183,6 +183,18 @@ namespace RealisticFiring.Core
         /// <summary>The least lever the injector keeps working at once it sings.</summary>
         public float InjectorLeast;
 
+        /// <summary>
+        /// A second injector on an engine with two (one each side, each the
+        /// boiler's half): its state, its lever (its water valve, where it
+        /// has a steam valve), and that steam valve. He keeps it for when his
+        /// first feed, wide open, cannot hold the glass (tracker #244).
+        /// </summary>
+        public bool HasSecondInjector;
+        public InjectorState SecondInjector;
+        public float SecondInjectorLever;
+        public bool SecondInjectorSteamValve;
+        public float SecondInjectorSteam;
+
         /// <summary>Whether a feedwater pump is fitted, its state, and what it feeds wide open, in kg/s.</summary>
         public bool HasPump;
         public FeedPumpState Pump;
@@ -270,6 +282,10 @@ namespace RealisticFiring.Core
 
         /// <summary>The injector's steam valve, where it has one: 0 shut, <see cref="InjectorSpec.SteamPrime"/>, or 1 wide open.</summary>
         public float InjectorSteam;
+
+        /// <summary>The second injector's lever and steam valve, as <see cref="Injector"/> and <see cref="InjectorSteam"/>.</summary>
+        public float SecondInjector;
+        public float SecondInjectorSteam;
 
         /// <summary>The feed pump's operating valve, 0 shut to 1 open.</summary>
         public float Pump;

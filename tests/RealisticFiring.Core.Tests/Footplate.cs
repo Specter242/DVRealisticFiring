@@ -48,7 +48,8 @@ internal sealed class Footplate
     public static FireboxParameters S282 => new FireboxParameters(150f, 120f, 0.5f, 10f, 5f, 15f);
 
     public Footplate(FiremanMode mode = FiremanMode.Road, float coal = 40f, float pressure = 14.5f, float glass = 0.55f,
-        float injectorDelivery = 4f, float stokerFeed = 0f, float pumpFeed = 0f, FootplateEngine? engine = null, FireTuning? tuning = null)
+        float injectorDelivery = 4f, float stokerFeed = 0f, float pumpFeed = 0f, FootplateEngine? engine = null, FireTuning? tuning = null,
+        float secondInjectorDelivery = 0f)
     {
         engine ??= FootplateEngine.S282Like;
         HeatPerBar = engine.HeatPerBar;
@@ -62,6 +63,8 @@ internal sealed class Footplate
         if (pumpFeed > 0f)
             Pump = new FeedPump(new FeedPumpSpec(FeedHeaterType.Open, pumpFeed));
         Injector = new Injector(new InjectorSpec(injectorDelivery, Math.Max(15f, SafetyValve)));
+        if (secondInjectorDelivery > 0f)
+            SecondInjector = new Injector(new InjectorSpec(secondInjectorDelivery, Math.Max(15f, SafetyValve)));
         Fire = FireTestKit.BurningFire(engine.Firebox, coal, tuning ?? FireTestKit.CleanCoal);
         if (engine.Character != null)
             Fire.Character = engine.Character;
@@ -82,6 +85,10 @@ internal sealed class Footplate
     public FireModel Fire { get; }
     public ShovelDelivery Shovel { get; }
     public Injector Injector { get; }
+
+    /// <summary>The other side's injector, on an engine with two.</summary>
+    public Injector? SecondInjector { get; }
+    public float SecondInjectorLever;
 
     /// <summary>A stoker, where fitted (the S282's retrofit feeds 1.56 kg/s).</summary>
     public Stoker? Stoker { get; }
@@ -198,6 +205,7 @@ internal sealed class Footplate
     public readonly List<GrateZone> Rakes = new List<GrateZone>();
     public readonly List<FiremanActions> Log = new List<FiremanActions>();
     public bool InjectorBroke;
+    public float SecondFed;
     public FiremanActions Last;
 
     public FiremanReadings Readings => new FiremanReadings
@@ -230,6 +238,9 @@ internal sealed class Footplate
         InjectorCrack = Injector.Spec.CrackOpening,
         InjectorStartPressure = Injector.Spec.StartPressure,
         InjectorFullFeed = Injector.FullDelivery(Pressure),
+        HasSecondInjector = SecondInjector != null,
+        SecondInjector = SecondInjector?.State ?? InjectorState.Off,
+        SecondInjectorLever = SecondInjectorLever,
         HasStoker = Stoker != null,
         StokerJammed = Stoker != null && Stoker.Jammed,
         StokerTableLoaded = Stoker?.TableNeedsClearing ?? false,
@@ -291,6 +302,7 @@ internal sealed class Footplate
             Blowdown = actions.Blowdown;
             Damper = actions.Damper;
             InjectorLever = actions.Injector;
+            SecondInjectorLever = actions.SecondInjector;
             if (InjectorSteam.HasValue)
                 InjectorSteam = actions.InjectorSteam;
             PumpValve = actions.Pump;
@@ -336,6 +348,24 @@ internal sealed class Footplate
         InjectorBroke |= flow.State == InjectorState.Broken;
         Overflowed += flow.Overflow * Dt;
         TenderWater = Math.Max(0f, TenderWater - flow.TenderDraw * Dt);
+        if (SecondInjector != null)
+        {
+            var second = SecondInjector.Step(Dt, new InjectorInputs
+            {
+                SteamValve = SecondInjectorLever,
+                BoilerPressure = Pressure,
+                TenderWater = TenderWater,
+                BoilerSpace = 10_000f,
+                TenderWaterTemperature = 15f,
+            }, Water);
+            TenderWater = Math.Max(0f, TenderWater - second.TenderDraw * Dt);
+            var both = flow.WaterIn + second.WaterIn;
+            if (both > 0f)
+                flow.FeedTemperature = (flow.FeedTemperature * flow.WaterIn + second.FeedTemperature * second.WaterIn) / both;
+            flow.WaterIn = both;
+            flow.SteamUsed += second.SteamUsed;
+            SecondFed += second.WaterIn * Dt;
+        }
 
         var pumped = 0f;
         var pumpWarmth = 0f;
