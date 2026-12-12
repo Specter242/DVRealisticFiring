@@ -1540,8 +1540,8 @@ namespace RealisticFiring.AdapterCheck
                     .Concat(kept.Where(Shed.ShedHoses.IsRuntimePart).Select(t => "; lost " + t.Name))));
         }
 
-        // The fireman takes the glass's tilt off as the game puts it on: the
-        // stock boiler's level step at a tilt, against level.
+        // The glass on a grade stands by the round barrel's geometry (BoilerTilt), the way the game's own shift goes
+        // and near its size, and the fireman takes off just what the boiler's step puts on.
         private static void CheckGlassTilt()
         {
             var def = new BoilerDefinition
@@ -1553,27 +1553,30 @@ namespace RealisticFiring.AdapterCheck
                 crownSheetNormalizedWaterLevel = 0.6f, steamOutletNormalizedWaterLevel = 0.98f,
             };
             var boiler = (Boiler)def.InstantiateImplementation();
-            var level = typeof(Boiler).GetMethod("SimulateWaterLevel", BindingFlags.Instance | BindingFlags.NonPublic);
-            const float span = 0.98f - 0.6f;
-            float Shift(float angle)
+            var rig = BoilerWaterRig.Create(boiler, null, BoilerWaterRig.Guard.None);
+            var step = typeof(Boiler).GetMethod("SimulateWaterLevel", BindingFlags.Instance | BindingFlags.NonPublic);
+            (float Stock, float True) Level(float angle)
             {
-                boiler.angleExtIn.Value = 0f;
-                level.Invoke(boiler, new object[] { 0.02f });
-                var flat = boiler.waterLevelReadOut.Value;
                 boiler.angleExtIn.Value = angle;
-                level.Invoke(boiler, new object[] { 0.02f });
-                return (boiler.waterLevelReadOut.Value - flat) / span;
+                step.Invoke(boiler, new object[] { 0.02f });
+                var stock = boiler.waterLevelReadOut.Value;
+                rig.AfterWaterLevel(0f);
+                return (stock, rig.TrueLevel);
             }
             // 2 % front down (the game's angle is the car's pitch, its euler x), then front up.
-            var down = (float)(Math.Atan(0.02) * 180.0 / Math.PI);
-            var stockDown = Shift(down);
-            var oursDown = BoilerWaterRig.GlassTiltNow(boiler, span);
-            var stockUp = Shift(360f - down);
-            var oursUp = BoilerWaterRig.GlassTiltNow(boiler, span);
-            Check(Math.Abs(stockDown - oursDown) < 1e-3f && Math.Abs(stockUp - oursUp) < 1e-3f && stockDown < 0f && stockUp > 0f,
-                $"the fireman reads the glass's tilt as the game shifts it (2 % front down {oursDown:F3}, game {stockDown:F3}; front up {oursUp:F3}, game {stockUp:F3})");
-            Check(Math.Abs(BoilerWaterRig.GlassPerGrade(boiler, span) * 0.02f - stockUp) < 2e-3f,
-                $"a grade ahead turns into the same shift ({BoilerWaterRig.GlassPerGrade(boiler, span) * 0.02f:F3} for 2 %)");
+            var pitch = (float)(Math.Atan(0.02) * 180.0 / Math.PI);
+            var flat = Level(0f);
+            var down = Level(pitch);
+            var oursDown = BoilerWaterRig.GlassShiftNow(boiler);
+            var up = Level(360f - pitch);
+            var oursUp = BoilerWaterRig.GlassShiftNow(boiler);
+            Check(Math.Abs(flat.True - flat.Stock) < 1e-4f && Math.Abs(down.True - flat.True - oursDown) < 1e-4f && Math.Abs(up.True - flat.True - oursUp) < 1e-4f
+                  && oursDown < 0f && oursUp > 0f && Math.Abs(BoilerWaterRig.GlassShift(boiler, flat.True, 0.02f) - oursUp) < 1e-4f,
+                $"the fireman takes off the glass's tilt as the boiler has it (2 % front down {oursDown:F3}, front up {oursUp:F3}), on the grade he is on or one ahead");
+            Check(Math.Abs(oursUp / (up.Stock - flat.Stock) - 1f) < 0.3f && Math.Abs(oursDown / (down.Stock - flat.Stock) - 1f) < 0.3f,
+                $"the round barrel's tilt goes the game's way and is near its size (the game's {down.Stock - flat.Stock:F3} and {up.Stock - flat.Stock:F3})");
+            Level(360f - 30f);
+            Check(rig.TrueLevel <= 1f, $"on a slope past any railway's the water reads no more than full ({rig.TrueLevel:F2})");
         }
 
         private static object displayGlassSpan;
@@ -4311,9 +4314,9 @@ namespace RealisticFiring.AdapterCheck
             var binding = PatchProcessor.GetOriginalInstructions(bind);
             var written = binding.Where(i => i.opcode == System.Reflection.Emit.OpCodes.Stfld)
                 .Select(i => (i.operand as FieldInfo)?.Name).ToList();
-            Check(new[] { "fire", "beats", "crankRotation", "exhaustPressure", "totalFlow", "exhaustSim", "boilerBroken", "hasLastPosition" }.All(written.Contains)
+            Check(new[] { "fire", "engines", "enginePorts", "pendingBeatCount", "totalFlow", "exhaustSim", "boilerBroken", "hasLastPosition" }.All(written.Contains)
                   && !written.Any(n => new[] { "smoke", "sootCore", "jet", "heat", "effectsRoot", "volume" }.Contains(n)),
-                "a plume rebind replaces the fire, beat phase and every sim port without replacing its effects");
+                "a plume rebind replaces the fire, every engine's beat phase and every sim port without replacing its effects");
             var instructions = PatchProcessor.GetOriginalInstructions(AccessTools.Method(type, "Attach"));
             int ComponentCall(string name) => instructions.FindIndex(i => i.operand is MethodInfo m && m.Name == name
                 && m.IsGenericMethod && m.GetGenericArguments().Contains(type));
@@ -4526,9 +4529,9 @@ namespace RealisticFiring.AdapterCheck
                 (MemberInfo)AccessTools.PropertyGetter(registryBase, "RailTracks") ?? AccessTools.Field(registryBase, "RailTracks"),
             };
             var bad = new List<string>();
-            foreach (var name in new[] { "ExpectedSites", "PitStopTracks" })
+            foreach (var (type, name) in new[] { (typeof(Shed.ShedStands), "ExpectedSites"), (typeof(Shed.ShedStands), "PitStopTracks"), (typeof(Shed.FoundMapSheds), "Find") })
             {
-                var code = PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(Shed.ShedStands), name));
+                var code = PatchProcessor.GetOriginalInstructions(AccessTools.Method(type, name));
                 var asks = loaded == null ? -1 : code.FindIndex(i => i.Calls(loaded));
                 var reads = code.FindIndex(i => registry.Any(r => r != null && Equals(i.operand, r)));
                 if (registry.Any(r => r == null) || asks < 0 || reads < 0 || reads < asks)
@@ -4816,9 +4819,10 @@ namespace RealisticFiring.AdapterCheck
                   && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 2 }) == 2
                   && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 3 }) == 3
                   && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 4 }) == 4
-                  && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = long.MaxValue }) == 4
+                  && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 5 }) == 5
+                  && Items.FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = long.MaxValue }) == 5
                   && FireOverlay.Pages == 3,
-                "saved tablet restores all five pages without adding fireman or checklist pages to F6; missing, invalid, and out-of-range data stays bounded");
+                "saved tablet restores all six pages without adding fireman, checklist or upgrades pages to F6; missing, invalid, and out-of-range data stays bounded");
             var framed = true;
             foreach (var fov in new[] { 30f, 31f, 45f, 65f, 90f, 110f, 120f })
                 foreach (var aspect in new[] { 4d / 3d, 16d / 9d, 21d / 9d })
@@ -5447,6 +5451,8 @@ namespace RealisticFiring.AdapterCheck
                 .Where(i => i.operand is FieldInfo f).Select(i => ((FieldInfo)i.operand).Name).ToList();
             Check(rotaryRelease.Contains("useSteppedJoint") && rotaryRelease.Contains("jointStartingPos"),
                 "the game's unstepped rotary returns to its start on scroll release (so the patch keeps a VR-held valve's setting)");
+            // The stoker engine's valve regeared to two full turns (720° in 100 steps of 1%):
+            // the Hudson's and QJ's wheel, the FEF-3's and S282's, the S484's, as their cabs have them.
             foreach (var cabNotches in new[] { 11, 21, 37 })
                 foreach (var flipped in new[] { false, true })
                 {
@@ -5455,20 +5461,39 @@ namespace RealisticFiring.AdapterCheck
                     valve.notches = cabNotches; valve.jointLimitMax = 177f; valve.invertDirection = flipped;
                     var fits = RealisticFiring.Visuals.StokerValveTravel.Fits(valve);
                     RealisticFiring.Visuals.StokerValveTravel.Regear(valve);
-                    Check(fits && valve.notches == 101 && valve.jointLimitMax - valve.jointLimitMin == 330f && valve.invertDirection == flipped
-                          && valve.jointStartingPos == (flipped ? valve.jointLimitMax : valve.jointLimitMin)
+                    Check(fits && valve.notches == 101 && !valve.useLimits && !valve.useSteppedJoint
+                          && valve.invertDirection == flipped && valve.jointStartingPos == 0f
                           && !RealisticFiring.Visuals.StokerValveTravel.Fits(valve),
-                        $"a {cabNotches}-step stoker wheel{(flipped ? ", inverted," : "")} turns 330 degrees in 100 steps, shut at its start, once");
+                        $"a {cabNotches}-step stoker wheel{(flipped ? ", inverted," : "")} unlocks for two full turns (720°) in 100 steps, once");
                 }
             var twoWay = (DV.CabControls.Spec.Rotary)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.Spec.Rotary));
             twoWay.useSteppedJoint = true; twoWay.notches = 11; twoWay.jointLimitMax = 177f;
             Check(!RealisticFiring.Visuals.StokerValveTravel.Fits(twoWay) && !RealisticFiring.Visuals.StokerValveTravel.Fits(null),
                 "a wheel without stops is left as its maker has it");
-            Check(AccessTools.Method(typeof(DV.CabControls.RotaryBase), "Awake") != null && AccessTools.Method(typeof(SteppedJoint), "Start") != null
-                  && AccessTools.Property(typeof(SteppedJoint), "SingleNotchAngle")?.GetSetMethod(true) != null
-                  && PatchProcessor.GetOriginalInstructions(AccessTools.Method(typeof(SteppedJoint), "Start"))
-                      .Any(i => i.operand is FieldInfo f && f.Name == "notches"),
-                "the game's wheel wakes before its joint is built, and its stepped joint sets its notches as it starts");
+            var continuousWater = (DV.CabControls.Spec.Rotary)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.CabControls.Spec.Rotary));
+            continuousWater.useLimits = true; continuousWater.useSteppedJoint = false; continuousWater.jointLimitMin = -177f; continuousWater.jointLimitMax = 177f;
+            var fitsWater = RealisticFiring.Visuals.StokerValveTravel.Fits(continuousWater);
+            RealisticFiring.Visuals.StokerValveTravel.Regear(continuousWater);
+            Check(fitsWater && continuousWater.notches == 101 && !continuousWater.useLimits && !RealisticFiring.Visuals.StokerValveTravel.Fits(continuousWater),
+                "an unstepped limited injector water wheel (S282) unlocks for multi-turn travel, once");
+            Check(AccessTools.Method(typeof(DV.CabControls.RotaryBase), "Awake") != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), "OnEnable") != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), "Initialize") != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), "CheckValueChange") != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), "AcceptSetValue") != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), nameof(DV.CabControls.RotaryBase.Scroll)) != null
+                  && AccessTools.Method(typeof(DV.CabControls.RotaryBase), nameof(DV.CabControls.RotaryBase.IsAtEnd)) != null
+                  && AccessTools.Method(typeof(DV.CabControls.ControlImplBase), "RequestValueUpdate") != null
+                  && AccessTools.Method(typeof(DV.Interaction.GrabHandlerHingeJoint), nameof(DV.Interaction.GrabHandlerHingeJoint.FeedValue)) != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "isInitialized") != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "diffThreshold") != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "hj") != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "hjaf") != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "rb") != null
+                  && AccessTools.Field(typeof(DV.CabControls.RotaryBase), "initialLocalRotation") != null
+                  && AccessTools.Field(typeof(LeverAudio), "minAngle") != null
+                  && AccessTools.Field(typeof(LeverAudio), "maxAngle") != null,
+                "every RotaryBase, ControlImplBase, GrabHandlerHingeJoint, and LeverAudio member patched by two-turn stoker travel is present");
             var settled = true;
             for (var v = 0f; v <= 1.0001f; v += 0.01f)
                 settled &= InjectorValves.Position(RealisticFiring.Core.InjectorSpec.SteamNotch(v)) == InjectorValves.Position(v)

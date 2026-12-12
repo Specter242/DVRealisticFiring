@@ -119,6 +119,10 @@ namespace RealisticFiring.Visuals
                 waterInput.Original = stock;
                 waterInput.Car = car;
                 waterInput.Lifetime = lifetime;
+                // Lilla's waterAxis points aft toward the cab ([0, 0, -1]), opposite the
+                // cloned blower's forward axis ([0, 0, +1]). Invert wheel spin so opening
+                // turns counter-clockwise ("lefty-loosey") as seen from the fireman's side.
+                waterInput.InvertSpin = Vector3.Dot(V(data.WaterAxis), Vector3.forward) < 0f;
                 Configure(steam.GetComponent<Lever>(), data);
                 steam.gameObject.AddComponent<S282ContinuousValve>();
                 steam.gameObject.AddComponent<SpringFollowsHand>();
@@ -321,6 +325,7 @@ namespace RealisticFiring.Visuals
         internal InteractablePortFeeder Original;
         internal TrainCar Car;
         internal S282InjectorLifetime Lifetime;
+        internal bool InvertSpin;
         private Rotary spec;
         private HingeJointAngleFix angle;
         private DV.Interaction.GrabHandlerHingeJoint grab;
@@ -368,11 +373,13 @@ namespace RealisticFiring.Visuals
             var originalControl = Original.GetComponent<ControlImplBase>();
             var originalBody = Original.GetComponent<Rigidbody>();
             var originalSteps = Original.GetComponent<SteppedJoint>();
+            var originalTravel = Original.GetComponent<StokerValveTravel>();
             if (originalControl == null || originalBody == null)
                 throw new InvalidDataException("Stock injector implementation did not initialize");
             var wasEnabled = originalControl.enabled;
             var wasKinematic = originalBody.isKinematic;
             var stepsEnabled = originalSteps != null && originalSteps.enabled;
+            var travelEnabled = originalTravel != null && originalTravel.enabled;
             // Only one physical control owns the water port. Keeping a hidden
             // stepped control alive lets its detents feed back into this wheel.
             Lifetime.RestoreInputs = () =>
@@ -382,6 +389,7 @@ namespace RealisticFiring.Visuals
                 manager.SetupControl(Original.gameObject, InteriorControlsManager.ControlType.Injector);
                 originalBody.isKinematic = wasKinematic;
                 if (originalSteps != null) originalSteps.enabled = stepsEnabled;
+                if (originalTravel != null) originalTravel.enabled = travelEnabled;
                 originalControl.enabled = wasEnabled;
             };
             foreach (var copy in copies.Values) copy.SetupActions(manager);
@@ -399,12 +407,15 @@ namespace RealisticFiring.Visuals
             originalControl.ForceEndInteraction();
             originalControl.enabled = false;
             if (originalSteps != null) originalSteps.enabled = false;
+            if (originalTravel != null) originalTravel.enabled = false;
             originalBody.angularVelocity = Vector3.zero;
             originalBody.isKinematic = true;
         }
 
         internal void RememberPosition()
         {
+            if (GetComponent<StokerValveTravel>() != null)
+                return;
             if (spec == null) spec = GetComponent<Rotary>();
             if (angle == null) angle = GetComponent<HingeJointAngleFix>();
             // Torque scrolling moves the wheel, not its spring target. The

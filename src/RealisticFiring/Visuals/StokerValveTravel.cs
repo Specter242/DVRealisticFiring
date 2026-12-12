@@ -1,128 +1,592 @@
+using System;
+using System.Collections;
 using System.Linq;
 using DV.CabControls;
 using DV.CabControls.Spec;
+using DV.Interaction;
 using DV.Simulation.Ports;
 using HarmonyLib;
+using LocoSim.Definitions;
+using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
 
 namespace RealisticFiring.Visuals
 {
- internal sealed class StokerValveTravel : MonoBehaviour
+    /// <summary>
+    /// Upgrades cab globe handwheels (stoker engine throttle, stoker master
+    /// and distributor jets, feedwater pump, over-fire jets, drifting valve,
+    /// blower, oil-burner atomizer/heater, and separate injector water
+    /// regulating handwheels) to realistic multi-turn travel (2 to 2.5 full
+    /// revolutions = 720°–900°) in 1 % detents with responsive mouse-wheel
+    /// scrolling.
+    ///
+    /// Stock and CCL cab handwheels use a limited Unity <see cref="HingeJoint"/>
+    /// clamped to ±177° (less than a single turn) and 11–37 notches. Unlocking
+    /// the hinge limits (<c>useLimits = false</c>) and driving multi-turn state
+    /// through <see cref="MultiTurnValve"/> lets each physical 3D wheel spin
+    /// smoothly through multiple complete 360° revolutions with hard stops at
+    /// shut and wide open, crisp 1–2 % mouse-wheel control, natural screen-space
+    /// and VR dragging, and zero drift from cab knocks or reloads.
+    /// </summary>
+    internal sealed class StokerValveTravel : MonoBehaviour
     {
-        /// <summary>
-        /// Degrees either side of the hinge's middle. The game clamps a hinge
-        /// at 177, and reads an angle past 180 as the other end: from 177,
-        /// three degrees of overshoot would read shut as wide open.
-        /// </summary>
-        internal const float HalfTurn = 165f;
+        /// <summary>Full revolutions from shut to wide open.</summary>
+        internal const float Turns = MultiTurnValve.DefaultTurns;
 
-        /// <summary>A hundred steps of a hundredth.</summary>
-        internal const int Notches = 101;
+        /// <summary>Total physical wheel travel, in degrees (720° = two full turns).</summary>
+        internal const float TotalDegrees = MultiTurnValve.DefaultTotalDegrees;
 
-        // Left to settle this long when let go, in s.
-        private const float Settle = 0.5f;
+        /// <summary>A hundred steps of 1 % across the two full turns (7.2° per step).</summary>
+        internal const int Notches = MultiTurnValve.DefaultNotches;
+
+        // Smooth visual catch-up speed for scroll-wheel turns (2 full turns/s).
+        private const float ScrollDegreesPerSecond = 720f;
+        // Minimum spacing between audible detent clicks during fast spins, in s.
+        private const float ClickCooldown = 0.035f;
+
+        private static readonly AccessTools.FieldRef<RotaryBase, bool> IsInitialized =
+            AccessTools.FieldRefAccess<RotaryBase, bool>("isInitialized");
+        private static readonly AccessTools.FieldRef<RotaryBase, float> DiffThresholdField =
+            AccessTools.FieldRefAccess<RotaryBase, float>("diffThreshold");
+        private static readonly AccessTools.FieldRef<RotaryBase, HingeJoint> JointField =
+            AccessTools.FieldRefAccess<RotaryBase, HingeJoint>("hj");
+        private static readonly AccessTools.FieldRef<RotaryBase, HingeJointAngleFix> AngleFixField =
+            AccessTools.FieldRefAccess<RotaryBase, HingeJointAngleFix>("hjaf");
+        private static readonly AccessTools.FieldRef<RotaryBase, Rigidbody> BodyField =
+            AccessTools.FieldRefAccess<RotaryBase, Rigidbody>("rb");
+        private static readonly AccessTools.FieldRef<RotaryBase, Quaternion> InitialRotationField =
+            AccessTools.FieldRefAccess<RotaryBase, Quaternion>("initialLocalRotation");
+        private static readonly AccessTools.FieldRef<GrabHandlerHingeJoint, float> GrabTargetField =
+            AccessTools.FieldRefAccess<GrabHandlerHingeJoint, float>("newTargetPosition");
+        private static readonly AccessTools.FieldRef<LeverAudio, float> AudioMinAngle =
+            AccessTools.FieldRefAccess<LeverAudio, float>("minAngle");
+        private static readonly AccessTools.FieldRef<LeverAudio, float> AudioMaxAngle =
+            AccessTools.FieldRefAccess<LeverAudio, float>("maxAngle");
+        private static readonly Action<ControlImplBase, float> RequestValueUpdate =
+            (Action<ControlImplBase, float>)Delegate.CreateDelegate(
+                typeof(Action<ControlImplBase, float>),
+                AccessTools.Method(typeof(ControlImplBase), "RequestValueUpdate"));
+        private static readonly Func<RotaryBase, IEnumerator> CreateInitializeRoutine =
+            (Func<RotaryBase, IEnumerator>)Delegate.CreateDelegate(
+                typeof(Func<RotaryBase, IEnumerator>),
+                AccessTools.Method(typeof(RotaryBase), "Initialize"));
 
         private RotaryBase control;
-        private Patches.NotchScroll gate;
-        private SteppedJoint stepped;
-        private float holdAt;
+        private MultiTurnValve valve;
+        private FineScroll fineScroll;
+        private int openSign = 1;
+        private AudioClip notchClip;
+        private AudioSource clickSource;
 
-        /// <summary>Whether <paramref name="spec"/> is a valve to regear: a limited, stepped wheel turning less, in fewer steps.</summary>
+        private HingeJoint hj;
+        private HingeJointAngleFix hjaf;
+        private Rigidbody rb;
+        private GrabHandlerHingeJoint grabHandler;
+        private Quaternion initialRotation;
+        private bool bound;
+
+        private float displayedAngle;
+        private bool animatingScroll;
+        private bool screenDragging;
+        private bool physicalGrabbed;
+        private float lastPhysicalAngle;
+        private bool kinematicTaken;
+        private bool wasKinematic;
+        private float lastClickAt = float.NegativeInfinity;
+
+        /// <summary>
+        /// Whether <paramref name="spec"/> is a stock/CCL limited rotary valve
+        /// ready to be upgraded to multi-turn travel (stepped or continuous,
+        /// with finite hinge stops and no inner return spring).
+        /// </summary>
         internal static bool Fits(Rotary spec) =>
-            !(spec is null) && spec.useLimits && spec.useSteppedJoint && !spec.useInnerLimitSpring
-            && spec.notches >= 2 && spec.notches < Notches
-            && spec.jointLimitMax - spec.jointLimitMin > 1f && spec.jointLimitMax - spec.jointLimitMin < 2f * HalfTurn;
+            !(spec is null) && spec.useLimits && !spec.useInnerLimitSpring
+            && spec.jointLimitMax - spec.jointLimitMin > 1f
+            && (!spec.useSteppedJoint || (spec.notches >= 2 && spec.notches < Notches));
 
-        /// <summary>The wheel's travel and steps, before its control builds its joint.</summary>
+        /// <summary>
+        /// Configures <paramref name="spec"/> for unlimited multi-turn rotation
+        /// before <see cref="RotaryBase"/> builds its hinge joint.
+        /// </summary>
         internal static void Regear(Rotary spec)
         {
+            spec.useLimits = false;
+            spec.useSteppedJoint = false;
             spec.notches = Notches;
-            spec.jointLimitMin = -HalfTurn;
-            spec.jointLimitMax = HalfTurn;
-            spec.jointStartingPos = spec.invertDirection ? HalfTurn : -HalfTurn;
+            spec.jointLimitMin = 0f;
+            spec.jointLimitMax = 0f;
+            spec.jointStartingPos = 0f;
         }
 
-        /// <summary>Whether <paramref name="feeder"/> works the throttle of a stoker engine the mod runs.</summary>
-        private static bool WorksStoker(InteractablePortFeeder feeder)
+        /// <summary>
+        /// Returns the realistic full-turn travel for <paramref name="portId"/> on
+        /// <paramref name="car"/> if it is a steam globe valve on a locomotive the
+        /// mod manages, or 0 for switches, levers, and stock/excluded engines.
+        /// </summary>
+        internal static float TurnsForPort(TrainCar car, string portId)
         {
-            if (feeder == null || string.IsNullOrEmpty(feeder.portId))
-                return false;
-            var car = TrainCar.Resolve(feeder.gameObject);
-            var flow = car != null && car.SimController != null ? car.SimController.SimulationFlow : null;
-            return flow != null && flow.OrderedSimComps.OfType<RealisticStoker>().Any(s => s.ThrottlePort != null && s.ThrottlePort.id == feeder.portId);
+            if (car == null || string.IsNullOrEmpty(portId) || LeftStock.Is(car))
+                return 0f;
+            var sim = car.SimController;
+            var flow = sim != null ? sim.SimulationFlow : null;
+            if (flow == null)
+                return 0f;
+
+            // Stoker engine throttle (CCL native or S282 upgraded).
+            if (flow.OrderedSimComps.OfType<RealisticStoker>().Any(s => s.ThrottlePort != null && s.ThrottlePort.id == portId))
+                return MultiTurnValve.StokerThrottleTurns;
+
+            // Stoker distributor manifold globe valves.
+            if (portId == StokerJetControls.Master.PortId)
+                return MultiTurnValve.StokerMasterTurns;
+            for (var i = 1; i < StokerJetControls.Valves.Count; i++)
+                if (portId == StokerJetControls.Valves[i].PortId)
+                    return MultiTurnValve.StokerJetTurns;
+
+            // Mod-added cab steam globe valves.
+            if (portId == FeedwaterFit.Valve.PortId)
+                return MultiTurnValve.FeedPumpTurns;
+            if (portId == RealisticFirebox.JetsControl.PortId)
+                return MultiTurnValve.OverFireJetsTurns;
+            if (portId == DriftingFittings.ValveControl.PortId)
+                return MultiTurnValve.DriftingValveTurns;
+            if (portId == OilBurnerFit.Atomizer.PortId || portId == OilBurnerFit.Heater.PortId)
+                return MultiTurnValve.OilSteamValveTurns;
+
+            // Separate injector water regulating handwheels.
+            if (InjectorRig.TryGet(car, out var injectorRig)
+                && injectorRig.Circuits.Any(c => c.WaterValve != null && c.WaterValve.id == portId))
+                return MultiTurnValve.InjectorWaterTurns;
+
+            // Cab blower handwheel, only on engines whose fire the mod runs.
+            var managed = flow.OrderedSimComps.Any(c => c is RealisticFirebox || c is RealisticOilFirebox);
+            if (managed && sim.connectionsDefinition is SimConnectionDefinition graph
+                && graph.executionOrder != null && graph.portReferenceConnections != null)
+            {
+                var exhaust = graph.executionOrder.OfType<SteamExhaustDefinition>().FirstOrDefault();
+                if (exhaust != null)
+                {
+                    var blowerPort = graph.portReferenceConnections
+                        .FirstOrDefault(r => r.portReferenceId == $"{exhaust.ID}.BLOWER_CONTROL")?.portId;
+                    if (portId == blowerPort)
+                        return MultiTurnValve.BlowerTurns;
+                }
+            }
+
+            return 0f;
         }
+
+        private static float TurnsFor(InteractablePortFeeder feeder) =>
+            feeder == null ? 0f : TurnsForPort(TrainCar.Resolve(feeder.gameObject), feeder.portId);
+
+        /// <summary>
+        /// Whether a positive scroll/drag input opens (+1) or closes (-1) the
+        /// valve, matching stock <see cref="RotaryBase"/>'s scroll direction
+        /// for both spring-rotated and torque-rotated handwheels.
+        /// </summary>
+        internal static int OpenSign(Rotary spec)
+        {
+            if (spec is null)
+                return 1;
+            var scrollSign = spec.scrollWheelHoverScroll < 0f ? -1 : 1;
+            return spec.scrollWheelUseSpringRotation
+                ? scrollSign
+                : scrollSign * (spec.invertDirection ? -1 : 1);
+        }
+
+        internal static bool IsRotaryInitialized(RotaryBase rotary) =>
+            rotary != null && IsInitialized(rotary);
+
+        internal static IEnumerator CreateInitialize(RotaryBase rotary) =>
+            CreateInitializeRoutine(rotary);
 
         internal static void OnWake(RotaryBase rotary)
         {
-            if (rotary == null || rotary.GetComponent<StokerValveTravel>() != null || !Fits(rotary.Spec) || !WorksStoker(rotary.GetComponent<InteractablePortFeeder>()))
+            if (rotary == null || rotary.GetComponent<StokerValveTravel>() != null
+                || rotary.GetComponent<KeepSingleTurn>() != null || !Fits(rotary.Spec))
                 return;
+            var turns = TurnsFor(rotary.GetComponent<InteractablePortFeeder>());
+            if (!(turns > 0f))
+                return;
+            var sign = OpenSign(rotary.Spec);
+            var invert = rotary.Spec.invertDirection;
+            if (rotary.GetComponent<S282ContinuousWaterWheel>() is S282ContinuousWaterWheel s282Water && s282Water.InvertSpin)
+                invert = !invert;
+            var clip = rotary.Spec.notch;
             Regear(rotary.Spec);
-            var gate = rotary.GetComponent<Patches.NotchScroll>();
-            if (gate == null)
-                gate = rotary.gameObject.AddComponent<Patches.NotchScroll>();
-            gate.Fine = new Core.FineScroll();
-            // As much drag shut to full as a handwheel's few turns (#191).
-            var feel = rotary.GetComponent<Patches.LeverFeel>() ?? rotary.gameObject.AddComponent<Patches.LeverFeel>();
-            feel.Sensitivity = () => Core.StokerValveFeel.Sensitivity();
-            feel.InWorld = false;
-            rotary.gameObject.AddComponent<StokerValveTravel>();
+            DiffThresholdField(rotary) = float.PositiveInfinity;
+            var travel = rotary.gameObject.AddComponent<StokerValveTravel>();
+            travel.Setup(rotary, invert, sign, turns * 360f, clip);
+        }
+
+        private void Setup(RotaryBase rotary, bool invert, int sign, float totalDegrees, AudioClip clip)
+        {
+            control = rotary;
+            openSign = sign < 0 ? -1 : 1;
+            valve = new MultiTurnValve(invert, totalDegrees, Notches);
+            fineScroll = new FineScroll();
+            notchClip = clip;
+        }
+
+        private bool EnsureBound()
+        {
+            if (bound)
+            {
+                EnsureGrabHandlerSafe();
+                return true;
+            }
+            if (control == null || !IsInitialized(control))
+                return false;
+            hj = JointField(control);
+            hjaf = AngleFixField(control);
+            rb = BodyField(control);
+            initialRotation = InitialRotationField(control);
+            if (hj == null || rb == null)
+                return false;
+            hj.useLimits = false;
+            hj.useSpring = true;
+            DiffThresholdField(control) = float.PositiveInfinity;
+            var leverAudio = GetComponent<LeverAudio>();
+            if (leverAudio != null)
+            {
+                // Keep valve turning drag sound without spurious limit clunks at 0° mid-turn.
+                AudioMinAngle(leverAudio) = -270f;
+                AudioMaxAngle(leverAudio) = 270f;
+            }
+            valve.SetValue(control.Value);
+            displayedAngle = valve.SignedAngle;
+            ApplyPoseAndSpring(displayedAngle);
+            SetupClickAudio();
+            bound = true;
+            EnsureGrabHandlerSafe();
+            return true;
+        }
+
+        private void EnsureGrabHandlerSafe()
+        {
+            if (grabHandler == null)
+                grabHandler = GetComponent<GrabHandlerHingeJoint>();
+            if (grabHandler != null && grabHandler.resetTargetPositionOnUngrab)
+                grabHandler.resetTargetPositionOnUngrab = false;
+        }
+
+        private void SetupClickAudio()
+        {
+            if (notchClip == null || clickSource != null)
+                return;
+            clickSource = gameObject.AddComponent<AudioSource>();
+            clickSource.clip = notchClip;
+            clickSource.loop = false;
+            clickSource.playOnAwake = false;
+            clickSource.spatialBlend = 1f;
+            clickSource.rolloffMode = AudioRolloffMode.Linear;
+            clickSource.minDistance = 1f;
+            clickSource.maxDistance = 12f;
+            clickSource.dopplerLevel = 0f;
+            clickSource.volume = 0.7f;
+            var car = TrainCar.Resolve(gameObject);
+            if (car != null && car.interior != null)
+            {
+                var mixer = car.interior.GetComponentsInChildren<AudioSource>(true)
+                    .Select(s => s.outputAudioMixerGroup)
+                    .FirstOrDefault(g => g != null);
+                if (mixer != null)
+                    clickSource.outputAudioMixerGroup = mixer;
+            }
+        }
+
+        private void PlayClick()
+        {
+            if (clickSource == null || notchClip == null)
+                return;
+            if (Time.unscaledTime - lastClickAt < ClickCooldown)
+                return;
+            lastClickAt = Time.unscaledTime;
+            clickSource.PlayOneShot(notchClip, 0.7f);
+        }
+
+        internal void OnAcceptSetValue(float newValue)
+        {
+            if (valve == null || control == null || control.IsGrabbed())
+                return;
+            valve.SetValue(newValue);
+            if (!EnsureBound())
+                return;
+            if (!animatingScroll)
+            {
+                displayedAngle = valve.SignedAngle;
+                ApplyPoseAndSpring(displayedAngle);
+            }
+        }
+
+        internal void OnScroll(ScrollAction action)
+        {
+            if (action == ScrollAction.Release || valve == null || control == null)
+                return;
+            if (control.IsGrabbed() || !control.InteractionAllowed)
+                return;
+            var way = (action.IsPositive() ? 1 : -1) * openSign;
+            var steps = fineScroll.Take(Time.unscaledTime, way);
+            if (steps == 0)
+                return;
+            if (!valve.StepNotches(steps))
+                return;
+            RequestValueUpdate(control, valve.Value);
+            PlayClick();
+            if (EnsureBound())
+            {
+                EnterKinematic();
+                animatingScroll = true;
+            }
+        }
+
+        internal bool IsAtEnd(ScrollAction action) =>
+            valve != null && valve.IsAtEnd((action.IsPositive() ? 1 : -1) * openSign > 0);
+
+        internal void OnDragFeedValue(GrabHandlerHingeJoint handler, float value)
+        {
+            if (valve == null || control == null || !control.InteractionAllowed)
+                return;
+            grabHandler = handler;
+            handler.resetTargetPositionOnUngrab = false;
+            if (!EnsureBound())
+                return;
+            animatingScroll = false;
+            physicalGrabbed = false;
+            screenDragging = true;
+            EnterKinematic();
+
+            var changed = valve.DragOpening(value * openSign * MultiTurnValve.DragDegreesPerFeedUnit);
+            displayedAngle = valve.SignedAngle;
+            ApplyPoseAndSpring(displayedAngle);
+            GrabTargetField(handler) = valve.WrappedHingeAngle;
+            if (changed)
+            {
+                RequestValueUpdate(control, valve.Value);
+                PlayClick();
+            }
         }
 
         private void Update()
         {
-            if (stepped == null)
+            if (!EnsureBound())
                 return;
-            if (control.IsGrabbed() || gate.Turning)
+
+            var grabbed = control.IsGrabbed();
+            if (grabbed)
             {
-                stepped.enabled = true;
-                holdAt = Time.time + Settle;
-            }
-            else if (stepped.enabled && Time.time >= holdAt)
-                Hold();
-        }
-
-        // The wheel to its value, and no step read from it.
-        private void Hold()
-        {
-            stepped.enabled = false;
-            control.SetValue(control.Value);
-        }
-
-        /// <summary>The joint's notches and their angle; its Start allows no more than 50.</summary>
-        internal static void OnJointStart(SteppedJoint joint)
-        {
-            var travel = joint.GetComponent<StokerValveTravel>();
-            if (travel == null)
+                if (animatingScroll)
+                {
+                    animatingScroll = false;
+                    if (!screenDragging)
+                        ExitKinematic();
+                }
+                if (!screenDragging)
+                {
+                    // World-space drag or VR physical hand rotation: unwrap hinge angle across ±180°.
+                    if (!physicalGrabbed)
+                    {
+                        physicalGrabbed = true;
+                        lastPhysicalAngle = hjaf != null ? MultiTurnValve.Wrap180(hjaf.Angle) : valve.WrappedHingeAngle;
+                    }
+                    else if (hjaf != null)
+                    {
+                        var changed = valve.TrackPhysicalAngle(hjaf.Angle, ref lastPhysicalAngle, out var hitStop);
+                        displayedAngle = valve.SignedAngle;
+                        if (hitStop)
+                        {
+                            SetSpringTarget(valve.WrappedHingeAngle);
+                            if (grabHandler != null)
+                                GrabTargetField(grabHandler) = valve.WrappedHingeAngle;
+                        }
+                        if (changed)
+                        {
+                            RequestValueUpdate(control, valve.Value);
+                            PlayClick();
+                        }
+                    }
+                }
                 return;
-            joint.notches = Notches;
-            Traverse.Create(joint).Property("SingleNotchAngle").SetValue(2f * HalfTurn / (Notches - 1));
-            travel.control = joint.GetComponent<RotaryBase>();
-            travel.gate = joint.GetComponent<Patches.NotchScroll>();
-            travel.stepped = joint;
-            travel.Hold();
+            }
+
+            // Just released from a drag or physical grab: snap cleanly onto the detent and hold.
+            if (screenDragging || physicalGrabbed)
+            {
+                screenDragging = false;
+                physicalGrabbed = false;
+                valve.SnapToNotch();
+                displayedAngle = valve.SignedAngle;
+                ExitKinematic();
+                ApplyPoseAndSpring(displayedAngle);
+                if (grabHandler != null)
+                    GrabTargetField(grabHandler) = valve.WrappedHingeAngle;
+                RequestValueUpdate(control, valve.Value);
+                return;
+            }
+
+            // Smoothly spin the wheel through its two-turn arc while scrolling.
+            if (animatingScroll)
+            {
+                var target = valve.SignedAngle;
+                displayedAngle = Mathf.MoveTowards(displayedAngle, target, ScrollDegreesPerSecond * Time.deltaTime);
+                ApplyPoseAndSpring(displayedAngle);
+                if (Mathf.Abs(displayedAngle - target) <= 0.05f)
+                {
+                    displayedAngle = target;
+                    animatingScroll = false;
+                    ExitKinematic();
+                    ApplyPoseAndSpring(displayedAngle);
+                }
+            }
+        }
+
+        private void OnDisable()
+        {
+            animatingScroll = false;
+            screenDragging = false;
+            physicalGrabbed = false;
+            ExitKinematic();
+        }
+
+        private void EnterKinematic()
+        {
+            if (rb == null || kinematicTaken)
+                return;
+            wasKinematic = rb.isKinematic;
+            rb.isKinematic = true;
+            kinematicTaken = true;
+        }
+
+        private void ExitKinematic()
+        {
+            if (rb == null || !kinematicTaken)
+                return;
+            rb.isKinematic = wasKinematic;
+            kinematicTaken = false;
+        }
+
+        private void ApplyPoseAndSpring(float signedAngle)
+        {
+            var wrapped = MultiTurnValve.Wrap180(signedAngle);
+            transform.localRotation = initialRotation * Quaternion.AngleAxis(wrapped, hj.axis);
+            SetSpringTarget(wrapped);
+        }
+
+        private void SetSpringTarget(float wrappedAngle)
+        {
+            if (hj == null)
+                return;
+            var spring = hj.spring;
+            spring.targetPosition = wrappedAngle;
+            hj.spring = spring;
         }
     }
 
-    [HarmonyPatch(typeof(RotaryBase), "Awake")]
-    internal static class StokerValveWakePatch
+    /// <summary>
+    /// Marks a limited-arc rotary handle or in-place lever (such as the LMS
+    /// 8F's left-side 150° cab-bounded handle or the LMS 4F's in-place levers)
+    /// so <see cref="StokerValveTravel"/> leaves its physical arc intact.
+    /// </summary>
+    internal sealed class KeepSingleTurn : MonoBehaviour { }
+
+    [HarmonyPatch(typeof(RotaryBase))]
+    internal static class StokerValveRotaryPatches
     {
-        private static void Postfix(RotaryBase __instance)
+        [HarmonyPatch("Awake")]
+        [HarmonyPostfix]
+        private static void AfterAwake(RotaryBase __instance)
         {
             try
             {
                 StokerValveTravel.OnWake(__instance);
             }
-            catch (System.Exception e)
+            catch (Exception e)
             {
                 Main.Mod?.Logger.LogException("stoker valve travel", e);
             }
         }
+
+        [HarmonyPatch("OnEnable")]
+        [HarmonyPrefix]
+        private static bool BeforeOnEnable(RotaryBase __instance)
+        {
+            // CheckValueChange() is a 14-byte private non-virtual iterator factory
+            // that Mono JIT can inline directly into RotaryBase.OnEnable(), bypassing
+            // BeforeCheckValueChange and resetting unlocked (0..0 limit) valves to 0
+            // every 20 ms while turning. Intercepting virtual OnEnable() guarantees
+            // CheckValueChange() is never started on multi-turn valves.
+            if (__instance.GetComponent<StokerValveTravel>() == null)
+            {
+                try { StokerValveTravel.OnWake(__instance); }
+                catch (Exception e) { Main.Mod?.Logger.LogException("stoker valve travel", e); }
+            }
+            if (__instance.GetComponent<StokerValveTravel>() == null)
+                return true;
+            if (!StokerValveTravel.IsRotaryInitialized(__instance))
+                __instance.StartCoroutine(StokerValveTravel.CreateInitialize(__instance));
+            return false;
+        }
+
+        [HarmonyPatch("CheckValueChange")]
+        [HarmonyPrefix]
+        private static bool BeforeCheckValueChange(RotaryBase __instance, ref IEnumerator __result)
+        {
+            if (__instance.GetComponent<StokerValveTravel>() == null)
+                return true;
+            __result = Empty();
+            return false;
+        }
+
+        [HarmonyPatch("AcceptSetValue")]
+        [HarmonyPrefix]
+        private static bool BeforeAcceptSetValue(RotaryBase __instance, float newValue)
+        {
+            var travel = __instance.GetComponent<StokerValveTravel>();
+            if (travel == null)
+                return true;
+            travel.OnAcceptSetValue(newValue);
+            return false;
+        }
+
+        [HarmonyPatch(nameof(RotaryBase.Scroll))]
+        [HarmonyPrefix]
+        private static bool BeforeScroll(RotaryBase __instance, ScrollAction action)
+        {
+            var travel = __instance.GetComponent<StokerValveTravel>();
+            if (travel == null)
+                return true;
+            travel.OnScroll(action);
+            return false;
+        }
+
+        [HarmonyPatch(nameof(RotaryBase.IsAtEnd))]
+        [HarmonyPrefix]
+        private static bool BeforeIsAtEnd(RotaryBase __instance, ScrollAction action, ref bool __result)
+        {
+            var travel = __instance.GetComponent<StokerValveTravel>();
+            if (travel == null)
+                return true;
+            __result = travel.IsAtEnd(action);
+            return false;
+        }
+
+        private static IEnumerator Empty()
+        {
+            yield break;
+        }
     }
 
-    [HarmonyPatch(typeof(SteppedJoint), "Start")]
-    internal static class StokerValveJointPatch
+    [HarmonyPatch(typeof(GrabHandlerHingeJoint), nameof(GrabHandlerHingeJoint.FeedValue))]
+    internal static class StokerValveDragPatch
     {
-        private static void Postfix(SteppedJoint __instance) => StokerValveTravel.OnJointStart(__instance);
+        private static bool Prefix(GrabHandlerHingeJoint __instance, float value)
+        {
+            var travel = __instance.GetComponent<StokerValveTravel>();
+            if (travel == null)
+                return true;
+            travel.OnDragFeedValue(__instance, value);
+            return false;
+        }
     }
 }

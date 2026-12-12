@@ -270,26 +270,31 @@ namespace RealisticFiring.Sim
         /// <summary>The boiler readout used by the cab's calibrated gauge glass.</summary>
         public string WaterLevelPortId => boiler.waterLevelReadOut.id;
 
-        // The game's boiler shifts its glass by its length over its diameter,
-        // halved, times the tangent of its tilt (Boiler.SimulateWaterLevel).
+        // The boiler's length over its diameter.
         private static readonly AccessTools.FieldRef<Boiler, float> AspectRatio =
             AccessTools.FieldRefAccess<Boiler, float>("aspectRatio");
 
-        /// <summary>
-        /// How far the glass of <paramref name="boiler"/> moves for a grade of
-        /// 1 (rise over run) under the engine's front, in shares of a glass
-        /// spanning <paramref name="span"/> of the boiler's height.
-        /// </summary>
-        public static float GlassPerGrade(Boiler boiler, float span) =>
-            boiler != null && span > 1e-3f ? 0.5f * AspectRatio(boiler) / span : 0f;
+        // The grade under the boiler, its front up: its tilt is the car's pitch, down with the front down.
+        private static float GradeNow(Boiler boiler) => (float)System.Math.Tan(-boiler.angleExtIn.Value * System.Math.PI / 180.0);
+
+        // The water as it would stand level, a share of the boiler.
+        private static float StandingLevel(Boiler boiler)
+        {
+            var vessel = Vessel(boiler);
+            return vessel != null ? vessel.waterVolume / Mathf.Max(1f, TotalVolume(boiler)) : 0f;
+        }
 
         /// <summary>
-        /// How much higher the glass of <paramref name="boiler"/> reads than
-        /// the water stands level, from its tilt now, in shares of a glass
-        /// spanning <paramref name="span"/>: the game's own shift.
+        /// How much higher the glass of <paramref name="boiler"/> reads on
+        /// <paramref name="grade"/> (rise over run, its front up) than on the
+        /// level, its water standing at <paramref name="level"/> there, in
+        /// boiler levels (<see cref="BoilerTilt"/>).
         /// </summary>
-        public static float GlassTiltNow(Boiler boiler, float span) =>
-            boiler != null ? GlassPerGrade(boiler, span) * (float)System.Math.Tan(-boiler.angleExtIn.Value * System.Math.PI / 180.0) : 0f;
+        public static float GlassShift(Boiler boiler, float level, float grade) =>
+            boiler != null ? BoilerTilt.AtBackhead(level, grade, AspectRatio(boiler)) - level : 0f;
+
+        /// <summary>How much higher the glass of <paramref name="boiler"/> reads than the water stands level, from its tilt now, in boiler levels.</summary>
+        public static float GlassShiftNow(Boiler boiler) => boiler != null ? GlassShift(boiler, StandingLevel(boiler), GradeNow(boiler)) : 0f;
 
         public float CrownSheetLevelNormalized => CrownSheetLevel(boiler);
 
@@ -307,20 +312,12 @@ namespace RealisticFiring.Sim
 
         public float BlowdownRate => MaxBlowdownRate(boiler);
 
-        /// <summary>
-        /// Water from the crown sheet to the steam outlet, in kg: what the
-        /// glass spans, as the boiler's fireman knows it.
-        /// </summary>
-        public float GlassMass
+        /// <summary>The water filling <paramref name="span"/> of the boiler's level, in kg: what a glass showing that much spans.</summary>
+        public float MassOver(float span)
         {
-            get
-            {
-                var vessel = Vessel(boiler);
-                if (vessel == null || vessel.waterVolume <= 0f)
-                    return 0f;
-                var span = Mathf.Max(0f, boiler.steamOutletNormalizedWaterLevel - CrownSheetLevel(boiler));
-                return TotalVolume(boiler) * span * vessel.mass / vessel.waterVolume;
-            }
+            var vessel = Vessel(boiler);
+            return vessel == null || vessel.waterVolume <= 0f ? 0f
+                : TotalVolume(boiler) * Mathf.Max(0f, span) * vessel.mass / vessel.waterVolume;
         }
 
  internal static float? FitBlowdown(Boiler boiler, string livery)
@@ -848,7 +845,11 @@ namespace RealisticFiring.Sim
             var coldDrop = vessel != null && BelowBoilingNow
                 ? vessel.waterVolume / Mathf.Max(1f, TotalVolume(boiler)) * ColdWater.Shrink(vessel.waterTemp)
                 : 0f;
-            TrueLevel = boiler.waterLevelReadOut.Value - coldDrop;
+            // The water at the backhead by the barrel's own geometry, in
+            // place of the game's shift (BoilerTilt).
+            TrueLevel = vessel != null
+                ? BoilerTilt.AtBackhead(StandingLevel(boiler) - coldDrop, GradeNow(boiler), AspectRatio(boiler))
+                : boiler.waterLevelReadOut.Value;
             StepSwell(delta, vessel);
             var on = Main.Settings.BoilerWaterImpurities;
             if (on != wasOn)

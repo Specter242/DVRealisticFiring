@@ -84,7 +84,8 @@ namespace RealisticStackEffects
 
         // Beats still letting their steam out: at speed a beat's blowdown
         // outlasts the next few beats, and its return stroke takes two more.
-        private const int MostPendingBeats = 16;
+        // Room for that from each of three engines (#321).
+        private const int MostPendingBeats = 48;
 
         // Puffs at speed (up to ~15 beats/s, 8 particles each) and heavy
         // beats (up to 30 particles) need more room than the stock cap of
@@ -201,8 +202,18 @@ namespace RealisticStackEffects
             return car != null && OnCar.TryGetValue(car, out var roster)
                 && roster.TryGetMax(IsActivePlume, p => p.plumeTop, out top);
         }
-        private ExhaustBeatCounter beats;
-        private int beatsPerTurn = 4;
+        // The engines whose exhaust this stack takes, the one the game's
+        // smoke follows first, and each one's ports (enginePorts, by the same index).
+        private EngineBeats[] engines;
+        private EnginePorts[] enginePorts;
+
+        private struct EnginePorts
+        {
+            public Port Crank;
+            public Port Pressure;
+            // What it sends to the stack now, kg/s; null for the first, which always counts.
+            public Port ToStack;
+        }
 
         // A beat letting its steam out: its puff as it was released, how
         // many jet streaks and sooty core particles go with its particles,
@@ -211,6 +222,8 @@ namespace RealisticStackEffects
         {
             public Puff Puff;
             public BeatRelease Release;
+            // Whose crank pushes its steam out (engines).
+            public int Engine;
             public int Particles;
             public int Out;
             public int Streaks;
@@ -227,8 +240,6 @@ namespace RealisticStackEffects
         // for 8, the oldest went at 10 to 38 % of its strength.
         private readonly SurgeWave[] surgeWaves = new SurgeWave[24];
         private int surgeWaveCount;
-        private Port crankRotation;
-        private Port exhaustPressure;
         private Port totalFlow;
         private SteamExhaust exhaustSim;
         private Port boilerBroken;
@@ -650,19 +661,22 @@ namespace RealisticStackEffects
 #endif
             wispTrainSpeed += (wispSpeed - wispTrainSpeed) * (1f - Mathf.Exp(-dt / 0.5f));
 
-            var crossed = beats.Advance(crankRotation.Value);
-            var turned = beats.Turned;
-            var sinceBeat = beats.SinceBeat;
+            for (var i = 0; i < engines.Length; i++)
+            {
+                ref var ports = ref enginePorts[i];
+                engines[i].Read(ports.Crank.Value, ports.Pressure.Value, ports.ToStack == null || ports.ToStack.Value > 0f);
+            }
 #if !PUBLIC_RELEASE
             if (testing != null)
             {
                 // The test's beats, the engine standing.
                 var testTurned = Mathf.Max(0f, testing.Beats) * dt;
                 testBeats += testTurned;
-                crossed = (int)testBeats;
+                var crossed = (int)testBeats;
                 testBeats -= crossed;
-                turned = testTurned / beatsPerTurn;
-                sinceBeat = testBeats;
+                engines[0].Set(crossed, testTurned / engines[0].PerTurn, testBeats, testing.Exhaust);
+                for (var i = 1; i < engines.Length; i++)
+                    engines[i].Set(0, 0f, 0f, 0f);
             }
 #endif
             if (dt <= 0f)
@@ -718,7 +732,7 @@ namespace RealisticStackEffects
             else
             {
                 using (StackHost.TimePhase(PlumePhase.Emission))
-                    Blow(inputs, dt, crossed, turned, sinceBeat, carVelocity);
+                    Blow(inputs, dt, carVelocity);
             }
             sinceCarried = Mathf.Min(sinceCarried + dt, LongestPass);
             if (!PassDue())
@@ -787,7 +801,7 @@ namespace RealisticStackEffects
 
         // This frame's exhaust up the stack: the beats' puffs, the haze
         // between them, the hot gas's shimmer, and a melted plug's steam.
-        private void Blow(PlumeInputs inputs, float dt, int crossed, float turned, float sinceBeat, Vector3 carVelocity)
+        private void Blow(PlumeInputs inputs, float dt, Vector3 carVelocity)
         {
             // A beat with no steam behind it (drifting, regulator shut) makes no puff.
 
@@ -795,7 +809,7 @@ namespace RealisticStackEffects
             // regulator does now; a beat crossed this frame has gone on
             // only since the crank passed it.
             for (var i = 0; i < pendingBeatCount; i++)
-                ExhaustBlast.Step(ref pendingBeats[i].Release, dt, turned);
+                ExhaustBlast.Step(ref pendingBeats[i].Release, dt, engines[pendingBeats[i].Engine].Turned);
             var keptWaves = 0;
             for (var i = 0; i < surgeWaveCount; i++)
             {
@@ -819,16 +833,34 @@ namespace RealisticStackEffects
             var haze = PlumeModel.Between(tuning, inputs);
             exitSpeed = beating ? Mathf.Max(puffNow.Speed, haze.Speed) : haze.Speed;
             var beatsShare = Look.OneExhaust > 0.5f
-                ? PlumeModel.AsOne(ref puffNow, ref haze, beating ? Mathf.Abs(turned) * beatsPerTurn / dt : 0f)
+                ? PlumeModel.AsOne(ref puffNow, ref haze, beating ? EngineBeats.PerSecond(engines, dt) : 0f)
                 : 0f;
             if (beating)
             {
-                var beatSeconds = turned > 1e-6f ? dt / (turned * beatsPerTurn) : 0f;
-                var count = Mathf.Min(crossed, MaxBeatsPerFrame);
-                for (var i = 0; i < count; i++)
+                for (var e = 0; e < engines.Length; e++)
                 {
-                    var since = Mathf.Min(dt, (sinceBeat + (count - 1 - i)) * beatSeconds);
-                    BeginBeat(puffNow, inputs.ExhaustPressure, since, since / dt * turned, carVelocity);
+                    var engine = engines[e];
+                    var count = engine.Blowing ? Mathf.Min(engine.Crossed, MaxBeatsPerFrame) : 0;
+                    if (count == 0)
+                        continue;
+                    // Each engine's beat as hard as its own exhaust, all one
+                    // color: their steam meets in the smokebox.
+                    var puff = puffNow;
+                    if (engine.Pressure != inputs.ExhaustPressure)
+                    {
+                        var own = inputs;
+                        own.ExhaustPressure = engine.Pressure;
+                        puff = PlumeModel.ForBeat(tuning, own);
+                        puff.Color = puffNow.Color;
+                        puff.SmokeShare = puffNow.SmokeShare;
+                        puff.SmokeColor = puffNow.SmokeColor;
+                    }
+                    var beatSeconds = engine.Turned > 1e-6f ? dt / (engine.Turned * engine.PerTurn) : 0f;
+                    for (var i = 0; i < count; i++)
+                    {
+                        var since = Mathf.Min(dt, (engine.SinceBeat + (count - 1 - i)) * beatSeconds);
+                        BeginBeat(puff, e, engine.Pressure, since, since / dt * engine.Turned, carVelocity);
+                    }
                 }
             }
             ReleaseBeats(carVelocity);

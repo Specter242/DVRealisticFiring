@@ -507,7 +507,7 @@ namespace RealisticFiring.Visuals
             }
             var open = fit.Type == FeedHeaterType.Open;
             var gauge = StokerGauges.BuildOne(frame, cabPrefab, gaugePoint, open ? "FEED PUMP\nbar" : "FEEDWATER\nbar",
-                open ? 5f : 30f, open ? 1f : 5f, () => rig.PumpFlow.Gauge);
+                open ? 5f : 30f, open ? 1f : 5f, GaugeReader(rig, open));
             notes.Add(open ? "a cold-pump gauge" : "a delivery gauge");
             // Its gauge line, from behind the gauge into the boiler.
             notes.Add(toFloor
@@ -575,7 +575,7 @@ namespace RealisticFiring.Visuals
             frame.SetPositionAndRotation(onWall ? wall : at, Quaternion.LookRotation(onWall ? -normal : car.transform.forward, up));
             var open = fit.Type == FeedHeaterType.Open;
             var gauge = StokerGauges.BuildOne(frame, livery.interiorPrefab.transform, Vector3.zero,
-                open ? "FEED PUMP\nbar" : "FEEDWATER\nbar", open ? 5f : 30f, open ? 1f : 5f, () => rig.PumpFlow.Gauge);
+                open ? "FEED PUMP\nbar" : "FEEDWATER\nbar", open ? 5f : 30f, open ? 1f : 5f, GaugeReader(rig, open));
             var dial = frame.childCount > 0 ? frame.GetChild(frame.childCount - 1) : null;
             if (dial != null && onWall)
             {
@@ -589,6 +589,20 @@ namespace RealisticFiring.Visuals
             var local = car.transform.InverseTransformPoint(frame.position);
             return $"its {(open ? "cold-pump" : "delivery")} gauge " + (onWall ? "on the cab wall" : "facing the backhead (no wall found)") +
                    $" at ({local.x:F2}, {local.y:F2}, {local.z:F2}) m in the car frame" + (seated ? " (seated for the livery)" : "");
+        }
+
+        // Open-heater (Worthington SA) cold-pump gauges kick with each stroke of the reciprocating
+        // hot-water pump; closed centrifugal (Elesco) delivery gauges read steady.
+        private static System.Func<float> GaugeReader(InjectorRig rig, bool open)
+        {
+            if (!open)
+                return () => rig.PumpFlow.Gauge;
+            var pulse = new FeedPumpGaugePulse();
+            return () =>
+            {
+                var flow = rig.PumpFlow;
+                return pulse.Sample(Time.deltaTime, flow.Gauge, flow.Speed, flow.State);
+            };
         }
 
         // The cab's side wall out from a point: the first surface of the loco

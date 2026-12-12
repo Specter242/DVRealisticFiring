@@ -41,15 +41,20 @@ namespace RealisticFiring.Core
     /// <summary>One injector, as the next step reads it.</summary>
     public readonly struct InjectorReading
     {
-        public InjectorReading(InjectorState state, float waterValve, bool steamValve, bool tenderValveShut = false)
+        public InjectorReading(InjectorState state, float waterValve, bool steamValve, bool tenderValveShut = false,
+            float startPressure = InjectorSpec.DefaultStartPressure)
         {
             State = state;
             WaterValve = waterValve;
             SteamValve = steamValve;
             TenderValveShut = tenderValveShut;
+            StartPressure = startPressure;
         }
 
         public InjectorState State { get; }
+
+        /// <summary>Absolute bar needed for this injector to pick up.</summary>
+        public float StartPressure { get; }
 
         /// <summary>The water valve (or the one lever), 0 to 1.</summary>
         public float WaterValve { get; }
@@ -91,6 +96,7 @@ namespace RealisticFiring.Core
         public float GlassLevel;
         public GlassCheck GlassCheck;
         public IReadOnlyList<InjectorReading> Injectors;
+        public bool WaterComingIn;
         /// <summary>Whether the cold boiler is warming too fast and needs the fire eased.</summary>
         public bool BoilerWarmingTooFast;
         /// <summary>Whether the superheater elements are overheating with the throttle shut.</summary>
@@ -220,17 +226,15 @@ namespace RealisticFiring.Core
             bool lighterLightsCoal = false, bool sniftingOpen = false, bool driftingValve = false, SupplyHint? supplies = null,
             GlassCheck glassCheck = GlassCheck.Clear, float boilerPressure = GaugeGlassChoke.BlowMinPressure,
             bool boilerWarmingTooFast = false, bool superheaterHot = false, bool boostedStart = false,
-            bool workingHard = false, string shakeKey = null)
+            bool workingHard = false, string shakeKey = null, bool waterComingIn = false)
         {
             if (fire == null)
                 throw new ArgumentNullException(nameof(fire));
-            if (Injector(injectors) is Advice injector)
-                return injector;
             var canBlowGlass = GaugeGlassChoke.CanBlowThrough(boilerPressure);
             if (glassCheck == GlassCheck.Stuck && canBlowGlass)
                 return new Advice(AdviceLevel.Act, "The glass looks dead — don't trust it: check the try cocks and blow the glass through.");
-            if (glass < LowGlass)
-                return new Advice(AdviceLevel.Act, "Water's low in the glass: get the injector on.");
+            if (WaterAdvice(glass, boilerPressure, injectors, waterComingIn, !fire.FireOn) is Advice water)
+                return water;
             if (!fire.FireOn && lighterLightsCoal)
                 return new Advice(AdviceLevel.Watch, fire.CoalMass > 0f
                     ? "Coal is laid: light it with the lighter at the open fire door."
@@ -359,18 +363,13 @@ namespace RealisticFiring.Core
             var canBlowGlass = GaugeGlassChoke.CanBlowThrough(oil.BoilerPressure);
             // Water before fire: a fire lit over an empty glass burns the
             // crown sheet (audit 2026-11-09: the lighting steps came first).
-            if (!oil.FireOn && oil.GlassCheck == GlassCheck.Stuck && canBlowGlass)
-                return new Advice(AdviceLevel.Act, "The glass looks dead — don't trust it: check the try cocks and blow the glass through.");
-            if (!oil.FireOn && oil.GlassLevel < LowGlass)
-                return new Advice(AdviceLevel.Act, !IsCold(oil) ? "Water's low in the glass: get the injector on before you relight the fire." : "Water's low in the glass: fill her before you light the fire (a shed stand's water hose, or the hand pump).");
-            if (!oil.FireOn)
-                return IsCold(oil) ? Lighting(oil) : Relighting(oil);
-            if (Injector(oil.Injectors) is Advice injector)
-                return injector;
             if (oil.GlassCheck == GlassCheck.Stuck && canBlowGlass)
                 return new Advice(AdviceLevel.Act, "The glass looks dead — don't trust it: check the try cocks and blow the glass through.");
-            if (oil.GlassLevel < LowGlass)
-                return new Advice(AdviceLevel.Act, "Water's low in the glass: get the injector on.");
+            if ((oil.FireOn || oil.GlassLevel < LowGlass)
+                && WaterAdvice(oil.GlassLevel, oil.BoilerPressure, oil.Injectors, oil.WaterComingIn, !oil.FireOn) is Advice water)
+                return water;
+            if (!oil.FireOn)
+                return IsCold(oil) ? Lighting(oil) : Relighting(oil);
             if (oil.FeedRate > 0f && oil.Atomizing < OilFire.FlameAtomizing)
                 return new Advice(AdviceLevel.Act, (oil.AtomizerOpen ? "Too little atomizer steam" : "Atomizer shut")
                     + ": the oil's burning raw off the pan and brick, black and weak. Open the atomizer or shut the firing valve before she goes out.");
@@ -540,6 +539,32 @@ namespace RealisticFiring.Core
             }
         }
 
+        private static Advice? WaterAdvice(float glass, float pressure, IReadOnlyList<InjectorReading> injectors,
+            bool waterComingIn, bool fireOut)
+        {
+            var trouble = Injector(injectors);
+            if (glass >= LowGlass || trouble?.Level == AdviceLevel.Act)
+                return trouble;
+
+            const string low = "Water's low in the glass. ";
+            if (waterComingIn)
+                return new Advice(AdviceLevel.Act, low + (fireOut
+                    ? "Water is coming in. Wait for the glass to rise before lighting."
+                    : "Water is coming in. Ease off until the glass rises."));
+            if (injectors?.Any(i => i.State == InjectorState.Working) == true)
+                return new Advice(AdviceLevel.Act, low + "The injector is working but no water is getting in. Check the feed and overflow.");
+            if (injectors?.Any(i => i.State == InjectorState.Priming) == true)
+                return new Advice(AdviceLevel.Act, low + "Keep priming until the injector picks up, then open it up.");
+            var start = injectors?.Count > 0 ? injectors.Min(i => i.StartPressure) : InjectorSpec.DefaultStartPressure;
+            if (pressure < start || trouble.HasValue)
+            {
+                var fill = pressure <= BoilerWater.HoseMaxPressure ? "the hand pump or a shed water hose" : "the hand pump";
+                return new Advice(AdviceLevel.Act, low + "Too little steam for the injector. " +
+                    (fireOut ? $"Use {fill} to fill her before you light the fire." : $"Use {fill}."));
+            }
+            return new Advice(AdviceLevel.Act, low + (fireOut ? "You have steam. Get the injector on before you relight the fire." : "Ease off and get the injector on."));
+        }
+
         // The worst injector trouble, if any, and what to do about it.
         private static Advice? Injector(IReadOnlyList<InjectorReading> injectors)
         {
@@ -572,7 +597,7 @@ namespace RealisticFiring.Core
             // Open, with too little steam to take: no other line said why
             // nothing was going in (audit 2026-11-09).
             if (waiting)
-                return new Advice(AdviceLevel.Watch, "Too little steam for the injector to take: it picks up by itself as the pressure rises. Till then, the hand pump or a shed stand's water hose.");
+                return new Advice(AdviceLevel.Watch, "Too little steam for the injector to take: it picks up by itself as the pressure rises.");
             return null;
         }
     }

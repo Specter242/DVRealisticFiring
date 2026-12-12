@@ -136,16 +136,18 @@ namespace RealisticFiring.Core
         /// </summary>
         public float AuxiliarySteam;
 
-        /// <summary>The water in the glass, 0 at the crown sheet to 1 at the steam outlet.</summary>
+        /// <summary>The water in the cab's gauge glass, 0 at its foot to 1 at its top (<see cref="GlassScale"/>), less or more out of sight.</summary>
         public float Glass;
+
+        /// <summary>The crown sheet on the glass's scale: 0 at its foot, less under it.</summary>
+        public float Crown;
 
         /// <summary>
         /// How much higher the glass reads than the water stands level, in
         /// glass shares, from the engine's tilt now: up with its front up
         /// (the water runs back to the glass at the backhead), down with it
-        /// down. The game shifts the glass by the boiler's length over its
-        /// diameter, halved, times the grade: about a fifth of the glass for
-        /// 2 % on a long boiler.
+        /// down (<see cref="BoilerTilt"/>): about a seventh of the glass for 2 %
+        /// on the S282, a quarter on the S060's short glass.
         /// </summary>
         public float GlassTilt;
 

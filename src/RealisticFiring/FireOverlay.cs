@@ -216,9 +216,12 @@ namespace RealisticFiring
 
         private static string LocoName(TrainCar car) => car.ID;
 
-        private static IReadOnlyList<InjectorReading> Injectors(InjectorRig rig) => rig == null
-            ? new InjectorReading[0]
-            : rig.Circuits.Select(c => new InjectorReading(c.Flow.State, c.Feed.Value, c.SteamValve != null, c.TenderValveShut)).ToList();
+        internal static IReadOnlyList<InjectorReading> Injectors(InjectorRig rig) => rig == null
+            ? System.Array.Empty<InjectorReading>()
+            : rig.Circuits.Select(c => new InjectorReading(c.Flow.State, c.Feed.Value, c.SteamValve != null, c.TenderValveShut, c.Injector.Spec.StartPressure)).ToList();
+
+        internal static bool WaterComingIn(InjectorRig rig) =>
+            rig != null && (rig.Flow.WaterIn > 0f || rig.PumpFlow.WaterIn > 0f || rig.FillRate > 0f);
 
         // Glass and boiler, the same on every engine: the glass as the cab's
         // shows it, and the boiler's gauge against its working pressure, its
@@ -325,7 +328,7 @@ namespace RealisticFiring
                 waterRig != null && waterRig.DriftingWearing, LighterRule.LightsCoal, waterRig != null && waterRig.Drift.SniftingOpen,
                 DriftingFittings.Valve(firebox.Car), supplies, glassCheck, boilerPressure, warmingTooFast, superheaterHot,
                 firebox.StartupMultiplier > 1.01f, WorkingHard(firebox.Car),
-                Main.Settings.ShakeGrateKey.keyCode != KeyCode.None ? Main.Settings.ShakeGrateKey.keyCode.ToString() : null);
+                Main.Settings.ShakeGrateKey.keyCode != KeyCode.None ? Main.Settings.ShakeGrateKey.keyCode.ToString() : null, WaterComingIn(rig));
             if (advice.Level == AdviceLevel.Ok && firebox.StokerTableLoaded)
                 advice = new Advice(AdviceLevel.Watch, "Rake the back of the fire to clear the stoker table. Ease the feed or raise the jets to keep it clear.");
             return advice;

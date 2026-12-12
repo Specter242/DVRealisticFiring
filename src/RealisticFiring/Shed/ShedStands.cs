@@ -143,6 +143,8 @@ namespace RealisticFiring.Shed
             if (track == null)
                 return false;
             var id = track.FullID;
+            if (CustomMapSheds.IsShedTrackId(id))
+                return true;
             // A service station's track is often an unnamed one (Iron Mine
             // West's is "#Y-#S-129-#T", job 4087): only that list takes it.
             if (track.IsGeneric())
@@ -229,7 +231,7 @@ namespace RealisticFiring.Shed
         // occupied track avoids exempting a main line near a service station,
         // or an engine whose front has entered the shed but its pan has not.
         internal static bool CanDisposeAsh(TrainCar car) => car != null
-            && CanDisposeAsh(car.logicCar);
+            && (CanDisposeAsh(car.logicCar) || (car.RearBogie != null && CustomMapSheds.IsShedTrack(car.RearBogie.track)));
 
         internal static bool CanDisposeAsh(DV.Logic.Job.Car car) => IsAshDisposalTrack(car?.RearBogieTrack?.ID);
 
@@ -379,6 +381,7 @@ namespace RealisticFiring.Shed
             Looking.Reset();
             lookAt = refloorAt = sleepAt = lastSleepCheck = 0f;
             ShedHoses.ForgetTemplate();
+            CustomMapSheds.Reset();
             worldRoot = root;
         }
 
@@ -715,6 +718,19 @@ namespace RealisticFiring.Shed
                 Controls.Remove(gone);
             foreach (var gone in Hidden.Keys.Where(k => k == null).ToList())
                 Hidden.Remove(gone);
+            // A custom map's sheds, its maker's or those found on it: built as
+            // their tracks load, and looked for less and less often, as below.
+            if (CustomMapSheds.IsCustomMapLoaded)
+            {
+                var custom = WorldStreamingInit.IsLoaded ? CustomMapSheds.Current : null;
+                if (custom == null || ByRoundhouse.Count >= custom.Roundhouses.Count + custom.Shops.Count)
+                    return;
+                var builtBefore = ByRoundhouse.Count;
+                if (ShedHoses.Template() != null)
+                    BuildCustomMapStands(custom);
+                lookAt = Time.unscaledTime + Looking.After(ByRoundhouse.Count > builtBefore);
+                return;
+            }
             // Only the sites this map has, and none of them once all are
             // built: no scene-wide search for what isn't there (#239).
             var expected = ExpectedSites();
@@ -791,6 +807,20 @@ namespace RealisticFiring.Shed
 
  internal static IEnumerable<(string Key, RailTrack Track, float Along, int Side)> SupplyAnchors()
         {
+            var custom = CustomMapSheds.Current;
+            if (custom != null)
+            {
+                // When a custom manifest specifies authored startingSupplies,
+                // SupplyPlaces consumes them directly so sites are not duplicated.
+                if (custom.StartingSupplies.Count > 0)
+                    yield break;
+                foreach (var anchor in CustomSupplyAnchors(custom))
+                    yield return anchor;
+                yield break;
+            }
+            if (CustomMapSheds.IsCustomMapLoaded)
+                yield break;
+
             foreach (var (roundhouse, controller) in Found(Object.FindObjectsOfType<TurntableController>()))
             {
                 var stalls = controller.turntable.trackEnds
@@ -917,12 +947,121 @@ namespace RealisticFiring.Shed
             return BuildStandAt(kind, site, id, rail, outward, roundhouse.Aside, roundhouse.Turn, $"{roundhouse.Along:F1} m out", out line);
         }
 
+        private static void BuildCustomMapStands(CustomMapShedManifest custom)
+        {
+            var controllers = Object.FindObjectsOfType<TurntableController>();
+            foreach (var rh in custom.Roundhouses)
+            {
+                var siteKey = rh.Id;
+                if (ByRoundhouse.ContainsKey(siteKey))
+                    continue;
+                var resolved = new List<(CustomStallSpec Spec, RailTrack Track)>();
+                foreach (var stall in rh.Stalls)
+                {
+                    var track = CustomMapSheds.ResolveTrack(stall.LogicTrackId, stall.TrackObject, stall.Track, stall.TrackStart);
+                    if (track != null && track.curve != null)
+                        resolved.Add((stall, track));
+                }
+                if (resolved.Count < rh.Stalls.Count || resolved.Count == 0)
+                    continue;
+                var controller = CustomMapSheds.ResolveTurntable(rh, controllers);
+                var deckCentre = controller != null ? (Vector3?)DeckCentre(controller) : null;
+                var built = ByRoundhouse[siteKey] = new List<GameObject>();
+                var lines = new List<string>();
+                foreach (var (stall, track) in resolved)
+                {
+                    var standId = track.LogicTrack()?.ID?.FullID ?? stall.LogicTrackId ?? stall.Track;
+                    var curve = track.curve;
+                    var fromStart = deckCentre.HasValue
+                        ? Vector3.Distance(curve.GetPointAt(0f), deckCentre.Value) < Vector3.Distance(curve.GetPointAt(1f), deckCentre.Value)
+                        : !string.Equals(stall.DeckEnd, "end", StringComparison.OrdinalIgnoreCase);
+                    var share = Mathf.Clamp01(stall.Steam.Along / Mathf.Max(1f, curve.length));
+                    var t = fromStart ? share : 1f - share;
+                    var rail = curve.GetPointAt(t);
+                    var outward = curve.GetPointAt(Mathf.Clamp01(fromStart ? t + 0.02f : t - 0.02f)) - rail;
+                    var waterPlace = stall.Water != null
+                        ? (WaterPlace?)new WaterPlace(stall.Water.Along, stall.Water.Aside, stall.Water.Turn)
+                        : null;
+                    var isRepair = !string.IsNullOrEmpty(rh.RepairStall) && (
+                        string.Equals(stall.Track, rh.RepairStall, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(stall.LogicTrackId, rh.RepairStall, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(standId, rh.RepairStall, StringComparison.OrdinalIgnoreCase));
+                    foreach (var kind in HoseKind.All)
+                    {
+                        var stand = BuildStandAt(kind, siteKey, standId, rail, outward, stall.Steam.Aside, stall.Steam.Turn,
+                            $"{stall.Steam.Along:F1} m out", out var line, waterPlace);
+                        if (stand != null && kind == HoseKind.Water && (isRepair || Main.Session.HotWaterStands))
+                            line += MakeRepairStand(stand, standId);
+                        Keep(stand, kind, built);
+                        lines.Add(line);
+                    }
+                }
+                Main.Mod?.Logger.Log($"Custom map shed stands at roundhouse '{rh.Id}': {string.Join("; ", lines)}");
+            }
+
+            foreach (var shop in custom.Shops)
+            {
+                var siteKey = "shop " + shop.Id;
+                if (ByRoundhouse.ContainsKey(siteKey))
+                    continue;
+                var track = CustomMapSheds.ResolveTrack(shop.LogicTrackId, shop.TrackObject, shop.Track, shop.TrackStart);
+                if (track == null || !AlongTrack(track, shop.Steam.Along, out var rail, out var forward))
+                    continue;
+                var standId = FormattableString.Invariant($"{shop.Id} at {shop.Steam.Along:F1}");
+                var waterPlace = shop.Water != null
+                    ? (WaterPlace?)new WaterPlace(shop.Water.Along, shop.Water.Aside, shop.Water.Turn)
+                    : null;
+                var isRepair = shop.Repair ?? !custom.HasRoundhouseInArea(shop.Area);
+                var built = ByRoundhouse[siteKey] = new List<GameObject>();
+                var lines = new List<string>();
+                foreach (var kind in HoseKind.All)
+                {
+                    var stand = BuildStandAt(kind, siteKey, standId, rail, forward, shop.Steam.Aside, shop.Steam.Turn,
+                        $"{shop.Steam.Along:F1} m along", out var line, waterPlace);
+                    if (stand != null && kind == HoseKind.Water && (isRepair || Main.Session.HotWaterStands))
+                        line += MakeRepairStand(stand, standId);
+                    Keep(stand, kind, built);
+                    lines.Add(line);
+                }
+                Main.Mod?.Logger.Log($"Custom map shed stands at shop '{shop.Id}': {string.Join("; ", lines)}");
+            }
+        }
+
+        private static IEnumerable<(string Key, RailTrack Track, float Along, int Side)> CustomSupplyAnchors(CustomMapShedManifest custom)
+        {
+            foreach (var rh in custom.Roundhouses)
+            {
+                var stall = rh.Stalls.FirstOrDefault(s =>
+                    !string.IsNullOrEmpty(rh.RepairStall) && (
+                        string.Equals(s.Track, rh.RepairStall, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(s.LogicTrackId, rh.RepairStall, StringComparison.OrdinalIgnoreCase)))
+                    ?? rh.Stalls.FirstOrDefault();
+                if (stall == null)
+                    continue;
+                var track = CustomMapSheds.ResolveTrack(stall.LogicTrackId, stall.TrackObject, stall.Track, stall.TrackStart);
+                var pts = track?.GetKinkedPointSet()?.points;
+                if (pts == null || pts.Length < 2)
+                    continue;
+                var fromStart = !string.Equals(stall.DeckEnd, "end", StringComparison.OrdinalIgnoreCase);
+                var span = (float)pts[pts.Length - 1].span;
+                var along = fromStart ? stall.Steam.Along : span - stall.Steam.Along;
+                var side = (stall.Steam.Aside >= 0f ? 1 : -1) * (fromStart ? 1 : -1);
+                yield return (rh.Id, track, along, side);
+            }
+            foreach (var shop in custom.Shops)
+            {
+                var track = CustomMapSheds.ResolveTrack(shop.LogicTrackId, shop.TrackObject, shop.Track, shop.TrackStart);
+                if (track != null)
+                    yield return ("shop " + shop.Id, track, shop.Steam.Along, shop.Steam.Aside >= 0f ? 1 : -1);
+            }
+        }
+
         // A stand for a hose of kind beside a track at the rail point rail,
         // facing along it (toward outward), aside m to its right (to its left
         // when negative, the stand turned about so its spare hose lies away
         // from the track), turned turn degrees more; a water stand beside
         // where the steam stand is.
-        private static GameObject BuildStandAt(HoseKind kind, string site, string id, Vector3 rail, Vector3 outward, float aside, float turn, string along, out string line)
+        private static GameObject BuildStandAt(HoseKind kind, string site, string id, Vector3 rail, Vector3 outward, float aside, float turn, string along, out string line, WaterPlace? waterOverride = null)
         {
             outward = Vector3.ProjectOnPlane(outward, Vector3.up).normalized;
             if (outward.sqrMagnitude < 1e-6f)
@@ -937,7 +1076,7 @@ namespace RealisticFiring.Shed
             var facing = Quaternion.AngleAxis(turn, Vector3.up) * Quaternion.LookRotation(aside >= 0f ? outward : -outward, Vector3.up);
             if (kind == HoseKind.Water)
             {
-                var place = WaterFor(site, id);
+                var place = waterOverride ?? WaterFor(site, id);
                 footAt += facing * new Vector3(place.Aside, 0f, place.Along);
                 facing = Quaternion.AngleAxis(place.Turn, Vector3.up) * facing;
             }

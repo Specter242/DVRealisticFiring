@@ -107,7 +107,10 @@ namespace RealisticFiring.Core.Tests;
         // Human-paced rests retain less banked coal than the former rapid
         // catch-up. Allow a transient sag on this abrupt heavy pull, but
         // require recovery as well as the no-blowoff and live-fire checks.
-        Assert.True(low >= target - 1.8f, $"pressure fell to {low:F2}");
+        // Since #305 he stands with the draft off instead of filling the
+        // boiler, so he starts nearer the valve with less room to build: over
+        // 42 such approaches the lows average about a quarter bar lower.
+        Assert.True(low >= target - 2.2f, $"pressure fell to {low:F2}");
         Assert.True(engine.Pressure >= target - .75f, $"did not recover: {engine.Pressure:F2}");
     }
 
@@ -203,8 +206,9 @@ namespace RealisticFiring.Core.Tests;
     {
         // The S282 standing just under its safety valve, its injector good
         // for 20 kg/s: the cold feed pulls the pressure down at once (seen
-        // in game, 2026-10-10, started 33 times over a few minutes).
-        var engine = new Footplate(glass: 0.66f, pressure: 14.75f, injectorDelivery: 20f);
+        // in game, 2026-10-10, started 33 times over a few minutes). Under
+        // 14.85 he only shuts the draft off now (#305).
+        var engine = new Footplate(glass: 0.66f, pressure: 14.9f, injectorDelivery: 20f);
         engine.Standing = true;
         var runs = new List<float>();
         var run = -1f;
@@ -664,9 +668,12 @@ namespace RealisticFiring.Core.Tests;
         engine.Run(900f);
 
         output.WriteLine($"coal {engine.Fire.CoalMass:F1} kg, pressure {engine.Pressure:F2}, blower {engine.Blower:F2}, blown off {engine.BlownOff:F0} kg");
-        Assert.True(engine.Fire.CoalMass <= 0.25f * engine.Fire.Parameters.MaxCoalCapacity);
+        // With the draft off, over his mark (#305), the bed he has burns down
+        // slowly; he adds nothing to it and wants it thin.
+        Assert.Equal(0f, engine.CoalFired);
+        Assert.True(engine.Fireman.CoalTarget <= 0.25f * engine.Fire.Parameters.MaxCoalCapacity);
         Assert.True(engine.Pressure >= AutoFireman.PressureFor(FiremanMode.Road, engine.SafetyValve) - 1f);
-        Assert.True(engine.Blower > 0f);
+        Assert.Equal(0f, engine.BlownOff);
         Assert.True(engine.Fire.FireOn);
     }
 
@@ -1054,7 +1061,7 @@ namespace RealisticFiring.Core.Tests;
             Assert.True(fef.Man.Stoking);
             Assert.InRange(lowest, .95f, 1.05f);
             Assert.InRange(highest, .95f, 1.05f);
-            Assert.InRange(throttle * StokedFef.FullFeed, .8f * fef.Fire.ConsumptionRate, 1.2f * fef.Fire.ConsumptionRate);
+            Assert.InRange(GlobeValve.PlugThrottling.Flow(throttle) * StokedFef.FullFeed, .8f * fef.Fire.ConsumptionRate, 1.2f * fef.Fire.ConsumptionRate);
         }
     }
 

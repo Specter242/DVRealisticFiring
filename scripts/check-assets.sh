@@ -8,6 +8,7 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$repo/scripts/queue-unity.sh" ]]; then source "$repo/scripts/queue-unity.sh"; fi
 unity="${UNITY_EDITOR:-$HOME/Unity/Hub/Editor/2019.4.40f1/Editor/Unity}"
 bundle="${1:-$repo/fx/build/realisticfiring_fx}"
 stack="${2:-$repo/fx/build/realisticstackeffects_fx}"

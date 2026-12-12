@@ -397,7 +397,7 @@ public class SuperheaterCareTests
 
         var oilManOff = new AutoOilFireman { Mode = FiremanMode.Road };
         var oilOffActions = oilManOff.Step(0.1f, oilFire, shutOffCareDisabled);
-        Assert.True(oilOffActions.Blower >= 0.55f);
+        Assert.True(GlobeValve.BevelDisc.Flow(oilOffActions.Blower) >= 0.55f);
         Assert.True(oilOffActions.FiringValve > oilManOff.LeastFire);
     }
 }

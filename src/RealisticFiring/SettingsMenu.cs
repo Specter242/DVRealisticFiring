@@ -112,8 +112,7 @@ namespace RealisticFiring
                 : "Smoke, steam, and heat above the stack.");
             var enabled = GUI.enabled;
             GUI.enabled = enabled && !stackHandedOff;
-            s.SmokeQuality = Choice("Smoke quality", s.SmokeQuality, SmokeChoices,
-                "Medium: half-resolution smoke without its faintest parts. Low: fewer particles and less faint smoke too. In VR and forward rendering, both reduce particles instead of resolution. Auto: High, lowered while the frame rate is under 45 with smoke in the air and the lower quality helps, and raised again when it runs well.");
+            s.SmokeQuality = Choice("Smoke quality", s.SmokeQuality, SmokeChoices, SmokeDetail.Tooltip);
             s.SmokeSeason = Choice("Season", s.SmokeSeason, Seasons,
                 "Controls how much white steam condenses. When DV Seasons is running, its weather is used instead.");
             s.SteamVisibility = Slider("Steam visibility", PlumeSettings.ClampSteamVisibility(s.SteamVisibility),

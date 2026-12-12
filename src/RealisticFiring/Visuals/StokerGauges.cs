@@ -474,10 +474,14 @@ namespace RealisticFiring.Visuals
             }
         }
 
-        /// <summary>Moves the gauges' hands to the stoker's last tick.</summary>
+        /// <summary>Moves the gauges' hands to the stoker's last tick, with stroke pulsation on the engine gauge.</summary>
         internal sealed class StokerGaugeDriver : MonoBehaviour
         {
+            private const float DefaultRevsPerSec = 1.5f;
+            private const float DefaultWorkingPressure = 2.5f;
+
             private readonly List<(IndicatorGauge Needle, Reading Reading)> hands = new List<(IndicatorGauge, Reading)>();
+            private readonly StokerGaugePulse enginePulse = new StokerGaugePulse();
 
             public TrainCar Car { get; set; }
 
@@ -487,11 +491,19 @@ namespace RealisticFiring.Visuals
             {
                 if (!FireboxRegistry.TryGet(Car, out var firebox) || !(firebox.LastStoker is StokerFlow flow))
                     return;
+                var spec = firebox.StokerModel?.Spec;
+                var engineBar = enginePulse.Sample(
+                    Time.deltaTime,
+                    flow.EnginePressure,
+                    firebox.StokerEngineSpeed,
+                    spec != null ? spec.RevolutionsPerSecond : DefaultRevsPerSec,
+                    spec != null ? spec.EngineWorkingPressure : DefaultWorkingPressure,
+                    flow.Jammed);
                 foreach (var (needle, reading) in hands)
                 {
                     if (needle == null)
                         continue;
-                    var bar = Read(flow, reading);
+                    var bar = reading == Reading.Engine ? engineBar : Read(flow, reading);
                     if (Mathf.Abs(needle.Value - bar) > NeedleUpdateThresholdBar)
                         needle.Value = bar;
                 }

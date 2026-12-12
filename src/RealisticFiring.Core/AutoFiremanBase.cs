@@ -101,6 +101,11 @@ namespace RealisticFiring.Core
         /// levelled (a player's screenshot, 2026-10-18).
         /// </summary>
         public const float GlassTop = 0.9f;
+
+ public const float GlassFull = 0.92f;
+
+        /// <summary>The least water over the crown sheet on the grade he is on, as a share of the glass: before all else.</summary>
+        public const float CrownCover = 0.15f;
         public const float SacrificeFromWork = 0.5f;
         public const float SacrificeFrom = 0.5f;
         public const float SacrificeOver = 1.5f;
@@ -183,6 +188,10 @@ namespace RealisticFiring.Core
         protected const float SoakMargin = 0.3f;
         private const float SoakRelease = 1f;
 
+        // How long he gives a fire with its draft shut to die down, in s,
+        // before he soaks its heat up with feed instead.
+        private const float DraftTells = 30f;
+
         /// <summary>
         /// Once on, the injector runs at least this long, and once off rests
         /// this long, in s, unless the glass strays three bands from his goal:
@@ -254,6 +263,14 @@ namespace RealisticFiring.Core
         private float plannedForWork;
         private float roadPlan, reserveAhead;
         private bool soaking;
+        private float draftShutFor;
+
+        /// <summary>Whether he has the draft off the fire, as far as his kind of fire lets him: before he soaks its heat up with feed.</summary>
+        protected virtual bool DraftShut => true;
+
+        /// <summary>Whether he keeps the draft on whatever the gauge says, to burn off a heavy fire: then the feed takes the heat up at once.</summary>
+        protected virtual bool DraftKept => false;
+
         private float brokenRest;
         private bool blowingDown;
         private float burstLeft;
@@ -650,21 +667,31 @@ namespace RealisticFiring.Core
             if (call == FiremanCall.EasingOff || StopComing)
                 goal = GlassEasing;
             var quiet = HeardWork <= WorkingShare;
-            if (quiet && r.Pressure >= r.SafetyValve - SoakMargin)
+            // The draft off the fire first, and given time to tell: he soaks
+            // the heat up only if the pressure still climbs, or the safety
+            // valve is about to lift.
+            draftShutFor = DraftShut ? draftShutFor + dt : 0f;
+            if (quiet && (r.Pressure >= r.SafetyValve - LiftMargin
+                          || r.Pressure >= r.SafetyValve - SoakMargin && (DraftKept || draftShutFor >= DraftTells && PressureTrend > 0f)))
                 soaking = true;
-            else if (!quiet || r.Pressure < r.SafetyValve - SoakRelease)
+            else if (!quiet || !DraftShut && !DraftKept && r.Pressure < r.SafetyValve - SoakMargin || r.Pressure < Math.Max(PressureTarget, r.SafetyValve - SoakRelease))
                 soaking = false;
             if (soaking)
                 goal = Math.Max(goal, GlassSoak);
-            // The glass in sight on the road ahead, the crown sheet covered first.
+            // The glass in sight on the road ahead, its foot before its top.
+            // But water wanted for a descent still ahead never fills the glass
+            // here: climbing to it, he fills as the road levels. Only the
+            // crown sheet, on the grade he is on, comes before that.
             var up = Math.Max(0f, Math.Max(r.GlassTilt, r.GlassTiltHigh));
             var down = Math.Min(0f, Math.Min(r.GlassTilt, r.GlassTiltLow));
-            goal = Math.Max(Math.Min(goal, GlassTop - up), GlassLeast - down);
+            var floor = Math.Max(Math.Min(GlassLeast - down, GlassTop - Math.Max(0f, r.GlassTilt)),
+                r.Crown + CrownCover - Math.Min(0f, r.GlassTilt));
+            goal = Math.Max(Math.Min(goal, GlassTop - up), floor);
             // The fire out a while, only his floor, to cover the crown sheet.
             fireOutFor = fireOn ? 0f : fireOutFor + dt;
             var deadFire = fireOutFor >= FireOutFeeds;
             if (deadFire)
-                goal = GlassLeast - down;
+                goal = floor;
             // Where he holds it as the glass reads it here.
             GlassTarget = goal + r.GlassTilt;
 
@@ -681,7 +708,7 @@ namespace RealisticFiring.Core
                 pumpRest = PumpRest;
             // He takes it up with no less steam than starts the injector, unless
             // the water is under his floor and only the pump can feed it.
-            var pumpSteam = r.Pressure >= r.InjectorStartPressure || seenGlass < GlassLeast - down;
+            var pumpSteam = r.Pressure >= r.InjectorStartPressure || seenGlass < floor;
             var usePump = r.HasPump && pumpRest <= 0f && (onPump ? standingFor < PumpDrop : steamOnFor >= PumpAfter && pumpSteam);
             if (usePump != onPump)
             {
@@ -693,6 +720,7 @@ namespace RealisticFiring.Core
             // least and the glass still high does it go off.
             feedingFor += dt;
             var stray = 3f * GlassBand;
+            var full = seenGlass + r.GlassTilt >= GlassFull && seenGlass > floor;
             var injectorLeast = r.InjectorLeast > 0f ? Math.Min(1f, r.InjectorLeast + LeastMargin)
                 : InjectorSpec.OpenThreshold + 0.02f;
             var least = onPump ? PumpLeast : injectorLeast;
@@ -704,13 +732,13 @@ namespace RealisticFiring.Core
             // heats it waits for the pressure.
             var storing = seenGlass >= GlassGoal;
             var shortBy = PressureTarget - r.Pressure;
-            if (!feeding && seenGlass < goal - GlassBand && (feedingFor >= LeastRest || seenGlass < goal - stray)
+            if (!feeding && !full && seenGlass < goal - GlassBand && (feedingFor >= LeastRest || seenGlass < goal - stray)
                 && (!storing || shortBy < 0.5f * FillShortfall))
             {
                 feeding = true;
                 feedingFor = 0f;
             }
-            else if (feeding && (deadFire && seenGlass > goal + GlassBand
+            else if (feeding && (full || deadFire && seenGlass > goal + GlassBand
                                  || seenGlass > goal + GlassBand && feedingFor >= LeastRun && turnedDown
                                  || seenGlass > goal + stray
                                  || storing && turnedDown && shortBy > FillShortfall))
@@ -729,7 +757,7 @@ namespace RealisticFiring.Core
             // With the first alone, a long hard climb took the water down to
             // the crown sheet (tracker #244).
             var firstFull = onPump ? pumpLever >= 1f - 1e-3f : r.Injector == InjectorState.Working && feedLever >= 1f - 1e-3f;
-            var backupBelow = Math.Max(GlassLeast - down, goal - stray);
+            var backupBelow = Math.Max(floor, goal - stray);
             var hasBackup = onPump || r.HasSecondInjector;
             if (!hasBackup || !canFeed || seenGlass > Math.Max(backupBelow + GlassBand, goal))
                 backupFeeding = false;
@@ -738,7 +766,7 @@ namespace RealisticFiring.Core
             if (onPump)
             {
                 actions.Injector = 0f;
-                actions.Pump = canFeed
+                var pumpFlow = canFeed
                     ? Regulate(dt, r, goal, least, r.PumpFullFeed, ref pumpLever, ref pumpPerWork, hardAhead)
                     : 0f;
                 // Choked under where it races as the steam shuts, while an open
@@ -756,12 +784,15 @@ namespace RealisticFiring.Core
                 // Soaking with the safety valve about to lift and the steam shut, wide open at once:
                 // turned up a glance at a time, the heat of a pull's fire lifted it as the steam shut.
                 if (lifting && soaking && !steamOn && canFeed && r.Pump != FeedPumpState.Racing)
-                    actions.Pump = pumpLever = 1f;
-                if (actions.Pump > 0f && (!steamOn && !lifting && (r.Standing || steamOffFor < PumpChokeTime) || r.Pump == FeedPumpState.Racing))
+                    pumpFlow = pumpLever = 1f;
+                if (pumpFlow > 0f && (!steamOn && !lifting && (r.Standing || steamOffFor < PumpChokeTime) || r.Pump == FeedPumpState.Racing))
                 {
-                    actions.Pump = Math.Min(actions.Pump, PumpDriftValve);
+                    pumpFlow = Math.Min(pumpFlow, PumpDriftValve);
                     pumpLever = Math.Min(pumpLever, PumpDriftValve);
                 }
+                actions.Pump = pumpFlow > 0f
+                    ? Math.Max(PumpLeast, GlobeValve.PlugThrottling.LiftForFlow(pumpFlow))
+                    : 0f;
                 if (actions.Pump <= 0f)
                 {
                     pumpLever = float.NaN;
@@ -775,7 +806,8 @@ namespace RealisticFiring.Core
                 // the steam wide open and the feed regulated with the water
                 // valve. Stopping, the steam shut and the water after it, so a
                 // non-lifter runs none out of the overflow.
-                var start = Math.Max(least, StartWater);
+                var startFlow = Math.Max(least, StartWater);
+                var start = GlobeValve.PlugThrottling.LiftForFlow(startFlow);
                 var watered = r.InjectorLever > InjectorSpec.OpenThreshold + 0.05f;
                 switch (r.Injector)
                 {
@@ -791,8 +823,11 @@ namespace RealisticFiring.Core
                         actions.InjectorSteam = canFeed ? InjectorSpec.SteamPrime : 0f;
                         break;
                     case InjectorState.Working:
-                        actions.Injector = canFeed
+                        var waterFlow = canFeed
                             ? Regulate(dt, r, goal, least, r.InjectorFullFeed, ref feedLever, ref leverPerWork, hardAhead)
+                            : 0f;
+                        actions.Injector = waterFlow > 0f
+                            ? Math.Max(InjectorSpec.OpenThreshold + 0.03f, GlobeValve.PlugThrottling.LiftForFlow(waterFlow))
                             : 0f;
                         actions.InjectorSteam = actions.Injector > 0f ? 1f : 0f;
                         break;

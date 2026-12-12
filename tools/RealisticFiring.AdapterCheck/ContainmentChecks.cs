@@ -39,6 +39,10 @@ namespace RealisticFiring.AdapterCheck
             // A coupling in the hand is told where it goes, from where the
             // connection sits on the engine (the S282's blower fitting is low
             // on the left of the smokebox; a water connection sits by the cab).
+            // The smokebox's own side there, read from the stock body's mesh: 0.810 m out, facing 17 degrees down (#295).
+            var over = Shed.ShedConnections.OverSecondPump;
+            check(Math.Abs(over.At.x + 0.810f) < 0.01f && over.At.y > 2.3f && Math.Abs(over.Down - 17f) < 1f && Math.Abs(over.Out) < 0.01f,
+                "the S282's blower connection over its second air pump is seated on the smokebox, not off the car's box collider");
             check(Shed.ShedConnections.Describe(new UnityEngine.Vector3(-1.2f, 1.1f, 8f), 11f) == "low on the left side, toward the front"
                   && Shed.ShedConnections.Describe(new UnityEngine.Vector3(1.3f, 2f, -7f), 11f) == "on the right side, toward the rear"
                   && Shed.ShedConnections.Describe(new UnityEngine.Vector3(0f, 3f, 1f), 11f) == "high on the centerline, about the middle",

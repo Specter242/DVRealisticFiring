@@ -29,22 +29,9 @@ namespace RealisticFiring.Visuals
         // the door end, where the door looks down on its edge.
         internal const float DoorSlope = 0.07f;
 
-        // Under this share of an even share of coal a burning zone is thin:
-        // the draft rushes through and it burns white-hot.
-        private const float ThinShare = 0.3f;
-
-        // How far ash holds a zone's glow below white: by this much at a
-        // zone that is all ash.
-        private const float DirtyFireDulling = 0.55f;
-
-        // A zone with this share of its coal burning glows all through; the
-        // green coal in it lies as dark lumps on the fire. Stoked coal keeps
-        // about a third of a working bed green, and a fresh round more.
-        private const float LitShare = 0.5f;
-
         // Over a forced fire green coal catches from below almost at once:
-        // at full forcing only this share of it still shows dark.
-        private const float ForcedGreenShows = 0.5f;
+        // at full forcing only this share of it still shows dark on a heap.
+        private const float ForcedGreenShows = BedVisuals.ForcedGreenShows;
 
         // The drawn work waits while nobody can see the coal: behind a shut
         // door, or farther off than the firebox's volume is drawn (a loaded
@@ -326,30 +313,27 @@ namespace RealisticFiring.Visuals
                 var coal = zone.Coal;
                 SetThin(i, coal);
 
-                // Lit coal glows even when burning slowly and brighter as it is
-                // forced. The back draws hardest, but a forced fire lights the
-                // whole bed. Green coal dims a zone only where it smothers it.
-                var own = fire.ZoneForcing((GrateZone)i);
-                forcing[i] = Mathf.Max(own, 0.5f * (own + fireForcing));
-                var lit = fire.FireOn && coal > 0f ? Mathf.Clamp01(zone.Burning / coal / LitShare) : 0f;
-                var burn = lit * (0.2f + 0.8f * forcing[i]);
-                // Ash lies at the bottom of the fire and chokes it: a dirty fire
-                // will not burn white, "a red fire" (Santa Fe 1921 p.34).
-                var dirt = Mathf.Clamp01(1.5f * zone.Ash / (zone.Ash + coal + 0.1f));
-                // A thin, burning patch over a clean grate is a hole: the draft
-                // rushes through it white-hot. Over ash it is only dying.
-                var thin = fire.FireOn && zone.Burning > 0f ? 1f - Mathf.Clamp01(coal / (ThinShare * zoneShare)) : 0f;
+                var look = BedVisuals.Evaluate(
+                    fire.FireOn,
+                    coal,
+                    zone.Burning,
+                    zone.Fresh,
+                    zone.Ash,
+                    zone.Clinker,
+                    zoneShare,
+                    fire.ZoneForcing((GrateZone)i),
+                    fireForcing);
+                forcing[i] = look.Forcing;
                 // The coal's glow follows its burning, quickly up and slowly
                 // down: a starved bed's incandescent coke dims over seconds as
                 // it cools, not at once (the council on the over-fire jets,
                 // 2026-11-14: with the grate starved it went dull in 5 to 8 s).
-                var glowing = Mathf.Min(Mathf.Clamp01(Mathf.Lerp(burn, 1f, 0.7f * thin * (1f - dirt))), 1f - DirtyFireDulling * dirt);
+                var glowing = look.TargetHeat;
                 heat[i] += (glowing - heat[i]) * (1f - Mathf.Exp(-Time.deltaTime / (glowing < heat[i] ? GlowFalls : GlowRises)));
-                green[i] = coal > 0f ? zone.Fresh / coal : 0f;
-                cover[i] = green[i] * (1f - (1f - ForcedGreenShows) * forcing[i] * forcing[i]);
-                // Grey ash shows only where the fire has burned down to it.
-                ash[i] = dirt * (1f - Mathf.Clamp01(coal / (ThinShare * zoneShare)));
-                clinker[i] = Mathf.Clamp01(1.2f * zone.Clinker / (zone.Clinker + coal + 0.1f));
+                green[i] = look.Green;
+                cover[i] = look.Cover;
+                ash[i] = look.Ash;
+                clinker[i] = look.Clinker;
             }
 
             MeasureScatter();

@@ -60,12 +60,7 @@ namespace RealisticFiring
 
         // Two players' frame rate fell from 60 to 15 with the plume
         // (Nexus, 2026-10-25); Core.SmokeDetail.
-        [Draw("Smoke quality", DrawType.ToggleGroup, InvisibleOn = "#ChimneyHandedOff|True", Tooltip =
-            "Medium: half-resolution smoke without its faintest parts. Low: fewer particles\n" +
-            "and less faint smoke too. In VR and forward rendering, both reduce particles\n" +
-            "instead of resolution. Auto: High, lowered while the frame rate is under 45 with\n" +
-            "smoke in the air and the lower quality helps, and raised again when it runs\n" +
-            "well.")]
+        [Draw("Smoke quality", DrawType.ToggleGroup, InvisibleOn = "#ChimneyHandedOff|True", Tooltip = RealisticStackEffects.Core.SmokeDetail.Tooltip)]
         public RealisticStackEffects.Core.SmokeQuality SmokeQuality = RealisticStackEffects.Core.SmokeQuality.High;
 
         [Draw("Season for the chimney's steam", DrawType.ToggleGroup, InvisibleOn = "#ChimneyHandedOff|True", Tooltip =

@@ -7,12 +7,17 @@ public class StokerHandlingTests
     private static readonly FireboxParameters Box = new FireboxParameters(180f, 90f, 0.6f);
     private static Stoker New(float fines = 0.25f) => new Stoker(new StokerSpec(Box, 2.5f)
         { FinesShare = fines, MeanCoalBetweenJams = 0f }, Box, new Random(4));
-    private static StokerInputs Input(float moisture = CoalMoisture.Delivered, float throttle = 1f, float jets = 0.35f) => new StokerInputs
+    private static StokerInputs Input(float moisture = CoalMoisture.Delivered, float throttle = 1f, float jets = 0.35f)
     {
-        Controls = new StokerControls { Direction = StokerDirection.Forward, Throttle = throttle, MasterJet = jets,
-            LeftBack = 0.6f, RightBack = 0.6f, LeftFront = 0.6f, RightFront = 0.6f, Fines = 0.5f },
-        BoilerPressure = 15f, TenderCoal = 10000f, CoalMoisture = moisture,
-    };
+        var controls = StokerControls.Working(GlobeValve.PlugThrottling.LiftForFlow(throttle));
+        controls.Direction = StokerDirection.Forward;
+        controls.MasterJet = GlobeValve.BevelDisc.LiftForFlow(jets);
+        return new StokerInputs
+        {
+            Controls = controls,
+            BoilerPressure = 15f, TenderCoal = 10000f, CoalMoisture = moisture,
+        };
+    }
 
     [Theory]
     [InlineData(0.03f, 0.1f)]

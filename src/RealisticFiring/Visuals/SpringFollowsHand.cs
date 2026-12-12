@@ -48,6 +48,12 @@ namespace RealisticFiring.Visuals
                 control = GetComponent<ControlImplBase>();
                 if (control == null)
                     return;
+                // Multi-turn handwheels manage their own spring target and hard stops in VR.
+                if (GetComponent<StokerValveTravel>() != null)
+                {
+                    enabled = false;
+                    return;
+                }
                 inVr = IsVrControl(control.GetType());
             }
             if (!inVr)

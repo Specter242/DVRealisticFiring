@@ -31,6 +31,9 @@ namespace RealisticFiring.Core
 
  public sealed class BoilerWater
     {
+        /// <summary>The highest absolute pressure in bar at which the shed hose can fill a boiler.</summary>
+        public const float HoseMaxPressure = 1.5f;
+
         // Feed water's solids by quality, in ppm: good, average, bad (about 9,
         // 20, and 47 grains a gallon).
         private static readonly float[] FeedPpm = { 150f, 350f, 800f };

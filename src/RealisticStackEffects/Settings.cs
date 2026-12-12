@@ -15,12 +15,7 @@ namespace RealisticStackEffects
     public class Settings : UnityModManager.ModSettings, IDrawable
     {
         [Header("Chimney smoke")]
-        [Draw("Smoke quality", DrawType.ToggleGroup, Tooltip =
-            "For a slower graphics card. Medium: half-resolution smoke without its faintest\n" +
-            "parts. Low: half the particles and less faint smoke too. In VR and forward\n" +
-            "rendering, both reduce particles instead of resolution (half and a quarter).\n" +
-            "Auto: High, lowered while the frame rate is under 45 with smoke in the air and\n" +
-            "the lower quality helps, and raised again when it runs well.")]
+        [Draw("Smoke quality", DrawType.ToggleGroup, Tooltip = SmokeDetail.Tooltip)]
         public SmokeQuality SmokeQuality = SmokeQuality.High;
 
         // The game has no temperature or humidity; the exhaust's white

@@ -127,6 +127,8 @@ namespace RealisticFiring
                 FiringTabletPanel.GiveOrder(car, slot - FiringTabletPanel.Pages);
             else if (page == FiringTabletPanel.ChecklistPage)
                 v.Panel.HandleChecklistAction(car, slot - FiringTabletPanel.Pages);
+            else if (page == FiringTabletPanel.UpgradesPage)
+                v.Panel.HandleUpgradesAction(slot - FiringTabletPanel.Pages);
             ReadNow(v, car);
         }
 

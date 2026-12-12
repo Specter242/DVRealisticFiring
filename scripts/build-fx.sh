@@ -9,6 +9,7 @@
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$repo/scripts/queue-unity.sh" ]]; then source "$repo/scripts/queue-unity.sh"; fi
 unity="${UNITY_EDITOR:-$HOME/Unity/Hub/Editor/2019.4.40f1/Editor/Unity}"
 project="$repo/fx/RealisticFiringFX"
 out="$repo/fx/build"

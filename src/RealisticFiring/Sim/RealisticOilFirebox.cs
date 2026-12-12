@@ -405,8 +405,9 @@ namespace RealisticFiring.Sim
         /// <summary>The automatic fireman on this loco, once its cab is set up.</summary>
         internal FiremanRig Fireman { get; set; }
 
-        /// <summary>The fireman's mode in the save, for a fireman not yet set up when it loaded.</summary>
-        internal FiremanMode SavedFiremanMode { get; private set; }
+        /// <summary>The fireman's orders in the save, for a fireman not yet set up when it loaded.</summary>
+        internal FiremanSave SavedFireman { get; private set; }
+        internal FiremanMode SavedFiremanMode => SavedFireman.Mode;
 
         /// <summary>The atomizer's and oil heater's cab ports, for the fireman's hands.</summary>
         internal Port AtomizerPort => atomizerPort;
@@ -470,9 +471,7 @@ namespace RealisticFiring.Sim
                 data.SetFloat(VaporSaveKey, Model.Vapor);
             if (Stop.In)
                 data.SetFloat(ValveStopSaveKey, Stop.At);
-            var mode = Fireman != null ? Fireman.Fireman.Mode : SavedFiremanMode;
-            if (mode != FiremanMode.Off)
-                data[RealisticFirebox.FiremanSaveKey] = (int)mode;
+            (Fireman?.Save() ?? SavedFireman).Write(data);
             return data;
         }
 
@@ -504,9 +503,8 @@ namespace RealisticFiring.Sim
             if (envDamage.HasValue)
                 coalEnvDamage.Value = envDamage.Value;
             Stop.Restore(savedData.GetFloat(ValveStopSaveKey) ?? 0f);
-            var saved = savedData[RealisticFirebox.FiremanSaveKey]?.Type == JTokenType.Integer ? (int)savedData[RealisticFirebox.FiremanSaveKey] : 0;
-            SavedFiremanMode = System.Enum.IsDefined(typeof(FiremanMode), saved) ? (FiremanMode)saved : FiremanMode.Off;
-            Fireman?.SetMode(SavedFiremanMode);
+            SavedFireman = FiremanSave.Read(savedData);
+            Fireman?.Restore(SavedFireman);
             restored = true;
             fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
         }

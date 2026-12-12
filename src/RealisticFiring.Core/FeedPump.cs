@@ -213,8 +213,9 @@ namespace RealisticFiring.Core
             if (!(dt > 0f))
                 return flow;
 
-            var valve = Math.Max(0f, Math.Min(1f, inputs.Valve));
-            var open = valve > spec.OpenThreshold;
+            var rawValve = Math.Max(0f, Math.Min(1f, inputs.Valve));
+            var open = rawValve > spec.OpenThreshold;
+            var valve = open ? GlobeValve.PlugThrottling.Flow(rawValve) : 0f;
             var exhaustShare = inputs.FullExhaustFlow > 0f ? Clamp01(inputs.ExhaustFlow / inputs.FullExhaustFlow) : 0f;
             var heaterPressure = 1f + (spec.HeaterPressure - 1f) * exhaustShare;
             var saturation = steam.SaturationTemperature(heaterPressure);

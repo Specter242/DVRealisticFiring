@@ -80,6 +80,9 @@ namespace RealisticFiring.Sim
                         continue;
                     }
                     json = File.ReadAllText(item.Path);
+                    // A custom map's engine sheds have the same file name (Shed.CustomMapSheds).
+                    if (CustomMapShedManifest.IsMaps(json))
+                        continue;
                 }
                 catch (Exception e)
                 {

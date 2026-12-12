@@ -74,6 +74,7 @@ namespace RealisticFiring.Core
         public bool IsOil;
         public bool FireOn;
         public float GlassLevel;
+        public string HandPumpKey;
         /// <summary>Boiler gauge pressure, bar (0 = atmospheric).</summary>
         public float BoilerGaugeBar;
         public float Damper;
@@ -420,6 +421,14 @@ namespace RealisticFiring.Core
             return new Checklist(id, title, ShortNameOf(id), steps, auto);
         }
 
+        private static string ColdFill(ChecklistSnapshot s)
+        {
+            if (s.BoilerGaugeBar >= InjectorMinGaugeBar)
+                return "use the injector";
+            var pump = string.IsNullOrEmpty(s.HandPumpKey) ? "bind Hand pump in Controls" : $"hold {s.HandPumpKey} for the hand pump";
+            return s.BoilerGaugeBar <= BoilerWater.HoseMaxPressure - 1f ? "shed water hose or " + pump : pump;
+        }
+
         private static IReadOnlyList<ChecklistStep> EvaluateCoalColdStart(ChecklistSnapshot s)
         {
             var coalLit = s.FireOn && (s.BurningCoalMass >= EstablishedCoalKg || s.CoalCaught);
@@ -432,7 +441,7 @@ namespace RealisticFiring.Core
                 var coalLaid = s.TotalCoalMass > 0f || coalLit;
                 return BuildSteps(new[]
                 {
-                    ("Water in glass", $"check the glass (~half, now {s.GlassLevel * 100f:F0}%); shed water hose or hold C", hasWater),
+                    ("Water in glass", $"check the glass (~half, now {s.GlassLevel * 100f:F0}%); {ColdFill(s)}", hasWater),
                     ("Damper open", "open the damper so natural draft reaches the grate", damperOpen),
                     ("Shovel coal onto grate", "shovel coal onto the grate through the open fire door", coalLaid),
                     ("Light coal with lighter", "light the laid coal with the lighter at the open fire door", coalLit),
@@ -447,7 +456,7 @@ namespace RealisticFiring.Core
 
             return BuildSteps(new[]
             {
-                ("Water in glass", $"check the glass (~half, now {s.GlassLevel * 100f:F0}%); shed water hose or hold C", hasWater),
+                ("Water in glass", $"check the glass (~half, now {s.GlassLevel * 100f:F0}%); {ColdFill(s)}", hasWater),
                 ("Damper open", "open the damper so natural draft reaches the grate", damperOpen),
                 ("4+ wood pieces laid", $"lay {RecommendedWoodPieces}+ pieces together through the open door (now {Math.Floor(pieces + 0.05f):F0})", woodLaid),
                 ("Lit oiled rag in firebox", "oil a rag with the oil can, light it with the lighter, place it on the wood", ragIn),
@@ -469,7 +478,7 @@ namespace RealisticFiring.Core
 
             var raw = new List<(string title, string how, bool done)>(oilSteps.Count + 1)
             {
-                ("Water in glass", $"check the glass before lighting (now {s.GlassLevel * 100f:F0}%); shed water hose or hold C", waterOk),
+                ("Water in glass", $"check the glass before lighting (now {s.GlassLevel * 100f:F0}%); {ColdFill(s)}", waterOk),
             };
             for (var i = 0; i < oilSteps.Count; i++)
             {

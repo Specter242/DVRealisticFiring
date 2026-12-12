@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.34.0 (2026-12-12)
+
+- Cab valve handwheels (stoker, jets, feed pump, over-fire jets, drifting valve, blower, oil steam valves, injector water) take two to two and a half turns from shut to wide open, in 1 % steps.
+- Stoker: you can hear the engine and jets working, and the jet gauges pulse with each stroke. So do the gauges on Worthington feed pumps.
+- Firebox: a thin bed burns visibly whiter, and a banked one duller, with fresh coal dark on top.
+- S060: the drop grate works from a lever on the deck plate beside the grate shaker, as on the S282.
+- Tablet: new UPGRADES tab lists your engines' upgrades, fitted or for sale with prices. Buy them at a career manager.
+- The water in the glass moves with the grade by the boiler's true shape.
+- The automatic fireman reads each engine's own gauge glass and stops feeding before it is full. He overfilled the S060 and other engines with a short glass.
+- The automatic fireman shuts the blower and damper before he fills the boiler to hold the pressure down, standing or rolling with little steam on.
+- The automatic fireman remembers his second injector after a reload. F7 and the tablet show both feeds.
+- The over-fire jets appear under "Yours for now" and return to the fireman on a mode change.
+- Low-water hints follow boiler pressure and water delivery. Cold-start checklists show the assigned hand pump key.
+- Pulling the whistle cord works again after leaving one engine for another nearby. The cord could go stiff and not blow.
+- S282: the shed blower connection sits on the smokebox with the second air pump fitted.
+- Rearranged S282: the stack chuffs for every set of drivers on the articulated, duplex, and triplex engines, not only the main one.
+- Custom maps: steam and water stands, firewood, and rags at the map's roundhouses and repair shops.
+- Updated the descriptions of firebox and smoke quality.
+
 ## 1.33.0 (2026-12-11)
 
 - S282: cast stands, brackets, and piping for added cab valves; redrawn 1P and 2P stoker manifolds; drifting valve moved to the engineer's side.

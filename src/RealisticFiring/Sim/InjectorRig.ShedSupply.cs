@@ -9,7 +9,7 @@ namespace RealisticFiring.Sim
         public const float HoseRate = 15f;
 
         /// <summary>A hose only fills a boiler with no pressure in it, absolute bar.</summary>
-        public const float HoseMaxPressure = 1.5f;
+        public const float HoseMaxPressure = Core.BoilerWater.HoseMaxPressure;
 
         /// <summary>That pressure in gauge bar, matching the cab and overlay.</summary>
         public const float HoseMaxGauge = HoseMaxPressure - 1f;

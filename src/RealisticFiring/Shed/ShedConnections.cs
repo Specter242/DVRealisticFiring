@@ -240,11 +240,7 @@ namespace RealisticFiring.Shed
         public static bool LineIn(SteamExhaust exhaust) =>
             exhaust != null && BlowerSockets.TryGetValue(exhaust, out var connection) && connection.Socket != null && connection.Socket.IsPluggedIn;
 
-        // The connection where its engine is seated, or its guess. Returns a
-        // line for the log.
-        // How far the S282's blower connection is raised over its second air pump, m, and turned down at most, degrees.
-        private const float OverSecondPump = 0.45f;
-        private const float OverSecondPumpDown = 20f;
+        internal static readonly (Vector3 At, float Down, float Out) OverSecondPump = (new Vector3(-0.810f, 2.38f, 10.32f), 17f, -0.003f);
 
         /// <summary>
         /// Seats <paramref name="car"/>'s blower connection again, as an upgrade that moves it came or went (the
@@ -291,9 +287,7 @@ namespace RealisticFiring.Shed
             }
             if (!water && livery == Visuals.S282SecondAirPump.Livery && Upgrades.Fittings.HasS282SecondAirPump(connection.Car))
             {
-                var raised = at.y + OverSecondPump;
-                at = new Vector3(-Side(connection.Car, new Vector3(0f, raised, at.z), false), raised, at.z);
-                down = Mathf.Min(down, OverSecondPumpDown);
+                (at, down, further) = OverSecondPump;
                 how += ", raised over the second air pump";
             }
             var side = at.x > 0f ? 1f : -1f;

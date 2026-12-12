@@ -30,10 +30,17 @@ namespace RealisticFiring.AdapterCheck
             CheckShopStock(check);
 
             // Tablet 5th page (Check) save/load & button layout.
-            check(FiringTabletGadget.Pages == 5 && FiringTabletGadget.ChecklistPage == 4
+            check(FiringTabletGadget.Pages == 6 && FiringTabletGadget.ChecklistPage == 4 && FiringTabletGadget.UpgradesPage == 5
                   && FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 4 }) == 4
-                  && FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 10 }) == 4,
-                "firing tablet supports and saves the 5th page (Check)");
+                  && FiringTabletGadget.SavedPage(new JObject { ["rfTabletPage"] = 10 }) == 5,
+                "firing tablet supports and saves the 5th and 6th pages (Check, Upgrades)");
+            var owned = new[] { "a", "b", "c" };
+            check(TabletUpgrades.Shown(owned, "c", "b") == "c" && TabletUpgrades.Shown(owned, null, "b") == "b"
+                  && TabletUpgrades.Shown(owned, "sold", "company") == "a" && TabletUpgrades.Shown(new string[0], "a", "b") == null,
+                "the Upgrades page shows the engine turned to, else the one aboard, else the first owned");
+            check(TabletUpgrades.Turned(owned, "c", 1) == "a" && TabletUpgrades.Turned(owned, "a", -1) == "c"
+                  && TabletUpgrades.Turned(owned, "gone", 1) == "a" && TabletUpgrades.Turned(new string[0], null, 1) == null,
+                "Prev and Next go around the player's engines");
 
             var screen = new Rect(0, 0, 1080, 924);
             var checkAreas = Enumerable.Range(0, FiringTabletPanel.Pages)
@@ -42,7 +49,7 @@ namespace RealisticFiring.AdapterCheck
                 .ToList();
             check(checkAreas.All(a => a.xMin >= screen.xMin && a.yMin >= screen.yMin && a.xMax <= screen.xMax && a.yMax <= screen.yMax)
                   && checkAreas.SelectMany((a, i) => checkAreas.Skip(i + 1), (a, b) => !a.Overlaps(b)).All(apart => apart),
-                "doubled for the Comms Tablet's screen, the five page tabs and four checklist action buttons fit inside it without overlap");
+                "doubled for the Comms Tablet's screen, the six page tabs and four checklist action buttons fit inside it without overlap");
 
             // CabControlSpotlight overlap resolution & safe toggle with null car.
             var boxes = new List<CabControlSpotlight.LabelBox>

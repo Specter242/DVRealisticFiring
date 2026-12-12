@@ -26,7 +26,7 @@ namespace RealisticFiring.Core.Tests;
         Assert.Equal(0.2f, S060.BlowerSteam(7.2f, 1f), 3);
         Assert.Equal(0.4f, S060.BlowerSteam(13.4f, 1f), 3);
         Assert.Equal(0.4f, S060.BlowerSteam(15f, 1f), 3);
-        Assert.Equal(0.1f, S060.BlowerSteam(13.4f, 0.25f), 3);
+        Assert.Equal(0.4f * GlobeValve.BevelDisc.Flow(0.25f), S060.BlowerSteam(13.4f, 0.25f), 3);
     }
 
     [Fact]

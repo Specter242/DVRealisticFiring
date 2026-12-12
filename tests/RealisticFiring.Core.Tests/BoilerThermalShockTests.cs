@@ -444,7 +444,7 @@ public class BoilerThermalShockTests
         var oilOff = oilCold;
         oilOff.ThermalShockEnabled = false;
         var oilRelaxed = relaxedOilMan.Step(0.1f, oilFire, oilOff);
-        Assert.True(oilRelaxed.Blower >= 0.55f, $"toggle-off oil fireman should keep raising blower ({oilRelaxed.Blower:F2})");
+        Assert.True(GlobeValve.BevelDisc.Flow(oilRelaxed.Blower) >= 0.55f, $"toggle-off oil fireman should keep raising blower ({oilRelaxed.Blower:F2})");
         Assert.True(oilRelaxed.FiringValve > oilGentle.FiringValve,
             $"toggle-off oil fireman should not cap cold firing valve ({oilRelaxed.FiringValve:F2} vs {oilGentle.FiringValve:F2})");
     }

@@ -74,7 +74,7 @@ namespace RealisticFiring.Core.Tests;
         // No catching up: no more than SmokeFeed of what he saw the bed burn.
         Assert.True(a.StokerThrottle < feeding.StokerThrottle);
         Assert.Equal(0f, a.Shovelful);
-        Assert.True(a.Blower >= AutoFireman.SmokeWorkingBlower);
+        Assert.True(GlobeValve.BevelDisc.Flow(a.Blower) >= AutoFireman.SmokeWorkingBlower - 0.001f);
         Assert.Equal(1f, a.Damper);
         Assert.True(a.Door >= AutoFireman.DoorCrack);
 
@@ -112,7 +112,7 @@ namespace RealisticFiring.Core.Tests;
         r.StokerJammed = false; r.StokerTableLoaded = true;
         a = man.Step(.1f, fire, r);
         Assert.Equal(0f, a.StokerThrottle);
-        Assert.True(a.ClearStokerTable && a.MasterJet > .35f && a.Door == 1f);
+        Assert.True(a.ClearStokerTable && GlobeValve.BevelDisc.Flow(a.MasterJet) > .35f && a.Door == 1f);
         r.StokerTableLoaded = false;
         fire.Restore(true, 5f);
         a = man.Step(.1f, fire, r);
@@ -162,8 +162,8 @@ namespace RealisticFiring.Core.Tests;
         var actions = engine.Fireman.Step(FireTestKit.Dt, engine.Fire, readings);
         Assert.True(actions.ClearStokerTable);
         Assert.Equal(1f, actions.Door);
-        Assert.InRange(actions.StokerThrottle, 0f, .45f);
-        Assert.True(actions.MasterJet > .35f);
+        Assert.InRange(GlobeValve.PlugThrottling.Flow(actions.StokerThrottle), 0f, .45f);
+        Assert.True(GlobeValve.BevelDisc.Flow(actions.MasterJet) > .35f);
         readings.StokerJammed = true;
         actions = engine.Fireman.Step(FireTestKit.Dt, engine.Fire, readings);
         Assert.Equal(StokerDirection.Reverse, actions.StokerDirection);
@@ -334,11 +334,11 @@ namespace RealisticFiring.Core.Tests;
             most = Math.Max(most, a.Pump);
         }
         Assert.True(engine.Fireman.OnPump);
-        Assert.InRange(most, FeedPumpSpec.ShutOpening, AutoFireman.PumpDriftValve);
+        Assert.InRange(GlobeValve.PlugThrottling.Flow(most), 0.01f, AutoFireman.PumpDriftValve + 0.001f);
         for (var t = 0f; t < 20f; t += Footplate.Dt)
             a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
         Assert.True(engine.Fireman.OnPump);
-        Assert.True(a.Pump > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2} after the choke");
+        Assert.True(GlobeValve.PlugThrottling.Flow(a.Pump) > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2} after the choke");
         // With the safety valve about to lift, soaking, he opens it wide at once.
         readings.Pressure = readings.SafetyValve - 0.1f;
         readings.Glass = 0.6f;
@@ -362,12 +362,12 @@ namespace RealisticFiring.Core.Tests;
         for (var i = 0; i < 200; i++)
             a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
         Assert.True(engine.Fireman.OnPump);
-        Assert.InRange(a.Pump, FeedPumpSpec.ShutOpening, AutoFireman.PumpDriftValve);
+        Assert.InRange(GlobeValve.PlugThrottling.Flow(a.Pump), 0.01f, AutoFireman.PumpDriftValve + 0.001f);
         // Not racing, the low glass opens it up.
         readings.Pump = FeedPumpState.Feeding;
         for (var i = 0; i < 200; i++)
             a = engine.Fireman.Step(Footplate.Dt, engine.Fire, readings);
-        Assert.True(a.Pump > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2}");
+        Assert.True(GlobeValve.PlugThrottling.Flow(a.Pump) > AutoFireman.PumpDriftValve, $"pump {a.Pump:F2}");
     }
 
     [Theory]

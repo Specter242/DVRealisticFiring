@@ -41,6 +41,9 @@ namespace RealisticStackEffects
                 || !flow.TryGetPort(reader.isBoilerBrokenPortId, out var broken))
                 return "a smoke input port is missing; keeping the stock smoke";
 
+            var stackExhaust = flow.OrderedSimComps.OfType<SteamExhaust>().FirstOrDefault(c => c.id == exhaust.ID);
+            var extras = OtherEngines(flow, graph, stackExhaust, engineId);
+
             // Cab refreshes call the same stock reader's Init again. Rebind its
             // ports and fire, but keep its particles, materials and driver:
             // another clone would leave the previous plume emitting as well.
@@ -126,7 +129,7 @@ namespace RealisticStackEffects
                        (target.sootCore != null ? $", soot '{target.sootCore.name}'" : "") +
                        (target.jet != null ? $", jet '{target.jet.name}'" : "") +
                        $", sparks {string.Join("/", target.embers.Select(s => $"'{s.name}'"))}" +
-                       $", {2 * engine.numCylinders} beats per revolution from '{engineId}', flow from '{exhaust.ID}'; {sorting}; {lip}; {steam}; " +
+                       $", {2 * engine.numCylinders} beats per revolution from '{engineId}'{string.Concat(extras.Select(e => $" and {2 * e.numCylinders} from '{e.id}'"))}, flow from '{exhaust.ID}'; {sorting}; {lip}; {steam}; " +
                        $"emitting at {car.transform.InverseTransformPoint(Emitter(target.smoke))} in the car's frame; " +
                        $"simulated in {(target.smoke.main.simulationSpace == ParticleSystemSimulationSpace.Custom && target.smoke.main.customSimulationSpace != null ? $"'{target.smoke.main.customSimulationSpace.name}'" : target.smoke.main.simulationSpace.ToString())}";
             }
@@ -169,8 +172,7 @@ namespace RealisticStackEffects
                 }
                 target.stock = reader;
                 target.car = car;
-                target.BindInputs(fire, 2 * engine.numCylinders, crank, pressure, total,
-                    flow.OrderedSimComps.OfType<SteamExhaust>().FirstOrDefault(c => c.id == exhaust.ID), broken);
+                target.BindInputs(fire, 2 * engine.numCylinders, crank, pressure, extras, total, stackExhaust, broken);
                 var boiler = graph.executionOrder.OfType<BoilerDefinition>().FirstOrDefault();
                 target.steamChest = flow.TryGetPort($"{engineId}.{engine.steamChestPressureReadOut.ID}", out var chest) ? chest : null;
                 target.boilerPressure = boiler != null && flow.TryGetPort($"{boiler.ID}.{boiler.pressureReadOut.ID}", out var boilerPort) ? boilerPort : null;
@@ -181,19 +183,51 @@ namespace RealisticStackEffects
             }
         }
 
+        // The other engines that exhaust into the same stack (#321):
+        // Rearranged S282's articulated, duplex and triplex arrangements add
+        // theirs to the graph and sum their exhaust into the one steam
+        // exhaust. Found by that wiring, not by name. Only for the smoke of
+        // the first of them: a powered tender's engine has an outlet and a
+        // smoke reader of its own.
+        private static ReciprocatingSteamEngine[] OtherEngines(SimulationFlow flow, SimConnectionDefinition graph,
+            SteamExhaust exhaust, string engineId)
+        {
+            if (exhaust == null)
+                return System.Array.Empty<ReciprocatingSteamEngine>();
+            var connections = graph.portReferenceConnections ?? System.Array.Empty<PortReferenceConnection>();
+            var sources = new HashSet<string>();
+            void Trace(string referenceId)
+            {
+                foreach (var connection in connections)
+                {
+                    if (connection.portReferenceId != referenceId || !sources.Add(connection.portId))
+                        continue;
+                    var sum = flow.OrderedSimComps.OfType<MultiplePortSum>().FirstOrDefault(s => s.output.id == connection.portId);
+                    if (sum == null)
+                        continue;
+                    foreach (var input in sum.inputs)
+                        Trace(input.id);
+                }
+            }
+            Trace(exhaust.exhaustFlow.id);
+            var feeding = flow.OrderedSimComps.OfType<ReciprocatingSteamEngine>().Where(e => sources.Contains(e.exhaustFlowReadOut.id)).ToArray();
+            return feeding.Length > 1 && feeding[0].id == engineId ? feeding.Skip(1).ToArray() : System.Array.Empty<ReciprocatingSteamEngine>();
+        }
+
         // Refreshing a sim graph replaces its ports and fire source, not the
         // plume's effects or material ownership. A new beat phase and position
         // sample avoid a false chuff or velocity jump across that change.
-        private void BindInputs(IStackFire source, int beatsPerRevolution, Port crank, Port pressure, Port total,
+        private void BindInputs(IStackFire source, int beatsPerRevolution, Port crank, Port pressure,
+            ReciprocatingSteamEngine[] extras, Port total,
             SteamExhaust exhaust, Port broken)
         {
             fire = source;
-            beats = new ExhaustBeatCounter(beatsPerRevolution);
-            beatsPerTurn = Mathf.Max(1, beatsPerRevolution);
+            engines = new[] { new EngineBeats(beatsPerRevolution) }.Concat(extras.Select(e => new EngineBeats(2 * e.numCylinders))).ToArray();
+            enginePorts = new[] { new EnginePorts { Crank = crank, Pressure = pressure } }
+                .Concat(extras.Select(e => new EnginePorts { Crank = e.crankRotationReadOut, Pressure = e.exhaustPressureReadOut, ToStack = e.exhaustFlowReadOut }))
+                .ToArray();
             pendingBeatCount = 0;
             surgeWaveCount = 0;
-            crankRotation = crank;
-            exhaustPressure = pressure;
             totalFlow = total;
             exhaustSim = exhaust;
             boilerBroken = broken;
@@ -839,7 +873,7 @@ namespace RealisticStackEffects
                 vents.UseMaterial(material);
             var more = vents.AddRunningGear(
                 () => steamChest != null ? VentSteam.Gauge(steamChest.Value) : 0f,
-                () => crankRotation != null ? crankRotation.Value : 0f,
+                () => enginePorts != null ? enginePorts[0].Crank.Value : 0f,
                 () => boilerPressure != null ? VentSteam.Gauge(boilerPressure.Value) : 0f,
                 RunningGearDamage);
             return $"{vents.Setup}; {more}";

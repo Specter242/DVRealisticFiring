@@ -70,7 +70,7 @@ namespace RealisticFiring.AdapterCheck
             check(areas.All(a => a.xMin >= screen.xMin && a.yMin >= screen.yMin && a.xMax <= screen.xMax && a.yMax <= screen.yMax)
                   && areas.SelectMany((a, i) => areas.Skip(i + 1), (a, b) => !a.Overlaps(b)).All(apart => apart)
                   && Items.FiringTabletPanel.Buttons == Items.FiringTabletGadget.Pages + 6,
-                "doubled for the Comms Tablet's screen, the five page tabs and six orders fit inside it and none overlap");
+                "doubled for the Comms Tablet's screen, the six page tabs and six orders fit inside it and none overlap");
 
             // The link: false with no Comms Tablet; with one, whatever it answers for this id.
             check(!CommsTabletLink.Merged, "without the Comms Tablet the firing tablet is not retired");

@@ -112,8 +112,10 @@ namespace RealisticFiring
 
         internal static ChecklistSnapshot Snapshot(RealisticFirebox coal, RealisticOilFirebox oil, InjectorRig rig, BoilerWaterRig water, TrainCar car)
         {
+            var pumpKey = Main.Settings?.HandPumpKey;
             var s = new ChecklistSnapshot
             {
+                HandPumpKey = pumpKey != null && pumpKey.keyCode != KeyCode.None ? pumpKey.ToString() : null,
                 ThinZone = -1,
                 TenderWaterValveOpen = true,
                 StokerForward = true,

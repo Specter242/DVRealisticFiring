@@ -334,12 +334,17 @@ namespace RealisticFiring.Core
             bool shut, cracked;
             if (inputs.WaterValve is float waterValve)
             {
-                var water = Math.Max(0f, Math.Min(1f, waterValve));
+                var waterLift = Math.Max(0f, Math.Min(1f, waterValve));
+                var waterOpen = waterLift > InjectorSpec.OpenThreshold;
+                // Separate injector water regulators are throttling globe/plug valves:
+                // fine feed metering at low turns, progressive rise through mid-travel,
+                // tapering near full open.
+                var water = waterOpen ? GlobeValve.PlugThrottling.Flow(waterLift) : 0f;
                 shut = inputs.SteamValve < InjectorSpec.SteamPrimeFrom;
                 cracked = inputs.SteamValve < InjectorSpec.SteamFeedFrom;
                 steamOpening = cracked ? spec.CrackOpening : 1f;
                 lever = cracked ? Math.Min(spec.CrackOpening, water) : water;
-                hasWater &= water > InjectorSpec.OpenThreshold;
+                hasWater &= waterOpen;
                 if (shut)
                     return Shut(dt, inputs, pressure, water);
             }
@@ -391,7 +396,7 @@ namespace RealisticFiring.Core
             State = InjectorState.Off;
             pickUpTimer = 0f;
             taken = false;
-            var gravity = !spec.Lifting && water > InjectorSpec.OpenThreshold
+            var gravity = !spec.Lifting && water > 0f
                 ? Math.Min(spec.GravityShare * spec.MaxDelivery * water, Math.Max(0f, inputs.TenderWater) / dt)
                 : 0f;
             if (gravity > 0f)

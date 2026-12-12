@@ -52,12 +52,13 @@ namespace RealisticFiring.Core.Tests;
     {
         var stoker = NewStoker();
         var fire = FireTestKit.BurningFire(Hudson, 20f);
-        var first = stoker.Step(FireTestKit.Dt, Inputs(StokerControls.Working(0.5f), 0.5f), fire);
+        var halfFeed = GlobeValve.PlugThrottling.LiftForFlow(0.5f);
+        var first = stoker.Step(FireTestKit.Dt, Inputs(StokerControls.Working(halfFeed), 0.5f), fire);
         Assert.True(first.Drawn < 0.05f * 0.5f * MaxFeed * FireTestKit.Dt, "the engine starts from rest");
 
         StokerFlow flow = default;
         for (var t = 0f; t < 20f; t += FireTestKit.Dt)
-            flow = stoker.Step(FireTestKit.Dt, Inputs(StokerControls.Working(0.5f), 0.5f), fire);
+            flow = stoker.Step(FireTestKit.Dt, Inputs(StokerControls.Working(halfFeed), 0.5f), fire);
         Assert.InRange(flow.Drawn / FireTestKit.Dt, 0.97f * 0.5f * MaxFeed, 1.001f * 0.5f * MaxFeed);
         Assert.True(flow.Fed < flow.Drawn, "some fines leave as cinders");
     }
@@ -107,9 +108,9 @@ namespace RealisticFiring.Core.Tests;
     public void LowJetsBuildTheBackAndHighJetsTheFront()
     {
         var low = StokerControls.Working(1f);
-        low.MasterJet = 0.15f;
+        low.MasterJet = GlobeValve.BevelDisc.LiftForFlow(0.15f);
         var high = StokerControls.Working(1f);
-        high.MasterJet = 0.45f;
+        high.MasterJet = GlobeValve.BevelDisc.LiftForFlow(0.45f);
         var lowShares = Landing(low, 0.5f, out _);
         var highShares = Landing(high, 0.5f, out _);
         Assert.True(Row(lowShares, 0) > Row(highShares, 0) + 0.2f);
@@ -242,7 +243,8 @@ namespace RealisticFiring.Core.Tests;
         Assert.True(flow.Jammed);
         Assert.Equal(0f, flow.Drawn);
         Assert.Equal(0f, stoker.EngineSpeed);
-        Assert.InRange(flow.EnginePressure, 0.59f * Boiler, 0.61f * Boiler);
+        var expected = GlobeValve.PlugThrottling.Flow(0.6f) * Boiler;
+        Assert.InRange(flow.EnginePressure, 0.98f * expected, 1.02f * expected);
     }
 
     [Fact]

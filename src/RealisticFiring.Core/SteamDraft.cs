@@ -27,11 +27,11 @@ namespace RealisticFiring.Core
         public float ExhaustEntrainment { get; }
         public float WorkingPressure { get; }
 
-        /// <summary>The blower's steam at <paramref name="pressure"/> absolute bar with its valve at <paramref name="valve"/>, kg/s.</summary>
+        /// <summary>The blower's steam at <paramref name="pressure"/> absolute bar with its bevel-disc globe valve at <paramref name="valve"/>, kg/s.</summary>
         public float BlowerSteam(float pressure, float valve)
         {
             var share = Clamp01((pressure - 1f) / (WorkingPressure - 1f));
-            return MaxBlower * Clamp01(valve) * share;
+            return MaxBlower * GlobeValve.BevelDisc.Flow(valve) * share;
         }
 
         /// <summary>The air drawn through the fire, kg/s.</summary>

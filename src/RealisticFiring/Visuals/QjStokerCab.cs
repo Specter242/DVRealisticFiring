@@ -218,6 +218,7 @@ namespace RealisticFiring.Visuals
                 // The native wheel above already controls the pump. Build its
                 // gauge and sound, without a second valve on a long S282 stem.
                 var pumpGauge = FeedPumpCab.BuildInManifold(car, flow, fittings, stock, null, controlSource, labelSource, null);
+                StokerSounds.Attach(car, fittings);
                 if (flow.TryGetPort(Sim.StokerJetControls.Reverse.PortId, out var reverse))
                     StokerCab.PlaceLever(stock, fittings, reverse, car, controlSource, labelSource);
                 root.SetActive(true);

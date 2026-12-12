@@ -80,7 +80,7 @@ namespace RealisticFiring.Core
         /// </summary>
         public (float Steam, float Air) Flow(float opening, float boilerGaugeBar, float draftInches = 0f)
         {
-            var open = Smoothing.Clamp01(opening);
+            var open = GlobeValve.BevelDisc.Flow(opening);
             if (!(open > 0f) || !(boilerGaugeBar > 0f))
                 return (0f, 0f);
             var (steam, air) = PerJet(Tube, open * boilerGaugeBar, draftInches);

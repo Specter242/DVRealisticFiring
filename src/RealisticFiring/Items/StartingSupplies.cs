@@ -58,6 +58,10 @@ namespace RealisticFiring.Items
             public float Along;
             public int Side;
             public Vector3 Point;
+            public bool Authored;
+            public Vector3? FixedWorldPos;
+            public float? FixedYaw;
+            public Vector3? FixedWoodOffset, FixedRagOffset;
         }
 
         // The F6 supply hint, worked out at most once a second.
@@ -155,10 +159,15 @@ namespace RealisticFiring.Items
             }
             planned = true;
             var byName = anchors.GroupBy(a => a.Name).ToDictionary(g => g.Key, g => g.First());
-            var chosen = SupplyPlan.Choose(anchors.Select(a => new SupplyPlan.Candidate(a.Area, a.Name, a.ShedKey != null, a.Point.x, a.Point.z)));
-            foreach (var place in chosen)
+            var authored = anchors.Where(a => a.Authored).GroupBy(a => a.Name).Select(g => g.First()).ToList();
+            var dynamic = anchors.Where(a => !a.Authored).ToList();
+            var chosenDynamic = dynamic.Count > 0
+                ? SupplyPlan.Choose(dynamic.Select(a => new SupplyPlan.Candidate(a.Area, a.Name, a.ShedKey != null, a.Point.x, a.Point.z)))
+                    .Select(c => byName[c.Name]).ToList()
+                : new List<Anchor>();
+            var chosen = authored.Concat(chosenDynamic).ToList();
+            foreach (var a in chosen)
             {
-                var a = byName[place.Name];
                 var go = new GameObject("RealisticFiring starting supplies " + a.Name);
                 go.transform.SetParent(root, false);
                 go.transform.position = a.Point + WorldMover.currentMove;
@@ -169,17 +178,72 @@ namespace RealisticFiring.Items
                 site.Track = a.Track;
                 site.Along = a.Along;
                 site.Side = a.Side;
+                site.FixedWorldPos = a.FixedWorldPos;
+                site.FixedYaw = a.FixedYaw;
+                site.FixedWoodOffset = a.FixedWoodOffset;
+                site.FixedRagOffset = a.FixedRagOffset;
                 Sites.Add(site);
             }
-            var passed = anchors.Select(a => a.Name).Distinct().Except(chosen.Select(c => c.Name)).ToList();
-            Main.Mod.Logger.Log($"Starting supplies: {chosen.Count} places, at most {SupplyPlan.PerArea} to a yard: " +
-                                string.Join("; ", chosen.Select(c => $"{c.Area} {c.Name}")) +
+            var chosenNames = new HashSet<string>(chosen.Select(c => c.Name), StringComparer.Ordinal);
+            var passed = anchors.Select(a => a.Name).Distinct().Where(n => !chosenNames.Contains(n)).ToList();
+            Main.Mod.Logger.Log($"Starting supplies: {chosen.Count} places" +
+                                (authored.Count > 0 ? $" ({authored.Count} from custom map manifest)" : $", at most {SupplyPlan.PerArea} to a yard") +
+                                ": " + string.Join("; ", chosen.Select(c => $"{c.Area} {c.Name}")) +
                                 (passed.Count > 0 ? $" (passed by, another near: {string.Join(", ", passed)})" : ""));
         }
 
         private static List<Anchor> Anchors()
         {
             var anchors = new List<Anchor>();
+            var custom = CustomMapSheds.Current;
+            var authoredTracks = new HashSet<RailTrack>();
+            if (custom != null && custom.StartingSupplies.Count > 0)
+            {
+                foreach (var spec in custom.StartingSupplies)
+                {
+                    var track = CustomMapSheds.ResolveTrack(spec.LogicTrackId, spec.TrackObject, spec.Track, spec.TrackStart);
+                    if (track != null)
+                        authoredTracks.Add(track);
+                    Vector3 point;
+                    Vector3? fixedWorld = null;
+                    if (spec.WorldPos.HasValue)
+                    {
+                        point = new Vector3(spec.WorldPos.X, spec.WorldPos.Y, spec.WorldPos.Z);
+                        fixedWorld = point;
+                    }
+                    else if (track != null && PointAt(track, spec.Along, out var railPt, out _))
+                    {
+                        point = railPt;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                    var yaw = spec.Yaw ?? 0f;
+                    var invRot = Quaternion.Inverse(Quaternion.Euler(0f, yaw, 0f));
+                    Vector3? woodOffset = fixedWorld.HasValue && spec.Firewood.HasValue
+                        ? (Vector3?)(invRot * (new Vector3(spec.Firewood.X, fixedWorld.Value.y, spec.Firewood.Z) - fixedWorld.Value))
+                        : null;
+                    Vector3? ragOffset = fixedWorld.HasValue && spec.Rags.HasValue
+                        ? (Vector3?)(invRot * (new Vector3(spec.Rags.X, fixedWorld.Value.y, spec.Rags.Z) - fixedWorld.Value))
+                        : null;
+                    anchors.Add(new Anchor
+                    {
+                        Name = spec.Id,
+                        Area = !string.IsNullOrEmpty(spec.Area) ? spec.Area : (track != null ? AreaOf(track, point) : ""),
+                        ShedKey = null,
+                        Track = track,
+                        Along = spec.Along,
+                        Side = spec.Side,
+                        Point = point,
+                        Authored = true,
+                        FixedWorldPos = fixedWorld,
+                        FixedYaw = spec.Yaw,
+                        FixedWoodOffset = woodOffset,
+                        FixedRagOffset = ragOffset,
+                    });
+                }
+            }
             foreach (var (key, track, along, side) in ShedStands.SupplyAnchors())
                 Add(anchors, track, along, side, key.StartsWith("shop ", StringComparison.Ordinal) ? key : "shed " + key, key);
             foreach (var spawner in UnityEngine.Object.FindObjectsOfType<StationLocoSpawner>())
@@ -187,7 +251,8 @@ namespace RealisticFiring.Items
                 if (spawner == null || !SpawnsSteam(spawner)) continue;
                 var track = spawner.locoSpawnTrack != null ? spawner.locoSpawnTrack
                     : RailTrackRegistryBase.RailTracks.FirstOrDefault(t => t != null && t.name == spawner.locoSpawnTrackName);
-                var points = track != null ? track.GetKinkedPointSet()?.points : null;
+                if (track == null || authoredTracks.Contains(track)) continue;
+                var points = track.GetKinkedPointSet()?.points;
                 if (points == null || points.Length < 2) continue;
                 // Beside the middle, where the game spawns the engine.
                 Add(anchors, track, (float)points[points.Length - 1].span / 2f, 0, "spawn " + Label(track), null);
@@ -346,6 +411,9 @@ namespace RealisticFiring.Items
         internal RailTrack Track;
         internal float Along;
         internal int Side;
+        internal Vector3? FixedWorldPos;
+        internal float? FixedYaw;
+        internal Vector3? FixedWoodOffset, FixedRagOffset;
         private bool settled;
         // Other tracks' centre lines near it, found once.
         private List<IReadOnlyList<(float X, float Z)>> nearTracks;
@@ -357,6 +425,8 @@ namespace RealisticFiring.Items
         internal static Action<string, Vector3, Quaternion> RequestStock;
         // Side by side along the track, in the spot's frame (+x away from the track).
         private static readonly Vector3 WoodAt = new Vector3(0f, 0f, -0.4f), RagAt = new Vector3(0f, 0f, 0.4f);
+        private Vector3 EffectiveWoodAt => FixedWoodOffset ?? WoodAt;
+        private Vector3 EffectiveRagAt => FixedRagOffset ?? RagAt;
         private void Start()
         {
             next = Time.time + 5f;
@@ -377,13 +447,13 @@ namespace RealisticFiring.Items
             // Multiplayer shares no items (0.1.16) stocks its own, as in single player.
             if (Net.ItemsRemote)
             {
-                if (!Stands(StartingFuelKind.WoodCrate, WoodAt) || !Stands(StartingFuelKind.RagBox, RagAt)
+                if (!Stands(StartingFuelKind.WoodCrate, EffectiveWoodAt) || !Stands(StartingFuelKind.RagBox, EffectiveRagAt)
                     || WantsRefill(StartingFuelKind.WoodCrate) || WantsRefill(StartingFuelKind.RagBox))
                     RequestStock?.Invoke(Id, transform.position - WorldMover.currentMove, transform.rotation);
                 return;
             }
-            Supply(ref crate, StartingFuelKind.WoodCrate, WoodAt);
-            Supply(ref tin, StartingFuelKind.RagBox, RagAt);
+            Supply(ref crate, StartingFuelKind.WoodCrate, EffectiveWoodAt);
+            Supply(ref tin, StartingFuelKind.RagBox, EffectiveRagAt);
         }
 
         // A crate or tin set down by this place, not full: the host fills it (Supply).
@@ -440,8 +510,8 @@ namespace RealisticFiring.Items
                 site.settled = true;
                 Main.Mod.Logger.Log($"Starting supplies '{site.Id}': set out at a guest's spot ({spot.x:F1}, {spot.y:F1}, {spot.z:F1})");
             }
-            site.Supply(ref site.crate, StartingFuelKind.WoodCrate, WoodAt);
-            site.Supply(ref site.tin, StartingFuelKind.RagBox, RagAt);
+            site.Supply(ref site.crate, StartingFuelKind.WoodCrate, site.EffectiveWoodAt);
+            site.Supply(ref site.tin, StartingFuelKind.RagBox, site.EffectiveRagAt);
             return null;
         }
 
@@ -449,6 +519,18 @@ namespace RealisticFiring.Items
         private bool Settle()
         {
             var waited = Time.time - nearSince;
+            if (FixedWorldPos.HasValue)
+            {
+                var world = FixedWorldPos.Value + WorldMover.currentMove;
+                var ground = Ground(world);
+                if (ground == null && waited < StandWait) return false;
+                var onGround = new Vector3(world.x, ground ?? world.y, world.z);
+                var turn = Quaternion.Euler(0f, FixedYaw ?? 0f, 0f);
+                transform.SetPositionAndRotation(onGround, turn);
+                settled = true;
+                Main.Mod?.Logger.Log($"Starting supplies '{Id}': set out at authored manifest spot ({FixedWorldPos.Value.x:F1}, {onGround.y - WorldMover.currentMove.y:F1}, {FixedWorldPos.Value.z:F1})");
+                return true;
+            }
             if (ShedKey != null && !ShedStands.HasStands(ShedKey) && waited < StandWait) return false;
             var others = nearTracks ?? (nearTracks = NearTracks());
             var stands = ShedStands.Footprints().Select(p => p - WorldMover.currentMove).ToList();

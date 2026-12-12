@@ -10,7 +10,8 @@ namespace RealisticFiring.Core.Tests
         {
             var scroll = new FineScroll();
             Assert.Equal(1, scroll.Take(10f, 1));
-            Assert.Equal(0, scroll.Take(10.02f, 1));
+            Assert.Equal(0, scroll.Take(10.01f, 1));
+            Assert.Equal(2, scroll.Take(10.02f, 1));
             Assert.Equal(1, scroll.Take(10.5f, 1));
             Assert.Equal(-1, scroll.Take(11f, -1));
         }
@@ -20,13 +21,13 @@ namespace RealisticFiring.Core.Tests
         {
             var scroll = new FineScroll();
             for (var i = 0; i < 20; i++)
-                Assert.Equal(1, scroll.Take(i * 0.25f, 1));
+                Assert.Equal(1, scroll.Take(i * 0.40f, 1));
         }
 
         [Fact]
         public void ASpinOrAHeldKeyCrossesTheWholeTravelQuickly()
         {
-            foreach (var period in new[] { 0.05f, 0.0625f, 0.125f })
+            foreach (var period in new[] { 0.05f, 0.0625f, 0.125f, 0.25f })
             {
                 var scroll = new FineScroll();
                 var moved = 0;
@@ -36,7 +37,7 @@ namespace RealisticFiring.Core.Tests
                     moved += scroll.Take(events * period, 1);
                     events++;
                 }
-                Assert.InRange(events, 15, 30);
+                Assert.InRange(events, 15, 25);
             }
         }
 

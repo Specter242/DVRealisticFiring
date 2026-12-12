@@ -32,7 +32,7 @@ namespace RealisticFiring.Core.Tests
 
         [Fact]
         public void HalfOpenDriftingSlowlyShowsAFewPsi() =>
-            Assert.InRange(Psi(new DriftFittings(true, false, 0.5f), SlowDraw), 1f, 5f);
+            Assert.InRange(Psi(new DriftFittings(true, false, GlobeValve.BevelDisc.LiftForFlow(0.5f)), SlowDraw), 1f, 5f);
 
         [Fact]
         public void WideOpenDriftingSlowlyReadsItsMost() =>
@@ -41,8 +41,9 @@ namespace RealisticFiring.Core.Tests
         [Fact]
         public void ByPassValvesLetTheValveFillThemAtSpeed()
         {
-            Assert.Equal(0f, Psi(new DriftFittings(true, false, 0.5f), FastDraw));
-            Assert.InRange(Psi(new DriftFittings(true, true, 0.5f), FastDraw), 4f, 10f);
+            var halfFlow = GlobeValve.BevelDisc.LiftForFlow(0.5f);
+            Assert.Equal(0f, Psi(new DriftFittings(true, false, halfFlow), FastDraw));
+            Assert.InRange(Psi(new DriftFittings(true, true, halfFlow), FastDraw), 4f, 10f);
             Assert.InRange(Psi(new DriftFittings(true, true, 1f), FastDraw), 14f, 14.6f);
         }
 

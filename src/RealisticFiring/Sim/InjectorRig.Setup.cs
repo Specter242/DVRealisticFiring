@@ -9,7 +9,7 @@ namespace RealisticFiring.Sim
     internal sealed partial class InjectorRig
     {
         /// <summary>Seconds after an engine is set up in which its injectors find their saved levers.</summary>
-        private const float ResumeSeconds = 5f;
+        internal const float ResumeSeconds = 5f;
 
         // Engines whose one cab lever stands for the prototype's two
         // injectors turn down as far as one of a pair of half its size run

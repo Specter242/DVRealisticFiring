@@ -323,6 +323,7 @@ namespace RealisticFiring.Visuals
 
             var gauges = StokerGauges.Build(frame, livery.interiorPrefab.transform, car);
             var feedPump = FeedPumpCab.BuildInManifold(car, flow, frame, livery.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, plateFacing);
+            StokerSounds.Attach(car, frame);
 
             root.SetActive(true);
             S282InteractionAreas.Attach(car, interior);
@@ -452,6 +453,7 @@ namespace RealisticFiring.Visuals
                 : null;
             var feedPump = FeedPumpCab.BuildInManifold(car, flow, frame, livery.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, plateFacing,
                 plateDepth: model.PlateFront);
+            StokerSounds.Attach(car, frame);
 
             root.SetActive(true);
             S282InteractionAreas.Attach(car, interior);

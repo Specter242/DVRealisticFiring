@@ -161,9 +161,45 @@ namespace RealisticFiring.Core.Tests;
     [Fact]
     public void ALowGlassWantsTheInjector()
     {
-        var advice = FiringAdvice.ForCoal(Bed(Even(10f)), 0.1f, 0.2f, new[] { new InjectorReading(InjectorState.Off, 0f, true) });
+        var advice = FiringAdvice.ForCoal(Bed(Even(10f)), 0.1f, 0.2f, new[] { new InjectorReading(InjectorState.Off, 0f, true) }, boilerPressure: 14f);
         Assert.Equal(AdviceLevel.Act, advice.Level);
         Assert.Contains("get the injector on", advice.Text);
+    }
+
+    [Fact]
+    public void LowWaterAdviceFollowsPressureAndActualDelivery()
+    {
+        var cold = new FireModel(S282);
+        var shut = new[] { new InjectorReading(InjectorState.Off, 0f, true, startPressure: 3.8f) };
+        Assert.Contains("shed water hose", FiringAdvice.ForCoal(cold, 0f, 0.2f, shut, boilerPressure: 1f).Text);
+        var warming = FiringAdvice.ForCoal(cold, 0f, 0.2f, shut, boilerPressure: 3.6f);
+        Assert.Contains("hand pump", warming.Text);
+        Assert.DoesNotContain("hose", warming.Text);
+        var fire = Bed(Even(10f));
+        var priming = new[] { new InjectorReading(InjectorState.Priming, 0.3f, true) };
+        Assert.Contains("Keep priming", FiringAdvice.ForCoal(fire, 0f, 0.2f, priming, boilerPressure: 14f).Text);
+        Assert.Contains("overflow", FiringAdvice.ForCoal(fire, 0f, 0.2f, Feeding, boilerPressure: 14f).Text);
+        foreach (var injectors in new[] { shut, Feeding })
+            Assert.Contains("Water is coming in", FiringAdvice.ForCoal(fire, 0f, 0.2f, injectors, boilerPressure: 14f, waterComingIn: true).Text);
+        var oil = Running;
+        oil.GlassLevel = 0.2f;
+        oil.WaterComingIn = true;
+        Assert.Contains("Wait for the glass", FiringAdvice.ForOil(oil).Text);
+        oil.FireOn = true;
+        Assert.Contains("Ease off", FiringAdvice.ForOil(oil).Text);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ColdStartShowsTheAssignedHandPumpKey(bool oil, bool lighter)
+    {
+        var s = new ChecklistSnapshot { IsOil = oil, LighterLightsCoal = lighter, HandPumpKey = "Ctrl + P" };
+        var id = oil ? ChecklistId.OilColdStart : ChecklistId.CoalColdStart;
+        Assert.Contains("hold Ctrl + P", FiringChecklists.Evaluate(s, id).Steps[0].How);
+        s.HandPumpKey = "";
+        Assert.Contains("bind Hand pump", FiringChecklists.Evaluate(s, id).Steps[0].How);
     }
 
     [Fact]

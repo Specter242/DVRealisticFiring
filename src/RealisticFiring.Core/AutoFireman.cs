@@ -149,6 +149,17 @@ namespace RealisticFiring.Core
         // his target, in bar.
         private const float DamperRange = 0.5f;
 
+        // But he has the draft shut this far under where he starts soaking the
+        // heat up with feed (SoakMargin), in bar: the draft comes first (ZAWADl,
+        // 2026-12-11; tracker #305). On the road his pressure is 0.6 bar under a
+        // 15 bar valve, and over the whole range the damper still stood half
+        // open, the blower at 0.3, as he filled the boiler.
+        private const float DraftLead = 0.1f;
+
+        // How far ahead he reads a climbing needle, in s: the fire he shuts the
+        // draft off goes on giving heat a while.
+        private const float DraftLook = 8f;
+
         /// <summary>
         /// With the stack black the damper is no further shut than this: shut
         /// on a heavy fire it smothered and smoked black at a stop (S282 in
@@ -238,6 +249,8 @@ namespace RealisticFiring.Core
         // throttle shut (Benton and Engdahl p.41): wide open, or the jets'
         // air outruns a standing box's draft and it blows back.
         private const float JetsBlower = RaisingBlower;
+        // Nor do they blow back with the damper this far open or more.
+        private const float JetsDamper = 0.7f;
 
         /// <summary>Under his mark by this much, bar, he spares the jets' steam unless the stack smokes.</summary>
         private const float JetsPressureMargin = 1f;
@@ -252,7 +265,14 @@ namespace RealisticFiring.Core
         private float stokerHeavyTime, stokerReverseLeft, stokerReverseCooldown;
         // How fast he sees the bed burn away, kg/s.
         private float seenBurn;
-        private bool blackStack, smokeCracked, workCracked, smokeVented, checkingLight, pressureHigh, smokyStack, driftSmoking;
+        private bool blackStack, smokeCracked, workCracked, smokeVented, checkingLight, pressureHigh, smokyStack, driftSmoking, heavyDrift, draftOff, draftShut;
+
+        /// <inheritdoc/>
+        protected override bool DraftShut => draftShut;
+
+        /// <inheritdoc/>
+        protected override bool DraftKept => heavyDrift;
+
         // The stack's soot as he has watched it over SmokeWatch, and how much lighter he carries his mark for it.
         private float smokeSeen, smokeTrim;
         // The row each side's front lane is aimed at (left, right), and how long.
@@ -335,7 +355,7 @@ namespace RealisticFiring.Core
                 laneHeld[0] = laneHeld[1] = 0f;
                 EasingOnSmoke = false;
                 stokerHeavyTime = stokerReverseLeft = stokerReverseCooldown = seenBurn = 0f;
-                blackStack = smokeCracked = workCracked = smokeVented = checkingLight = pressureHigh = smokyStack = driftSmoking = false;
+                blackStack = smokeCracked = workCracked = smokeVented = checkingLight = pressureHigh = smokyStack = driftSmoking = heavyDrift = draftOff = draftShut = false;
                 smokeSeen = smokeTrim = 0f;
                 doorRest.Reset();
                 damper.Reset();
@@ -566,10 +586,10 @@ namespace RealisticFiring.Core
         // reversed a few turns when it jams; shut standing, the master cracked.
         private static void WorkingJets(ref FiremanActions actions)
         {
-            actions.MasterJet = WorkingMaster;
-            actions.LeftFrontJet = actions.RightFrontJet = WorkingFront;
-            actions.LeftBackJet = actions.RightBackJet = WorkingBack;
-            actions.FinesJet = WorkingFines;
+            actions.MasterJet = GlobeValve.BevelDisc.LiftForFlow(WorkingMaster);
+            actions.LeftFrontJet = actions.RightFrontJet = GlobeValve.PlugThrottling.LiftForFlow(WorkingFront);
+            actions.LeftBackJet = actions.RightBackJet = GlobeValve.PlugThrottling.LiftForFlow(WorkingBack);
+            actions.FinesJet = GlobeValve.PlugThrottling.LiftForFlow(WorkingFines);
         }
 
         private void Stoker(float dt, FireModel fire, FiremanReadings r, float planned, float coal, ref FiremanActions actions)
@@ -578,9 +598,10 @@ namespace RealisticFiring.Core
             stokerReverseCooldown = Math.Max(0f, stokerReverseCooldown - dt);
             // A sustained high gauge and slow engine are observable overload,
             // even before a stall. A full table needs the hook instead.
-            var heavy = Stoking && !clearTable && r.StokerRunningForward && r.StokerThrottle > .2f
-                && r.StokerEngineSpeed > .05f && r.StokerEngineSpeed < .8f * r.StokerThrottle
-                && r.StokerEnginePressure > r.StokerWorkingPressure * r.StokerThrottle + .5f;
+            var throttleFlow = GlobeValve.PlugThrottling.Flow(r.StokerThrottle);
+            var heavy = Stoking && !clearTable && r.StokerRunningForward && throttleFlow > .2f
+                && r.StokerEngineSpeed > .05f && r.StokerEngineSpeed < .8f * throttleFlow
+                && r.StokerEnginePressure > r.StokerWorkingPressure * throttleFlow + .5f;
             stokerHeavyTime = heavy && stokerReverseCooldown <= 0f ? stokerHeavyTime + dt : 0f;
             if (stokerHeavyTime >= 8f)
             {
@@ -594,7 +615,7 @@ namespace RealisticFiring.Core
                 // relieve the load, then give the forward feed time to settle.
                 stokerReverseLeft = r.StokerJammed ? 0f : Math.Max(0f, stokerReverseLeft - dt);
                 actions.StokerDirection = StokerDirection.Reverse;
-                actions.StokerThrottle = JamThrottle;
+                actions.StokerThrottle = GlobeValve.PlugThrottling.LiftForFlow(JamThrottle);
                 WorkingJets(ref actions);
                 return;
             }
@@ -604,7 +625,7 @@ namespace RealisticFiring.Core
                 if (clearTable)
                 {
                     WorkingJets(ref actions);
-                    actions.MasterJet += .08f;
+                    actions.MasterJet = GlobeValve.BevelDisc.LiftForFlow(WorkingMaster + .08f);
                     actions.ClearStokerTable = true;
                 }
                 return;
@@ -629,23 +650,25 @@ namespace RealisticFiring.Core
             var catchUp = (CoalTarget - coal) / (full * StokerCatchUp);
             if (catchUp > 0f)
                 catchUp *= 1f - Clamp((fire.SootDensity - SmokeToCrack) / (BlackSmoke - SmokeToCrack), 0f, 1f);
-            actions.StokerThrottle = EasingOnSmoke
+            var wantedFeed = EasingOnSmoke
                 // A black stack under his mark: less than the bed burns, no catching up, until it clears.
                 ? Clamp(SmokeFeed * seenBurn / full, 0f, 1f)
                 : Clamp(feed / full + catchUp, 0f, 1f);
 
             // Each side's lanes thrown where that side runs short.
-            actions.MasterJet = WorkingMaster;
+            var masterFlow = WorkingMaster;
             AimLanes(dt, fire, r, ref actions);
-            actions.FinesJet = Clamp(WorkingFines - FinesEasing * HeardWork, 0.2f, 0.8f);
+            actions.FinesJet = GlobeValve.PlugThrottling.LiftForFlow(Clamp(WorkingFines - FinesEasing * HeardWork, 0.2f, 0.8f));
             if (clearTable)
             {
                 // He sees the coal collecting: ease the screw, strengthen
                 // the jets slightly, and use the hook through the open door.
-                actions.StokerThrottle = Math.Min(actions.StokerThrottle, .45f);
-                actions.MasterJet = WorkingMaster + .08f;
+                wantedFeed = Math.Min(wantedFeed, .45f);
+                masterFlow = WorkingMaster + .08f;
                 actions.ClearStokerTable = true;
             }
+            actions.StokerThrottle = GlobeValve.PlugThrottling.LiftForFlow(wantedFeed);
+            actions.MasterJet = GlobeValve.BevelDisc.LiftForFlow(masterFlow);
         }
 
         // The zone furthest over its share of the bed, if it carries more than
@@ -744,15 +767,17 @@ namespace RealisticFiring.Core
                 var cornerShort = Short(0) / cornerShare;
                 var backReach = BackOvershoot + Math.Min(0f, Math.Max(-1f, cornerShort)) * (BackOvershoot - BackEased);
                 var back = Clamp((backReach - carry) * BackReach / manifold, LeastJet, 1f);
+                var frontLift = GlobeValve.PlugThrottling.LiftForFlow(front);
+                var backLift = GlobeValve.PlugThrottling.LiftForFlow(back);
                 if (side == 0)
                 {
-                    actions.LeftFrontJet = front;
-                    actions.LeftBackJet = back;
+                    actions.LeftFrontJet = frontLift;
+                    actions.LeftBackJet = backLift;
                 }
                 else
                 {
-                    actions.RightFrontJet = front;
-                    actions.RightBackJet = back;
+                    actions.RightFrontJet = frontLift;
+                    actions.RightBackJet = backLift;
                 }
             }
         }
@@ -763,6 +788,8 @@ namespace RealisticFiring.Core
             var now = false;
             Draft(fire, r, j, ref actions, ref wanted, ref now);
             actions.Damper = damper.Hold(wanted, dt, now);
+            // Off as far as the smoke, the door or a round lets him.
+            draftShut = actions.Blower <= QuietBlower && actions.Damper <= (blackStack ? SmokeDamper : SmokeDamperHigh);
         }
 
         // The blower, the damper he wants (now: at once, not settled), and
@@ -777,8 +804,9 @@ namespace RealisticFiring.Core
             if (protectSuperheater)
             {
                 damperWanted = 0f;
+                heavyDrift = draftOff = false;
                 now = true;
-                actions.Blower = QuietBlower;
+                actions.Blower = GlobeValve.BevelDisc.LiftForFlow(QuietBlower);
                 return;
             }
             var smoking = blackStack;
@@ -788,9 +816,21 @@ namespace RealisticFiring.Core
             var shutAt = PressureTarget + DamperRange;
             pressureHigh = r.Pressure >= Math.Min(r.SafetyValve - LiftMargin, shutAt)
                            || pressureHigh && r.Pressure >= Math.Min(r.SafetyValve - SoakMargin, shutAt - HighPressureBand);
+            heavyDrift = !j.Working && !r.Standing && fire.CoalMass > (1f + AtMark) * CoalTarget;
+            // Worked out before the working return, so it clears as the steam goes on.
+            driftSmoking = heavyDrift && (fire.SootDensity > DriftSmokeFrom || driftSmoking && fire.SootDensity >= DriftSmokeClears);
+            smokeVented = !j.Working && (r.Standing || heavyDrift)
+                          && (fire.SootDensity > StandingSmokeToVent || smokeVented && fire.SootDensity >= StandingVentClears);
+            // Not working and near where he would soak, he takes the draft off
+            // altogether, and leaves it off until the pressure is back at his mark.
+            var foreseen = r.Pressure + DraftLook * Math.Max(0f, PressureTrend);
+            draftOff = !j.Working && checkingLight && !heavyDrift
+                       && (foreseen >= Math.Min(shutAt, r.SafetyValve - SoakMargin - DraftLead) || draftOff && r.Pressure > PressureTarget);
+            // Smoke coming, he keeps some draft rather than shut the damper and
+            // open it again on a black stack.
             if (checkingLight)
-                damperWanted = Clamp(1f - (r.Pressure - PressureTarget) / DamperRange,
-                    smoking ? pressureHigh ? SmokeDamperHigh : SmokeDamper : 0f, 1f);
+                damperWanted = Clamp(draftOff ? 0f : 1f - (r.Pressure - PressureTarget) / DamperRange,
+                    smoking || draftOff && smokeVented ? pressureHigh ? SmokeDamperHigh : fire.Jets != null ? JetsDamper : SmokeDamper : 0f, 1f);
             if (warmingTooFast)
                 damperWanted = Math.Min(damperWanted, 0.25f);
             // At once: draft for a black stack and for the engine working
@@ -804,18 +844,13 @@ namespace RealisticFiring.Core
                       || j.Working && !checkingLight && damperWanted > held
                       || r.Pressure >= r.SafetyValve - LiftMargin && damperWanted <= held - SettingStep
                       || warmingTooFast && damperWanted <= held - SettingStep);
-            var heavyDrift = !j.Working && !r.Standing && fire.CoalMass > (1f + AtMark) * CoalTarget;
-            // Worked out before the working return, so it clears as the steam goes on.
-            driftSmoking = heavyDrift && (fire.SootDensity > DriftSmokeFrom || driftSmoking && fire.SootDensity >= DriftSmokeClears);
-            smokeVented = !j.Working && (r.Standing || heavyDrift)
-                          && (fire.SootDensity > StandingSmokeToVent || smokeVented && fire.SootDensity >= StandingVentClears);
             if (j.Working)
             {
                 // Working, the exhaust draws the fire; the blower helps only a
                 // black stack over a bed he is keeping up (the stoker eased,
                 // not stopped), short of the pressure where it would lift.
                 if (EasingOnSmoke && !pressureHigh && r.Pressure < r.SafetyValve - SoakMargin)
-                    actions.Blower = SmokeWorkingBlower;
+                    actions.Blower = GlobeValve.BevelDisc.LiftForFlow(SmokeWorkingBlower);
                 return;
             }
             var blower = Mode == FiremanMode.KeepAlive ? KeepAliveBlower : IdleBlower;
@@ -829,8 +864,11 @@ namespace RealisticFiring.Core
                 blower = Math.Max(blower, IdleBlower);
             // Pressure protection and cold-boiler care win over firing and smoke-clearing draft.
             // Use the secondary-air door below to clear smoke at a full boiler.
-            if (r.Pressure >= r.SafetyValve - SoakMargin || warmingTooFast)
-                blower = QuietBlower;
+            // Cracked then only for the smoke or an open door, not to draw the fire.
+            if (draftOff || r.Pressure >= r.SafetyValve - SoakMargin)
+                blower = smoking || roundLeft > 0 || actions.Door > DoorCrack ? QuietBlower : 0f;
+            else if (warmingTooFast)
+                blower = Math.Min(blower, QuietBlower);
             // Drifting with the pull's heavy fire: the damper no further shut
             // than for a black stack, and while it smokes (DriftSmokeFrom, clear
             // under DriftSmokeClears) the blower wide and the damper open, short
@@ -844,7 +882,7 @@ namespace RealisticFiring.Core
                 if (driftSmoking)
                     blower = RaisingBlower;
             }
-            actions.Blower = blower;
+            actions.Blower = GlobeValve.BevelDisc.LiftForFlow(blower);
             // At a stop, use secondary air to burn the remaining tar before
             // it becomes a prolonged dark stack. More blower would force
             // the coal bed and lift the safety valve on an already full boiler.
@@ -867,14 +905,15 @@ namespace RealisticFiring.Core
             jetsLeft = Math.Max(0f, jetsLeft - dt);
             var smoking = fire.SootDensity > (jetsOpen ? JetsSmokeOff : JetsSmokeOn);
             var want = jetsLeft > 0f || smoking;
-            if (roundLeft > 0 || actions.Door > 0.5f * DoorCrack)
+            // Not with the damper shut for the draft off: the box would blow back.
+            if (roundLeft > 0 || actions.Door > 0.5f * DoorCrack || !j.Working && actions.Damper < JetsDamper)
                 want = false;
             else if (!smoking && (r.Pressure < PressureTarget - JetsPressureMargin || j.Working && HeardWork > JetsHardWork))
                 want = false;
             jetsOpen = want;
             actions.OverFireJets = want ? 1f : 0f;
             if (want && (!j.Working || HeardWork < LightWork))
-                actions.Blower = Math.Max(actions.Blower, JetsBlower);
+                actions.Blower = Math.Max(actions.Blower, GlobeValve.BevelDisc.LiftForFlow(JetsBlower));
         }
 
         private void Grate(float dt, FireModel fire, ref FiremanActions actions)

@@ -349,7 +349,6 @@ namespace RealisticFiring
         }
 
         private string lastFireUpStep;
-        private static readonly InjectorReading[] NoInjectors = new InjectorReading[0];
         private float fireUpCheckTime;
 
         private void AnnounceFireUp(RealisticOilFirebox oil)
@@ -748,7 +747,8 @@ namespace RealisticFiring
                 StandNearby = oil.StandReaches,
                 GlassLevel = rig != null ? Visuals.GaugeGlass.Read(rig) : 1f,
                 GlassCheck = glassCheck,
-                Injectors = rig == null ? NoInjectors : rig.Circuits.Select(c => new InjectorReading(c.Flow.State, c.Feed.Value, c.SteamValve != null, c.TenderValveShut)).ToArray(),
+                Injectors = FireOverlay.Injectors(rig),
+                WaterComingIn = FireOverlay.WaterComingIn(rig),
                 BoilerWarmingTooFast = warmingTooFast,
                 SuperheaterHot = superheaterHot,
                 DriftingValve = DriftingFittings.Valve(oil.Car),

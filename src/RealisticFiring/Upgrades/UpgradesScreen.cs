@@ -560,7 +560,7 @@ namespace RealisticFiring.Upgrades
         /// of a host who sells them so. In sandbox every engine has them (nothing is bought), so it stays as
         /// fleet-wide.
         /// </summary>
-        private static bool PerLocoNow => Fittings.IsPerLocomotive && (Fittings.InCareer || Net.IsGuest);
+        internal static bool PerLocoNow => Fittings.IsPerLocomotive && (Fittings.InCareer || Net.IsGuest);
 
         private bool ViewPerLoco => builtPerLoco == true;
         private bool OnList => ViewPerLoco && picker.OnList;
@@ -661,7 +661,7 @@ namespace RealisticFiring.Upgrades
             {
                 ApplyOwned(OwnedEngines.Cars());
                 if (picker.Picked is OwnedLocomotive picked && PickedCar != null)
-                    entries.AddRange(All.Where(u => UpgradeKeys.Allows(picked.Livery, u.Flag) && u.ShownFor(PickedCar)));
+                    entries.AddRange(RowsFor(picked.Livery, PickedCar));
                 else
                     picker.Back();
             }
@@ -776,8 +776,12 @@ namespace RealisticFiring.Upgrades
             return ViewPerLoco ? (upgrade.Name, upgrade.ValueFor(PickedCar)) : (upgrade.Name, upgrade.Value);
         }
 
+        /// <summary>The rows of an engine's own page.</summary>
+        internal static IEnumerable<Upgrade> RowsFor(string livery, TrainCar car) =>
+            All.Where(u => UpgradeKeys.Allows(livery, u.Flag) && u.ShownFor(car));
+
         /// <summary>How many of its upgrades an engine on the list has, as its page would show them fitted.</summary>
-        private static string Has(OwnedLocomotive engine, TrainCar car)
+        internal static string Has(OwnedLocomotive engine, TrainCar car)
         {
             var mine = All.Where(u => !u.Reverts && UpgradeKeys.Allows(engine.Livery, u.Flag) && (car == null || u.NotFor(car) == null)).ToList();
             var fitted = car == null ? 0 : mine.Count(u => u.IsFittedFor(car));

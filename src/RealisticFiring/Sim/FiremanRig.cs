@@ -6,6 +6,7 @@ using HarmonyLib;
 using LocoSim.Definitions;
 using LocoSim.Implementations;
 using LocoSim.Resources;
+using Newtonsoft.Json.Linq;
 using RealisticFiring.Core;
 #if !PUBLIC_RELEASE
 using RealisticFiring.Diagnostics;
@@ -15,6 +16,36 @@ using UnityEngine;
 
 namespace RealisticFiring.Sim
 {
+    // The valve positions are saved by the cab. Only the fireman knows who opened the second feed.
+    internal readonly struct FiremanSave
+    {
+        private const string SecondKey = "rfFiremanSecondInjector";
+        internal readonly FiremanMode Mode;
+        internal readonly bool OwnsSecond;
+
+        internal FiremanSave(FiremanMode mode, bool ownsSecond)
+        {
+            Mode = mode;
+            OwnsSecond = mode != FiremanMode.Off && ownsSecond;
+        }
+
+        internal static FiremanSave Read(JObject data)
+        {
+            var token = data[RealisticFirebox.FiremanSaveKey];
+            var saved = token?.Type == JTokenType.Integer ? (int)token : 0;
+            var mode = System.Enum.IsDefined(typeof(FiremanMode), saved) ? (FiremanMode)saved : FiremanMode.Off;
+            return new FiremanSave(mode, data[SecondKey]?.Type == JTokenType.Boolean && (bool)data[SecondKey]);
+        }
+
+        internal void Write(JObject data)
+        {
+            if (Mode != FiremanMode.Off)
+                data[RealisticFirebox.FiremanSaveKey] = (int)Mode;
+            if (OwnsSecond)
+                data[SecondKey] = true;
+        }
+    }
+
  internal sealed class FiremanRig
     {
         // Standing: slower than this, in m/s. Braking: either brake past this.
@@ -82,6 +113,7 @@ namespace RealisticFiring.Sim
         private readonly FiremanHand secondInjector;
         private readonly FiremanHand secondInjectorSteam;
         private bool secondOn;
+        private float secondResumeUntil;
         private readonly FiremanHand pump;
         private readonly FiremanHand blower;
         private readonly FiremanHand damper;
@@ -222,18 +254,18 @@ namespace RealisticFiring.Sim
         {
             get
             {
-                // Feeding, mass, and tilt stay in the core's crown-to-outlet
-                // coordinates. Convert the target back to boiler height before
-                // applying the cab's indicator calibration, just as for F6.
+                // Back to boiler height, then as the cab's indicator shows it, just as for F6.
                 var crown = BoilerWaterRig.TryGet(boiler, out var water) ? water.CrownSheetLevelNormalized : 0.6f;
-                var outlet = boiler.steamOutletNormalizedWaterLevel > crown ? boiler.steamOutletNormalizedWaterLevel : 1f;
-                var level = crown + Fireman.GlassTarget * (outlet - crown);
-                return GaugeGlass.Read(Car, boiler.waterLevelReadOut.id, level);
+                return GaugeGlass.Read(Car, boiler.waterLevelReadOut.id, Scale(crown).Level(Fireman.GlassTarget));
             }
         }
 
+        // The cab glass he reads the water on.
+        private GlassScale Scale(float crown) =>
+            GlassScale.For(crown, boiler.steamOutletNormalizedWaterLevel, GaugeGlass.Range(Car, boiler.waterLevelReadOut.id));
+
         private IEnumerable<FiremanHand> AllHands =>
-            new[] { door, injector, injectorSteam, secondInjector, secondInjectorSteam, pump, blower, damper, blowdown, glassBlow, firingValve, atomizer, heater, stokerThrottle, stokerLever }
+            new[] { door, injector, injectorSteam, secondInjector, secondInjectorSteam, pump, blower, damper, blowdown, glassBlow, jets, firingValve, atomizer, heater, stokerThrottle, stokerLever }
                 .Concat(stokerJets ?? new FiremanHand[0])
                 .Where(h => h != null);
 
@@ -263,7 +295,7 @@ namespace RealisticFiring.Sim
                 return null;
             firebox.Fireman = rig;
             if (firebox.SavedFiremanMode != FiremanMode.Off)
-                rig.SetMode(firebox.SavedFiremanMode);
+                rig.Restore(firebox.SavedFireman);
             return rig.Ready();
         }
 
@@ -275,7 +307,7 @@ namespace RealisticFiring.Sim
                 return null;
             oil.Fireman = rig;
             if (oil.SavedFiremanMode != FiremanMode.Off)
-                rig.SetMode(oil.SavedFiremanMode);
+                rig.Restore(oil.SavedFireman);
             return rig.Ready();
         }
 
@@ -328,13 +360,25 @@ namespace RealisticFiring.Sim
         public static bool TryGetTended(TrainCar car, out FiremanRig rig) =>
             TryGet(CarCouplings.Tended(car, ByCar), out rig);
 
+        internal FiremanSave Save() => new FiremanSave(Fireman.Mode, secondOn
+            && !secondInjector.Yielded(clock) && secondInjectorSteam?.Yielded(clock) != true);
+
+        internal void Restore(FiremanSave saved)
+        {
+            SetMode(saved.Mode);
+            secondOn = saved.OwnsSecond && secondInjector != null;
+            secondResumeUntil = secondOn ? clock + InjectorRig.ResumeSeconds : 0f;
+        }
+
         /// <summary>Sets his mode, giving every control back to him.</summary>
         public void SetMode(FiremanMode mode)
         {
             Fireman.Mode = mode;
+            if (mode == FiremanMode.Off)
+                secondOn = false;
             foreach (var hand in AllHands)
                 hand.Release();
-            Main.Mod.Logger.Log($"{Car.ID}: fireman {mode}");
+            Main.Mod?.Logger.Log($"{Car.ID}: fireman {mode}");
         }
 
         /// <summary>Runs on the host's sim tick, after the fire's.</summary>
@@ -405,18 +449,7 @@ namespace RealisticFiring.Sim
                 rig.OpenTenderValve(0);
             injector.Work(actions.Injector, clock);
             injectorSteam?.Work(actions.InjectorSteam, clock);
-            // The second only while he has it on, and to shut it after: one the
-            // player opens is the player's.
-            if (secondInjector != null && (actions.SecondInjector > 0f || actions.SecondInjectorSteam > 0f || secondOn))
-            {
-                if (actions.SecondInjector > 0f && InjectorRig.TryGet(boiler, out var both))
-                    both.OpenTenderValve(1);
-                secondInjector.Work(actions.SecondInjector, clock);
-                secondInjectorSteam?.Work(actions.SecondInjectorSteam, clock);
-                secondOn = actions.SecondInjector > 0f || actions.SecondInjectorSteam > 0f
-                    || secondInjector.Port != null && secondInjector.Port.Value > InjectorSpec.OpenThreshold
-                    || secondInjectorSteam?.Port != null && secondInjectorSteam.Port.Value > 0f;
-            }
+            WorkSecondInjector(actions);
             pump?.Work(actions.Pump, clock);
             blower.Work(actions.Blower, clock);
             damper.Work(actions.Damper, clock);
@@ -460,6 +493,25 @@ namespace RealisticFiring.Sim
         }
 #endif
 
+        // Leave a player-opened injector alone. After loading, the saved cab controls can
+        // arrive several ticks after the firebox, just as they can for Injector.Resume.
+        internal void WorkSecondInjector(FiremanActions actions)
+        {
+            var wanted = actions.SecondInjector > 0f || actions.SecondInjectorSteam > 0f;
+            if (secondInjector == null || !wanted && !secondOn)
+                return;
+            bool Open() => secondInjector.Port?.Value > InjectorSpec.OpenThreshold || secondInjectorSteam?.Port?.Value > 0f;
+            if (!wanted && clock < secondResumeUntil &&
+                (!(secondInjector.Port?.Value > InjectorSpec.OpenThreshold) || secondInjectorSteam?.Port?.Value <= 0f))
+                return;
+            secondResumeUntil = 0f;
+            if (actions.SecondInjector > 0f && InjectorRig.TryGet(boiler, out var both))
+                both.OpenTenderValve(1);
+            secondInjector.Work(actions.SecondInjector, clock);
+            secondInjectorSteam?.Work(actions.SecondInjectorSteam, clock);
+            secondOn = wanted || Open();
+        }
+
         // The stoker's engine throttle, operating lever, and jets.
         private void WorkStoker(FiremanActions actions)
         {
@@ -494,7 +546,7 @@ namespace RealisticFiring.Sim
             InjectorRig.TryGet(boiler, out var rig);
             var pressure = water != null ? water.BoilerPressure : rig != null ? rig.BoilerPressure : 1f;
             var crown = water != null ? water.CrownSheetLevelNormalized : 0.6f;
-            var outlet = boiler.steamOutletNormalizedWaterLevel > crown ? boiler.steamOutletNormalizedWaterLevel : 1f;
+            var glass = Scale(crown);
             var level = water != null ? water.GlassLevel : boiler.waterLevelReadOut.Value;
 
             // What he can perceive of the engine: the exhaust's beats against
@@ -513,7 +565,7 @@ namespace RealisticFiring.Sim
             }
             var work = rated > 0f ? Mathf.Max(0f, exhaust) / rated : 0f;
             var road = ReadRoad(work, rated, Car.GetForwardSpeed());
-            var (tilt, tiltHigh, tiltLow) = GlassTilts(boiler, outlet - crown);
+            var (tilt, tiltHigh, tiltLow) = GlassTilts(glass);
 
             var brakes = Car.brakeSystem;
             var braked = brakes != null && (brakes.trainBrakePosition > BrakesOff || brakes.independentBrakePosition > BrakesOff);
@@ -529,8 +581,8 @@ namespace RealisticFiring.Sim
             var superheaterCareEnabled = hasSuperheater ? sh.SuperheaterCareActive : (Main.Settings == null || Main.Settings.SuperheaterCare);
             var hasGlassCocks = water != null && water.HasGlassCocks;
             var trueGlass = hasGlassCocks && water.HasTrueSurface
-                ? (water.TrueSurfaceLevel - crown) / (outlet - crown)
-                : (level - crown) / (outlet - crown);
+                ? glass.Read(water.TrueSurfaceLevel)
+                : glass.Read(level);
             return new FiremanReadings
             {
                 Pressure = pressure,
@@ -541,14 +593,15 @@ namespace RealisticFiring.Sim
                 RoadKnown = road.Known,
                 WorkSoon = road.WorkSoon,
                 WorkAhead = road.WorkAhead,
-                GlassMass = water != null ? water.GlassMass : 0f,
+                GlassMass = water != null ? water.MassOver(glass.Span) : 0f,
                 Throttle = throttle,
                 Cutoff = reverser,
                 Braking = braked,
                 Standing = standing,
                 StartupMultiplier = Firebox != null ? Firebox.StartupMultiplier : 1f,
                 AuxiliarySteam = AuxiliarySteam(),
-                Glass = (level - crown) / (outlet - crown),
+                Glass = glass.Read(level),
+                Crown = glass.Crown,
                 GlassTilt = tilt,
                 GlassTiltHigh = tiltHigh,
                 GlassTiltLow = tiltLow,
@@ -622,21 +675,20 @@ namespace RealisticFiring.Sim
             return steam;
         }
 
-        // The glass's shift from the engine's tilt, in glass shares: now, from
-        // the boiler's own tilt input (the game's shift exactly), and the most
-        // and least on the road ahead, its climbs and descents turned to the
-        // engine's front up or down by the way it is going.
-        private (float Now, float High, float Low) GlassTilts(Boiler boiler, float span)
+        // The glass's shift from the engine's tilt, in glass shares: now, and
+        // the most and least on the road ahead with the water at his usual
+        // level, its climbs and descents turned to the engine's front up or
+        // down by the way it is going.
+        private (float Now, float High, float Low) GlassTilts(GlassScale glass)
         {
-            var perGrade = BoilerWaterRig.GlassPerGrade(boiler, span);
-            var now = BoilerWaterRig.GlassTiltNow(boiler, span);
+            var now = BoilerWaterRig.GlassShiftNow(boiler) / glass.Span;
             if (!Road.Known)
                 return (now, 0f, 0f);
+            var usual = glass.Level(AutoFiremanBase.GlassGoal);
+            float On(float grade) => BoilerWaterRig.GlassShift(boiler, usual, grade) / glass.Span;
             var climb = float.IsNaN(Road.SteepestClimb) ? 0f : Road.SteepestClimb;
             var descent = float.IsNaN(Road.SteepestDescent) ? 0f : Road.SteepestDescent;
-            return Road.Forward
-                ? (now, perGrade * climb, perGrade * descent)
-                : (now, -perGrade * descent, -perGrade * climb);
+            return Road.Forward ? (now, On(climb), On(descent)) : (now, On(-descent), On(-climb));
         }
 
         // The road ahead: every few seconds while moving, its grades, turned

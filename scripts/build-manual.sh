@@ -4,6 +4,7 @@
 # packaging checks so a stale booklet cannot ship.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "$repo/scripts/queue-unity.sh" ]]; then source "$repo/scripts/queue-unity.sh"; fi
 unity="${UNITY_EDITOR:-$HOME/Unity/Hub/Editor/2019.4.40f1/Editor/Unity}"
 [[ -x "$unity" ]] || { echo "Unity 2019.4.40f1 is required to build the manual" >&2; exit 1; }
 mkdir -p "$repo/fx/build/manual"

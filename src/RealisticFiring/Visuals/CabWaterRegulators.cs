@@ -182,6 +182,10 @@ namespace RealisticFiring.Visuals
             spec.colliderGameObjects = new[] { piece.gameObject };
             // Shut at the hinge's least: turned back by it, it sits as modeled.
             piece.RotateAround(pivot, control.TransformDirection(spec.jointAxis), -min);
+            // A handle whose arc is physically bounded by cab geometry (below the
+            // hinge's full-turn cap) stays single-turn; a full handwheel spins multi-turn.
+            if (turn < 2f * HingeLimit)
+                control.gameObject.AddComponent<KeepSingleTurn>();
 
             if (!Wire(frame, control, circuit, valve))
                 return null;
@@ -225,8 +229,9 @@ namespace RealisticFiring.Visuals
                 LeverGripHeight / Mathf.Max(Mathf.Abs(scale.y), 1e-6f),
                 2f * levers.Reach / Mathf.Max(Mathf.Abs(scale.z), 1e-6f));
             spec.colliderGameObjects = new[] { grip };
-            // Nothing of its own to outline: the lever is the cab's.
+            // Nothing of its own to outline: the lever is the cab's, and its arc stays a lever's.
             (control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>()).renderers = new List<Renderer>();
+            control.gameObject.AddComponent<KeepSingleTurn>();
 
             if (!Wire(frame, control, circuit, valve))
                 return null;

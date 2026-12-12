@@ -634,8 +634,9 @@ namespace RealisticFiring.Sim
         /// <summary>The automatic fireman on this loco, once its cab is set up.</summary>
         internal FiremanRig Fireman { get; set; }
 
-        /// <summary>The fireman's mode in the save, for a fireman not yet set up when it loaded.</summary>
-        internal FiremanMode SavedFiremanMode { get; private set; }
+        /// <summary>The fireman's orders in the save, for a fireman not yet set up when it loaded.</summary>
+        internal FiremanSave SavedFireman { get; private set; }
+        internal FiremanMode SavedFiremanMode => SavedFireman.Mode;
 
         // The coal it fires from, looked for again this often, in s (a tender can be coupled or uncoupled).
         private const float CoalLookAgain = 2f;
@@ -989,9 +990,7 @@ namespace RealisticFiring.Sim
             data["rfStarters"] = new JArray(Model.SaveStarters());
             if (Model.Ashpan > 0f)
                 data.SetFloat(AshpanSaveKey, Model.Ashpan);
-            var mode = Fireman != null ? Fireman.Fireman.Mode : SavedFiremanMode;
-            if (mode != FiremanMode.Off)
-                data[FiremanSaveKey] = (int)mode;
+            (Fireman?.Save() ?? SavedFireman).Write(data);
             return data;
         }
 
@@ -1018,9 +1017,8 @@ namespace RealisticFiring.Sim
             if (envDamage.HasValue)
                 coalEnvDamage.Value = envDamage.Value;
 
-            var saved = savedData[FiremanSaveKey]?.Type == JTokenType.Integer ? (int)savedData[FiremanSaveKey] : 0;
-            SavedFiremanMode = Enum.IsDefined(typeof(FiremanMode), saved) ? (FiremanMode)saved : FiremanMode.Off;
-            Fireman?.SetMode(SavedFiremanMode);
+            SavedFireman = FiremanSave.Read(savedData);
+            Fireman?.Restore(SavedFireman);
 
             fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
             slicedRecentlyFor = 0f;

@@ -14,7 +14,7 @@ namespace RealisticStackEffects
             var total = totalFlow.Value;
             return new PlumeInputs
             {
-                ExhaustPressure = exhaustPressure.Value,
+                ExhaustPressure = EngineBeats.HardestPressure(engines),
                 TotalFlowNormalized = float.IsNaN(fireNow.NaturalFlow) ? total : Mathf.Max(0f, total - fireNow.NaturalFlow),
                 Soot = fireNow.Soot,
                 FireOn = fireNow.FireOn,
@@ -95,7 +95,7 @@ namespace RealisticStackEffects
         // the return stroke (ExhaustBlast), its cinders with its first
         // surge. <paramref name="since"/> s ago, the crank having turned
         // <paramref name="turned"/> revolutions since.
-        private void BeginBeat(Puff puff, float pressure, float since, float turned, Vector3 carVelocity)
+        private void BeginBeat(Puff puff, int engine, float pressure, float since, float turned, Vector3 carVelocity)
         {
             LastPuff = puff;
             beatCount++;
@@ -104,6 +104,7 @@ namespace RealisticStackEffects
             var beat = new PendingBeat
             {
                 Puff = puff,
+                Engine = engine,
                 Release = ExhaustBlast.Begin(particles, pressure),
                 Particles = particles,
                 // The custom effects add streaks for the jet itself, right

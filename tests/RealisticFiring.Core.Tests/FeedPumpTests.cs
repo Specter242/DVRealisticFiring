@@ -69,7 +69,7 @@ public class FeedPumpTests
     [Fact]
     public void WorkingAndWarmItFeedsNearExhaustSaturationForAFewPercentSteam()
     {
-        var flow = Run(Open(), In(valve: Matched), 900f);
+        var flow = Run(Open(), In(valve: GlobeValve.PlugThrottling.LiftForFlow(Matched)), 900f);
 
         Assert.Equal(FeedPumpState.Feeding, flow.State);
         Assert.Equal(FullExhaust, flow.WaterIn, 2);
@@ -99,7 +99,7 @@ public class FeedPumpTests
 
         var drifting = Run(pump, In(valve: 0.25f, exhaust: 0f, chest: 1f), 10f);
         Assert.Equal(FeedPumpState.Choked, drifting.State);
-        Assert.Equal(0.25f * Capacity * 0.5f, drifting.WaterIn, 2);
+        Assert.Equal(GlobeValve.PlugThrottling.Flow(0.25f) * Capacity * 0.5f, drifting.WaterIn, 2);
 
         var later = Run(pump, In(valve: 0.25f, exhaust: 0f, chest: 1f), 600f);
         Assert.True(later.FeedTemperature < 80f, $"cooling with no exhaust ({later.FeedTemperature:F0} C)");

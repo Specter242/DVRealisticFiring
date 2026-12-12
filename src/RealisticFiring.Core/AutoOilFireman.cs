@@ -288,7 +288,7 @@ namespace RealisticFiring.Core
                 }
             }
             actions.Damper = damper;
-            actions.Blower = blower;
+            actions.Blower = GlobeValve.BevelDisc.LiftForFlow(blower);
             actions.Door = 0f;
         }
 

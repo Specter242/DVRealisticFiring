@@ -7,15 +7,15 @@ namespace RealisticFiring.Core.Tests
     public class StokerValveFeelTests
     {
         [Fact]
-        public void ThreeTurnsTakeAboutThreeTimesTheDrag() =>
-            Assert.Equal(330f / 1080f, StokerValveFeel.Sensitivity(), 4);
+        public void FullTwoTurnWheelUsesNaturalUnscaledSensitivity() =>
+            Assert.Equal(1f, StokerValveFeel.Sensitivity(), 4);
 
         [Fact]
-        public void ShutToFullTakesThreeTurnsOfDrag()
+        public void ShorterTravelScalesToMatchMultiTurnDrag()
         {
-            // The game's drag: the mouse's travel × 1.8 × the wheel's travel / 90 degrees a unit.
-            var perUnit = 1.8f * StokerValveFeel.Travel / 90f * StokerValveFeel.Sensitivity();
-            Assert.Equal(StokerValveFeel.Turns * 360f / StokerValveFeel.Travel * (90f / 1.8f), StokerValveFeel.Travel / perUnit, 2);
+            Assert.Equal(330f / 1080f, StokerValveFeel.Sensitivity(3f, 330f), 4);
+            var perUnit = 1.8f * 330f / 90f * StokerValveFeel.Sensitivity(3f, 330f);
+            Assert.Equal(3f * 360f / 330f * (90f / 1.8f), 330f / perUnit, 2);
         }
 
         [Fact]

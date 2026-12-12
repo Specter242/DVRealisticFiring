@@ -35,6 +35,9 @@ internal sealed class Footplate
     private const float CrownMass = 8000f;
     public const float GlassMass = 4000f;
 
+    /// <summary>The water the cab's glass shows from foot to top, in kg: a short glass shows less.</summary>
+    public float GlassHolds = GlassMass;
+
     private sealed class Steam : ISteamProperties
     {
         public float SteamEnthalpy(float pressure) => 2675f + 9f * (pressure - 1f);
@@ -135,6 +138,9 @@ internal sealed class Footplate
     public float TiltHigh;
     public float TiltLow;
 
+    /// <summary>The crown sheet on the glass's scale.</summary>
+    public float Crown;
+
 
     /// <summary>The hardest work ahead along the road, as a share of full work.</summary>
     public float WorkAhead;
@@ -182,7 +188,7 @@ internal sealed class Footplate
     public float Overflowed;
 
     /// <summary>The water as it stands level, in glass shares; the glass reads <see cref="GlassShown"/>.</summary>
-    public float Glass => WaterMass / GlassMass;
+    public float Glass => WaterMass / GlassHolds;
     public float GlassShown => Glass + Tilt;
     // The draft as the mod fits it: the blower's steam entrains more air a kg than the exhaust's.
     public SteamDraft Draft => new SteamDraft(BlowerSteam, PassiveAir, Entrainment, SafetyValve);
@@ -227,7 +233,8 @@ internal sealed class Footplate
         Work = WorkHeardBias * EngineSteam / FullWork,
         WorkAhead = WorkAhead,
         FullWorkSteam = FullWork,
-        GlassMass = GlassMass,
+        GlassMass = GlassHolds,
+        Crown = Crown,
         InjectorLeast = Injector.Spec.LeastShare(Pressure),
         TenderWater = TenderWater,
         TenderCoal = TenderCoal,

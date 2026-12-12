@@ -20,8 +20,8 @@ namespace RealisticFiring.Core.Tests
         [Fact]
         public void ACrackedValveIsMuchQuieterThanBefore()
         {
-            // A tenth open: before, 0.35 × √share.
-            var share = Share(0.1f);
+            // A tenth of full flow (cracked bevel-disc globe valve): before, 0.35 × √share.
+            var share = Share(GlobeValve.BevelDisc.LiftForFlow(0.1f));
             var before = 0.35f * (float)Math.Sqrt(share);
             Assert.True(Db(JetsHissLevel.Volume(share)) - Db(before) < -10, $"{Db(JetsHissLevel.Volume(share)) - Db(before):F1} dB");
         }

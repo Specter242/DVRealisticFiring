@@ -231,14 +231,7 @@ namespace RealisticFiring
                 rows.Add(new Row { Label = "Brick", Value = $"{fire.BrickTemperature:F0} °C · flue soot {P0(fire.FlueSoot)}" });
             }
             rows.Add(new Row { Label = "Glass", Value = $"{P0(rig.GlassShown)} · holding {P0(rig.GlassTargetShown)}", Level = rig.Actions.Notices.HasFlag(FiremanNotice.LowWater) ? AdviceLevel.Act : (AdviceLevel?)null });
-            rows.Add(new Row
-            {
-                Label = "Feed",
-                Value = (man.OnPump ? $"pump {r.Pump.ToString().ToLowerInvariant()}" : $"injector {InjectorWord(r.Injector)}") +
-                        (man.BlowingDown ? " · blowing down" : "") +
-                        (man.BlowingGlass ? " · blowing glass" : ""),
-                Level = man.OnPump ? null : InjectorLevel(r.Injector),
-            });
+            rows.Add(FeedRow(rig));
             // The road is the simulating game's fireman's to read, and not sent.
             if (!Net.Follows(rig.Car))
                 RoadRows(rig.Road, rows);
@@ -258,6 +251,44 @@ namespace RealisticFiring
             if (!float.IsNaN(road.GradeAhead))
                 rows.Add(new Row { Label = "Further on", Value = $"{Grade(road.GradeAhead)} by {road.WaterLead / 1000f:F1} km", RoadPlanning = true });
             rows.Add(new Row { Label = "Train", Value = $"{road.Mass / 1000f:F0} t · work soon {P0(road.WorkSoon)}, ahead {P0(road.WorkAhead)}", RoadPlanning = true });
+        }
+
+        // The individual flows are mirrored on guests, including the second injector.
+        // Use the fireman's own readings where the engine has no injector rig.
+        private static Row FeedRow(FiremanRig rig)
+        {
+            var man = rig.Fireman;
+            var r = rig.Readings;
+            InjectorRig.TryGet(rig.Car, out var feeds);
+            var pump = feeds?.PumpFlow.State ?? r.Pump;
+            var showPump = man.OnPump || pump != FeedPumpState.Off;
+            var parts = new List<string>();
+            AdviceLevel? level = null;
+            if (showPump)
+            {
+                parts.Add(pump == FeedPumpState.LostSuction ? "pump lost suction" : $"pump {pump.ToString().ToLowerInvariant()}");
+                if (pump == FeedPumpState.LostSuction || pump == FeedPumpState.Tripped || pump == FeedPumpState.Racing)
+                    level = AdviceLevel.Act;
+            }
+            void AddInjector(string name, InjectorState state)
+            {
+                if (showPump && state == InjectorState.Off)
+                    return;
+                parts.Add($"{name} {InjectorWord(state)}");
+                if (level != AdviceLevel.Act)
+                    level = InjectorLevel(state) ?? level;
+            }
+            var pair = feeds?.Circuits.Count > 1;
+            if (pair)
+            {
+                foreach (var circuit in feeds.Circuits)
+                    AddInjector(circuit.Name, circuit.Flow.State);
+            }
+            else
+                AddInjector("injector", feeds?.Flow.State ?? r.Injector);
+            if (man.BlowingDown) parts.Add("blowing down");
+            if (man.BlowingGlass) parts.Add("blowing glass");
+            return new Row { Label = pair && !showPump ? "Injectors" : "Feed", Value = string.Join(" · ", parts), Level = level };
         }
 
         private static string InjectorWord(InjectorState state)
@@ -450,10 +481,7 @@ namespace RealisticFiring
                              (oil.StackBlack ? "black at the stack: less oil, more air" : oil.StackClear ? "clear at the stack, less air" : "a light haze at the stack");
                 yield return $"Atomizer {rig.Actions.Atomizer:P0} ({fire.Atomizing:F1}x the oil's need); oil {fire.OilTemperature:F0} C, heater {rig.Actions.Heater:P0}; flue soot {fire.FlueSoot:P0}";
             }
-            yield return $"Glass {rig.GlassShown:P0}, holding {rig.GlassTargetShown:P0}; " +
-                         (man.OnPump ? $"feed pump {r.Pump.ToString().ToLowerInvariant()}" : $"injector {r.Injector.ToString().ToLowerInvariant()}") +
-                         (man.BlowingDown ? "; blowing down" : "") +
-                         (man.BlowingGlass ? "; blowing glass through" : "");
+            yield return $"Glass {rig.GlassShown:P0}, holding {rig.GlassTargetShown:P0}; {FeedRow(rig).Value}";
             if (!Net.Follows(rig.Car))
                 yield return DescribeRoad(rig.Road);
             var held = rig.Held.Select(h => $"{h.Name} ({h.Left:F0} s)").ToList();

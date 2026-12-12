@@ -126,7 +126,7 @@ namespace RealisticFiring.Core
         /// <summary>The steam a drifting valve open <paramref name="opening"/> passes from a boiler at <paramref name="boiler"/> absolute bar, kg/s.</summary>
         public static float ValveSteam(float opening, float boiler) =>
             float.IsNaN(opening) || float.IsNaN(boiler) ? 0f
-                : Math.Max(0f, Math.Min(1f, opening)) * DriftingValveArea * NapierPerSquareMetreBar * Math.Max(0f, boiler);
+                : GlobeValve.BevelDisc.Flow(opening) * DriftingValveArea * NapierPerSquareMetreBar * Math.Max(0f, boiler);
 
         /// <summary>
         /// What the cylinders draw from the chests at the atmosphere, kg/s:

@@ -127,6 +127,11 @@ namespace RealisticFiring.Items
                 panel?.HandleChecklistAction(TargetCar(), button - FiringTabletPanel.Pages);
                 refreshAt = 0f;
             }
+            else if (State?.Page == FiringTabletGadget.UpgradesPage)
+            {
+                panel?.HandleUpgradesAction(button - FiringTabletPanel.Pages);
+                refreshAt = 0f;
+            }
             else
                 GiveOrder(button - FiringTabletPanel.Pages);
         }

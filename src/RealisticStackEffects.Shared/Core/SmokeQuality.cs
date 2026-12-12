@@ -12,6 +12,13 @@ namespace RealisticStackEffects.Core
 
     public static class SmokeDetail
     {
+        public const string Tooltip =
+            "High keeps full detail. Medium and Low use half and a quarter of the particles\n" +
+            "at full resolution. At 8 million pixels or more (about 4K), where supported,\n" +
+            "both draw at half resolution with all or half the particles, respectively.\n" +
+            "VR and forward rendering stay at full resolution. Auto starts at High and\n" +
+            "lowers quality below 45 fps only when smoke is visible and doing so helps.";
+
         /// <summary>Whether <paramref name="quality"/> draws the plume at half resolution where it can.</summary>
         public static bool HalfResolution(SmokeQuality quality) => quality == SmokeQuality.Medium || quality == SmokeQuality.Low;
 

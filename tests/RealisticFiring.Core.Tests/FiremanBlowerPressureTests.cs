@@ -57,7 +57,7 @@ public class FiremanBlowerPressureTests
         var man = new AutoFireman { Mode = FiremanMode.Road };
         var a = man.Step(.1f, SmokyFire(), Reading(14.2f));
         Assert.True(man.WaitingOnSmoke);
-        Assert.True(a.Blower >= .3f);
+        Assert.True(GlobeValve.BevelDisc.Flow(a.Blower) >= .29f);
         Assert.True(a.Door > AutoFireman.DoorCrack);
     }
 

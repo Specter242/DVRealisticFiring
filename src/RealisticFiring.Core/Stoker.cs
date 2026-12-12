@@ -59,19 +59,18 @@ namespace RealisticFiring.Core
 
         /// <summary>
         /// A sound setting for steady work: about 21 psi on the manifold, the
-        /// front and back jets and the fines part open. The front has its
-        /// share of the coal at light work; the back, drawing hardest under a
-        /// sealed arch, runs short, as stokers left it, for the shovel.
+        /// front and back jets and the fines part open. Valve lifts account for
+        /// the bevel-disc master valve and plug-disc individual jet valves.
         /// </summary>
         public static StokerControls Working(float throttle) => new StokerControls
         {
             Throttle = throttle,
-            MasterJet = 0.35f,
-            LeftBack = 0.6f,
-            RightBack = 0.6f,
-            LeftFront = 0.6f,
-            RightFront = 0.6f,
-            Fines = 0.5f,
+            MasterJet = GlobeValve.BevelDisc.LiftForFlow(0.35f),
+            LeftBack = GlobeValve.PlugThrottling.LiftForFlow(0.6f),
+            RightBack = GlobeValve.PlugThrottling.LiftForFlow(0.6f),
+            LeftFront = GlobeValve.PlugThrottling.LiftForFlow(0.6f),
+            RightFront = GlobeValve.PlugThrottling.LiftForFlow(0.6f),
+            Fines = GlobeValve.PlugThrottling.LiftForFlow(0.5f),
         };
     }
 
@@ -206,15 +205,15 @@ namespace RealisticFiring.Core
         /// </summary>
         public float WetTableLoss { get; set; } = 0.15f;
 
-        // Jet opening times manifold pressure, summed over the jets, at the
+        // Jet flow times manifold pressure, summed over the jets, at the
         // working setting: what the working jet steam share is spent on.
         private static float WorkingJetLoad(StokerSpec spec)
         {
             var working = StokerControls.Working(1f);
             var load = 0f;
             for (var jet = 0; jet < Stoker.JetCount; jet++)
-                load += working.Jet((StokerJet)jet);
-            return load * working.MasterJet * spec.ManifoldMaxPressure;
+                load += GlobeValve.PlugThrottling.Flow(working.Jet((StokerJet)jet));
+            return load * GlobeValve.BevelDisc.Flow(working.MasterJet) * spec.ManifoldMaxPressure;
         }
     }
 
@@ -538,11 +537,15 @@ namespace RealisticFiring.Core
             if (!(ejected > 0f))
                 return;
             var manifold = Math.Min(Spec.ManifoldMaxPressure, Math.Max(0f, StokerHandling.Finite(flow.ManifoldPressure)));
-            float Valve(float pressure) => manifold > 1e-3f ? Clamp01(StokerHandling.Finite(pressure) / manifold) : 0f;
+            float Valve(float pressure) => manifold > 1e-3f
+                ? GlobeValve.PlugThrottling.LiftForFlow(Clamp01(StokerHandling.Finite(pressure) / manifold))
+                : 0f;
             var controls = new StokerControls
             {
                 Direction = StokerDirection.Forward,
-                MasterJet = Spec.ManifoldMaxPressure > 0f ? manifold / Spec.ManifoldMaxPressure : 0f,
+                MasterJet = Spec.ManifoldMaxPressure > 0f
+                    ? GlobeValve.BevelDisc.LiftForFlow(manifold / Spec.ManifoldMaxPressure)
+                    : 0f,
                 LeftBack = Valve(flow.LeftBackPressure), RightBack = Valve(flow.RightBackPressure),
                 LeftFront = Valve(flow.LeftFrontPressure), RightFront = Valve(flow.RightFrontPressure),
                 Fines = Valve(flow.FinesPressure),
@@ -579,10 +582,12 @@ namespace RealisticFiring.Core
             float effectiveManifold, float feedRate, float laneLoad)
         {
             var working = StokerControls.Working(1f);
-            var pressure = ManifoldPressure(controls, boilerPressure) * Clamp01(controls.Jet(jet));
-            var reference = working.MasterJet * Spec.ManifoldMaxPressure * working.Jet(jet);
+            var jetFlow = GlobeValve.PlugThrottling.Flow(controls.Jet(jet));
+            var pressure = ManifoldPressure(controls, boilerPressure) * jetFlow;
+            var reference = GlobeValve.BevelDisc.Flow(working.MasterJet) * Spec.ManifoldMaxPressure
+                            * GlobeValve.PlugThrottling.Flow(working.Jet(jet));
             var loading = feedRate / Spec.MaxFeedRate * laneLoad / Math.Max(.1f, pressure / Math.Max(.01f, reference));
-            return effectiveManifold * Clamp01(controls.Jet(jet)) / (float)Math.Sqrt(Math.Max(1f, loading));
+            return effectiveManifold * jetFlow / (float)Math.Sqrt(Math.Max(1f, loading));
         }
 
         private float JetBudget(StokerControls controls, float boilerPressure)
@@ -592,11 +597,11 @@ namespace RealisticFiring.Core
             var working = StokerControls.Working(1f);
             for (var i = 0; i < JetCount; i++)
             {
-                opening += Clamp01(controls.Jet((StokerJet)i));
-                workingOpening += working.Jet((StokerJet)i);
+                opening += GlobeValve.PlugThrottling.Flow(controls.Jet((StokerJet)i));
+                workingOpening += GlobeValve.PlugThrottling.Flow(working.Jet((StokerJet)i));
             }
             return ManifoldPressure(controls, boilerPressure) * opening /
-                Math.Max(.01f, working.MasterJet * Spec.ManifoldMaxPressure * workingOpening);
+                Math.Max(.01f, GlobeValve.BevelDisc.Flow(working.MasterJet) * Spec.ManifoldMaxPressure * workingOpening);
         }
 
         /// <summary>
@@ -625,8 +630,9 @@ namespace RealisticFiring.Core
             // Ease into table backpressure instead of switching between a
             // fully running and stopped screw at the capacity boundary.
             var tableRoom = loaded && feeding ? Clamp01((1f - handling.Fill) * 5f) : 1f;
+            var throttleFlow = GlobeValve.PlugThrottling.Flow(throttle);
             var target = direction == StokerDirection.Neutral || stalled ? 0f
-                : Math.Min(1f, Clamp01(throttle) * pressureFactor * tableRoom / (direction == StokerDirection.Reverse ? 1f : shaftLoad));
+                : Math.Min(1f, throttleFlow * pressureFactor * tableRoom / (direction == StokerDirection.Reverse ? 1f : shaftLoad));
             EngineSpeed = stalled ? 0f : EngineSpeed + (target - EngineSpeed) * (1f - (float)Math.Exp(-dt / Spec.EngineSmoothTime));
             if (EngineSpeed < 1e-4f && target == 0f)
                 EngineSpeed = 0f;
@@ -654,27 +660,28 @@ namespace RealisticFiring.Core
             flow.TableFill = TableFill;
             flow.TableNeedsClearing = TableNeedsClearing;
             flow.ManifoldPressure = ManifoldPressure(controls, boilerPressure);
-            flow.LeftBackPressure = flow.ManifoldPressure * Clamp01(controls.LeftBack);
-            flow.RightBackPressure = flow.ManifoldPressure * Clamp01(controls.RightBack);
-            flow.LeftFrontPressure = flow.ManifoldPressure * Clamp01(controls.LeftFront);
-            flow.RightFrontPressure = flow.ManifoldPressure * Clamp01(controls.RightFront);
-            flow.FinesPressure = flow.ManifoldPressure * Clamp01(controls.Fines);
+            flow.LeftBackPressure = flow.ManifoldPressure * GlobeValve.PlugThrottling.Flow(controls.LeftBack);
+            flow.RightBackPressure = flow.ManifoldPressure * GlobeValve.PlugThrottling.Flow(controls.RightBack);
+            flow.LeftFrontPressure = flow.ManifoldPressure * GlobeValve.PlugThrottling.Flow(controls.LeftFront);
+            flow.RightFrontPressure = flow.ManifoldPressure * GlobeValve.PlugThrottling.Flow(controls.RightFront);
+            flow.FinesPressure = flow.ManifoldPressure * GlobeValve.PlugThrottling.Flow(controls.Fines);
             var jetLoad = flow.LeftBackPressure + flow.RightBackPressure + flow.LeftFrontPressure
                           + flow.RightFrontPressure + flow.FinesPressure;
             flow.SteamUsed = Spec.EngineSteamAtFull * EngineSpeed * shaftLoad + Spec.JetSteamPerBar * jetLoad;
             flow.Jammed = Jammed;
             // Stalled against a jam, the engine's gauge climbs to what its
             // throttle lets through from the boiler.
+            var throttleFlow = GlobeValve.PlugThrottling.Flow(controls.Throttle);
             flow.EnginePressure = Jammed && controls.Direction == StokerDirection.Forward
-                ? Clamp01(controls.Throttle) * Math.Max(0f, boilerPressure)
+                ? throttleFlow * Math.Max(0f, boilerPressure)
                 : Math.Min(Math.Max(0f, boilerPressure), Spec.EngineWorkingPressure * EngineSpeed * shaftLoad
-                    + Math.Max(0f, shaftLoad - 1f) * .25f * Math.Max(0f, boilerPressure) * Clamp01(controls.Throttle));
+                    + Math.Max(0f, shaftLoad - 1f) * .25f * Math.Max(0f, boilerPressure) * throttleFlow);
         }
 
         // The manifold's gauge pressure: the boiler's (absolute) less the
         // atmosphere's, so a cold boiler blows nothing through the jets.
         private float ManifoldPressure(StokerControls controls, float boilerPressure) =>
-            Clamp01(controls.MasterJet) * Math.Min(Spec.ManifoldMaxPressure, Math.Max(0f, boilerPressure - 1f));
+            GlobeValve.BevelDisc.Flow(controls.MasterJet) * Math.Min(Spec.ManifoldMaxPressure, Math.Max(0f, boilerPressure - 1f));
 
         // Draft as a share of what the stock maximum combustion rate needs.
         private float DraftFraction(float airFlow) =>
