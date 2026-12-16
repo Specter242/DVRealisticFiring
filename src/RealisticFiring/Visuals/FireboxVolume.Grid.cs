@@ -288,10 +288,10 @@ namespace RealisticFiring.Visuals
                 cs.SetVector(BoxSizeId, boxSize);
                 cs.SetVector(BedSId, bedS);
                 cs.SetVector(BedTId, bedT);
-                cs.SetVector(ArchLineId, material.GetVector(ArchLineId));
+                cs.SetVector(ArchLineId, archLine);
                 cs.SetVector(ArchFlameId, material.GetVector(ArchFlameId));
-                cs.SetVector(ArchBendId, material.GetVector(ArchBendId));
-                cs.SetVector(ArchFlowId, material.GetVector(ArchFlowId));
+                cs.SetVector(ArchBendId, archBend);
+                cs.SetVector(ArchFlowId, archFlow);
                 cs.SetFloat(JetClearId, material.GetFloat(JetClearId));
                 cs.SetFloat(BedRiseId, material.GetFloat(BedRiseId));
                 cs.SetFloat(GlowId, material.GetFloat(GlowId));

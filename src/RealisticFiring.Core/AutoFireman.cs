@@ -402,7 +402,8 @@ namespace RealisticFiring.Core
             // Pressure still checks the fire while preparing for work ahead.
             var error = PressureTarget - r.Pressure;
             var rate = fire.Efficiency.RateFor(PlannedSteam * SteamHeat * Trim);
-            var auxiliary = Math.Max(0f, r.AuxiliarySteam);
+            // The booster idling or blowing its cocks, standing, is steam like the auxiliaries' (#351).
+            var auxiliary = Math.Max(0f, r.AuxiliarySteam) + HeardBooster;
             var target = rate * p.BurnTime
                          + PressureGain * p.MaxCoalCapacity * (error > 0f ? error : j.Building ? 0f : 2f * error);
             var coldBoiler = r.ThermalShockEnabled && r.BoilerTemperature > 0f && r.BoilerTemperature < BoilerThermalShock.WarmTemperature;

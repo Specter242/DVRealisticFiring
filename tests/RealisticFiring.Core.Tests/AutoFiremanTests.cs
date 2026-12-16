@@ -474,10 +474,18 @@ namespace RealisticFiring.Core.Tests;
         Assert.True(low < 0f, "the climb boils off more than one injector feeds");
     }
 
-    [Fact]
-    public void OnALongClimbHePutsOnTheSecondInjectorAndKeepsTheCrownSheetCovered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnALongClimbHePutsOnTheSecondInjectorAndKeepsTheCrownSheetCovered(bool fixedLifter)
     {
-        var engine = new Footplate(glass: 1f, injectorDelivery: 2.6f, secondInjectorDelivery: 2.6f);
+        var engine = new Footplate(glass: 1f, injectorDelivery: 2.6f, secondInjectorDelivery: 2.6f)
+        {
+            InjectorFixedWater = fixedLifter,
+            SecondInjectorFixedWater = fixedLifter,
+        };
+        engine.Injector.Spec.Lifting = fixedLifter;
+        engine.SecondInjector!.Spec.Lifting = fixedLifter;
         var low = LongClimbLow(engine);
         output.WriteLine($"both injectors: glass {low:F2} at least, the second fed {engine.SecondFed:F0} kg; " +
                          $"first {engine.InjectorLever:F2}, second {engine.SecondInjectorLever:F2}");

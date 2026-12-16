@@ -4,6 +4,7 @@ using DV.Utils;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Items
 {
@@ -74,9 +75,9 @@ namespace RealisticFiring.Items
             var text = SingletonBehaviour<InteractionTextControllerNonVr>.Instance;
             string line;
             if (Box(target, out var box))
-                line = Load > 0f ? $"The scoop holds {Load:F1} kg of sand: throw it in through the open peephole"
+                line = Load > 0f ? $"The scoop holds {Readout.Mass(Load)} of sand: throw it in through the open peephole"
                     : box.Available < Least ? box.Why
-                    : $"Click to fill the scoop with a quart of sand ({box.Available:F0} kg in the box)";
+                    : $"Click to fill the scoop with a quart of sand ({Readout.Mass(box.Available, "F0")} in the box)";
             else if (Hole(target, out var hole))
                 line = !hole.TryGetFirebox(out var oil) ? null
                     : !(Load > 0f) ? "The scoop is empty: fill it at the sand box"

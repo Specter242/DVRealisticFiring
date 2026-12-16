@@ -27,7 +27,8 @@ namespace RealisticFiring.Core
         RealisticOilBurners = 1 << 11,
         UnlistedEngines = 1 << 12,
         HotWaterStands = 1 << 13,
-        AllMask = (1 << 14) - 1,
+        S060OilBurner = 1 << 14,
+        AllMask = (1 << 15) - 1,
     }
 
     /// <summary>Live gameplay toggles shared from the host to guests for the session.</summary>
@@ -75,6 +76,7 @@ namespace RealisticFiring.Core
         public bool S282FeedPump => (Session & SessionFlags.S282FeedPump) != 0;
         public bool S282Booster => (Session & SessionFlags.S282Booster) != 0;
         public bool S282OilBurner => (Session & SessionFlags.S282OilBurner) != 0;
+        public bool S060OilBurner => (Session & SessionFlags.S060OilBurner) != 0;
         public bool FitBoosters => (Session & SessionFlags.FitBoosters) != 0;
         public bool FitFeedPumps => (Session & SessionFlags.FitFeedPumps) != 0;
         public bool RealisticOilBurners => (Session & SessionFlags.RealisticOilBurners) != 0;
@@ -98,7 +100,7 @@ namespace RealisticFiring.Core
             if ((flags & SessionFlags.RealisticInjectors) == 0)
                 flags &= ~(SessionFlags.InjectorSteamValves | SessionFlags.S282FeedPump);
             if ((flags & SessionFlags.RealisticOilBurners) == 0)
-                flags &= ~SessionFlags.S282OilBurner;
+                flags &= ~(SessionFlags.S282OilBurner | SessionFlags.S060OilBurner);
             return flags;
         }
 
@@ -129,6 +131,7 @@ namespace RealisticFiring.Core
             CheckBool(diffs, "S282 feed pump", local.S282FeedPump, S282FeedPump);
             CheckBool(diffs, "S282 booster", local.S282Booster, S282Booster);
             CheckBool(diffs, "S282 oil burner", local.S282OilBurner, S282OilBurner);
+            CheckBool(diffs, "S060 oil burner", local.S060OilBurner, S060OilBurner);
             CheckBool(diffs, "boosters", local.FitBoosters, FitBoosters);
             CheckBool(diffs, "feed pumps", local.FitFeedPumps, FitFeedPumps);
             CheckBool(diffs, "oil burners", local.RealisticOilBurners, RealisticOilBurners);

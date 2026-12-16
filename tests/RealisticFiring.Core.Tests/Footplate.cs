@@ -25,7 +25,10 @@ internal sealed class Footplate
 
     // Draft: air through a still fire, and per kg of exhaust and blower steam, in kg/s.
     private readonly float PassiveAir;
-    private const float Entrainment = 3.5f;
+    private const float Entrainment = S282Entrainment;
+
+    /// <summary>Air per kg of exhaust steam, the bench's.</summary>
+    public const float S282Entrainment = 3.5f;
 
     private readonly float BlowerSteam;
     private const float BlowdownRate = 20f;
@@ -92,6 +95,8 @@ internal sealed class Footplate
     /// <summary>The other side's injector, on an engine with two.</summary>
     public Injector? SecondInjector { get; }
     public float SecondInjectorLever;
+    public bool InjectorFixedWater;
+    public bool SecondInjectorFixedWater;
 
     /// <summary>A stoker, where fitted (the S282's retrofit feeds 1.56 kg/s).</summary>
     public Stoker? Stoker { get; }
@@ -193,13 +198,35 @@ internal sealed class Footplate
     // The draft as the mod fits it: the blower's steam entrains more air a kg than the exhaust's.
     public SteamDraft Draft => new SteamDraft(BlowerSteam, PassiveAir, Entrainment, SafetyValve);
     public float BlowerFlow => Draft.BlowerSteam(Pressure, Blower);
-    public float Air => DraftScale * Draft.Air(EngineSteam + AirPumpSteam, BlowerFlow, Damper);
+    public float Air => DraftScale * Draft.Air(EngineSteam + AirPumpSteam + BoosterUpStack, BlowerFlow, Damper);
 
     /// <summary>The draft as a share of what the fit gives, for an engine that steams poorly (1 as fitted).</summary>
     public float DraftScale = 1f;
 
     /// <summary>Steam an air pump takes, kg/s, its exhaust up the stack with the engine's.</summary>
     public float AirPumpSteam;
+
+    /// <summary>Steam a booster takes from the boiler, kg/s.</summary>
+    public float BoosterSteam;
+
+    /// <summary>Of <see cref="BoosterSteam"/>, what its open cylinder cocks blow at the trailing truck, kg/s.</summary>
+    public float BoosterCocks;
+
+    /// <summary>Whether the booster is in gear (its beats among the engine's) or idling.</summary>
+    public bool BoosterInGear = true;
+
+    /// <summary>
+    /// Since #351, the booster's exhaust leaves by the stack, drawing the
+    /// fire, and the fireman hears it; false: as before, a vent of its own
+    /// at the trailing truck that he never heard.
+    /// </summary>
+    public bool BoosterToStack = true;
+
+    /// <summary>Whether the fireman hears the booster (false: as before #351, deaf to it wherever its exhaust goes).</summary>
+    public bool BoosterHeard = true;
+
+    private float BoosterUpStack => BoosterToStack ? Math.Max(0f, BoosterSteam - BoosterCocks) : 0f;
+    private float BoosterBeats => BoosterHeard && BoosterInGear ? BoosterUpStack : 0f;
     public float Time { get; private set; }
 
     // What happened.
@@ -220,6 +247,7 @@ internal sealed class Footplate
         SafetyValve = SafetyValve,
         BurstPressure = BurstPressure,
         AuxiliarySteam = AirPumpSteam + BlowerFlow,
+        BoosterSteam = BoosterHeard && BoosterToStack ? BoosterSteam - BoosterBeats : 0f,
         Standing = Standing,
         Braking = Braking,
         Throttle = Throttle ?? (EngineSteam > 0.05f ? 0.6f : 0f),
@@ -230,7 +258,7 @@ internal sealed class Footplate
         GlassTilt = Tilt,
         GlassTiltHigh = TiltHigh,
         GlassTiltLow = TiltLow,
-        Work = WorkHeardBias * EngineSteam / FullWork,
+        Work = (WorkHeardBias * EngineSteam + BoosterBeats) / FullWork,
         WorkAhead = WorkAhead,
         FullWorkSteam = FullWork,
         GlassMass = GlassHolds,
@@ -240,6 +268,7 @@ internal sealed class Footplate
         TenderCoal = TenderCoal,
         Injector = Injector.State,
         InjectorLever = InjectorLever,
+        InjectorFixedWater = InjectorFixedWater,
         InjectorSteamValve = InjectorSteam.HasValue,
         InjectorSteam = InjectorSteam ?? 0f,
         InjectorCrack = Injector.Spec.CrackOpening,
@@ -248,6 +277,7 @@ internal sealed class Footplate
         HasSecondInjector = SecondInjector != null,
         SecondInjector = SecondInjector?.State ?? InjectorState.Off,
         SecondInjectorLever = SecondInjectorLever,
+        SecondInjectorFixedWater = SecondInjectorFixedWater,
         HasStoker = Stoker != null,
         StokerJammed = Stoker != null && Stoker.Jammed,
         StokerTableLoaded = Stoker?.TableNeedsClearing ?? false,
@@ -346,7 +376,7 @@ internal sealed class Footplate
         var flow = Injector.Step(Dt, new InjectorInputs
         {
             SteamValve = InjectorSteam ?? InjectorLever,
-            WaterValve = InjectorSteam.HasValue ? InjectorLever : (float?)null,
+            WaterValve = InjectorFixedWater ? 1f : InjectorSteam.HasValue ? InjectorLever : (float?)null,
             BoilerPressure = Pressure,
             TenderWater = TenderWater,
             BoilerSpace = 10_000f,
@@ -360,6 +390,7 @@ internal sealed class Footplate
             var second = SecondInjector.Step(Dt, new InjectorInputs
             {
                 SteamValve = SecondInjectorLever,
+                WaterValve = SecondInjectorFixedWater ? 1f : null,
                 BoilerPressure = Pressure,
                 TenderWater = TenderWater,
                 BoilerSpace = 10_000f,
@@ -395,7 +426,7 @@ internal sealed class Footplate
             stokerSteam += PumpFlow.SteamUsed;
         }
 
-        var steamOut = EngineSteam + AirPumpSteam + BlowerFlow + flow.SteamUsed + stokerSteam + Fire.JetSteamFlow;
+        var steamOut = EngineSteam + BoosterSteam + AirPumpSteam + BlowerFlow + flow.SteamUsed + stokerSteam + Fire.JetSteamFlow;
         var blown = Pressure > 1.5f ? Blowdown * BlowdownRate : 0f;
         var heat = Fire.Heat - LossPerDegree * (saturation - 20f) - steamOut * Latent - flow.WaterIn * 4190f * Math.Max(0f, saturation - flow.FeedTemperature)
                    - pumpWarmth;

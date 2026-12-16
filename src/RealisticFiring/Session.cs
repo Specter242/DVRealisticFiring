@@ -33,10 +33,11 @@ namespace RealisticFiring
         /// <summary>
         /// Whether an S282 can be built as an oil burner: with the realistic
         /// oil burners on, unless its conversion is never fitted. Whether one
-        /// is converted is <see cref="Sim.S282OilConversion.IsOil"/>, decided as
+        /// is converted is <see cref="Sim.StockOilConversion.IsOil"/>, decided as
         /// it is built.
         /// </summary>
         public bool S282OilBurner { get; private set; }
+        public bool S060OilBurner { get; private set; }
 
         /// <summary>
         /// This session with each S282 retrofit that <paramref name="wanted"/> builds built from now on as well: its
@@ -50,13 +51,15 @@ namespace RealisticFiring
             next.S282FeedPump |= wanted.S282FeedPump && RealisticInjectors;
             next.S282Booster |= wanted.S282Booster;
             next.S282OilBurner |= wanted.S282OilBurner && RealisticOilBurners;
+            next.S060OilBurner |= wanted.S060OilBurner && RealisticOilBurners;
             return next;
         }
 
         /// <summary>Whether <paramref name="other"/> builds the same S282 retrofits.</summary>
         internal bool SameS282Retrofits(Session other) =>
             RetrofitS282Stoker == other.RetrofitS282Stoker && S282FeedPump == other.S282FeedPump
-            && S282Booster == other.S282Booster && S282OilBurner == other.S282OilBurner;
+            && S282Booster == other.S282Booster && S282OilBurner == other.S282OilBurner
+            && S060OilBurner == other.S060OilBurner;
 
         /// <summary>
         /// Whether every shed water stand is a repair stand, with hot water and
@@ -77,6 +80,7 @@ namespace RealisticFiring
             if (S282FeedPump) flags |= SessionFlags.S282FeedPump;
             if (S282Booster) flags |= SessionFlags.S282Booster;
             if (S282OilBurner) flags |= SessionFlags.S282OilBurner;
+            if (S060OilBurner) flags |= SessionFlags.S060OilBurner;
             if (FitBoosters) flags |= SessionFlags.FitBoosters;
             if (FitFeedPumps) flags |= SessionFlags.FitFeedPumps;
             if (RealisticOilBurners) flags |= SessionFlags.RealisticOilBurners;
@@ -114,6 +118,7 @@ namespace RealisticFiring
             S282Booster = host.S282Booster,
             UnlistedEngines = host.UnlistedEngines,
             S282OilBurner = host.S282OilBurner,
+            S060OilBurner = host.S060OilBurner,
             HotWaterStands = host.HotWaterStands,
         };
 
@@ -135,6 +140,7 @@ namespace RealisticFiring
             S282FeedPump = settings.RealisticInjectors && settings.S282FeedPump != Upgrades.UpgradeRule.NeverFitted,
             UnlistedEngines = settings.UnlistedLocomotives,
             S282OilBurner = settings.RealisticOilBurners && settings.S282OilBurner != Upgrades.UpgradeRule.NeverFitted,
+            S060OilBurner = settings.RealisticOilBurners && settings.S060OilBurner != Upgrades.UpgradeRule.NeverFitted,
             HotWaterStands = settings.HotWaterAtEveryStand,
         };
     }

@@ -17,7 +17,7 @@ namespace RealisticFiring.Sim
     /// and heater's steam goes through the stoker's steam read-out where the
     /// loco wires it into the boiler's consumption, and straight from the
     /// boiler otherwise. With no tender ports (an S282 converted to oil,
-    /// <see cref="S282OilConversion"/>), the oil is the tender's coal pile's.
+    /// <see cref="StockOilConversion"/>), the oil is the tender's coal pile's.
     /// </summary>
     internal sealed class OilFeed : SimComponent
     {
@@ -95,7 +95,7 @@ namespace RealisticFiring.Sim
                 if (coalAmount.IsConnected)
                     return Mathf.Max(0f, coalAmount.Value) / (multiplier * Modifier);
                 // The pile's own reading takes the game's consumption modifier off.
-                var pile = S282OilConversion.TenderPile(car);
+                var pile = StockOilConversion.TenderPile(car);
                 return pile != null ? Mathf.Max(0f, pile.CoalAvailable() - pendingPile) / multiplier : 0f;
             }
         }
@@ -129,7 +129,7 @@ namespace RealisticFiring.Sim
             {
                 // The pile, as the shovel takes from it; Multiplayer carries its amount.
                 pendingPile += Mathf.Max(0f, fireboxKg) * multiplier;
-                var pile = pendingPile >= PileLot ? S282OilConversion.TenderPile(car) : null;
+                var pile = pendingPile >= PileLot ? StockOilConversion.TenderPile(car) : null;
                 if (pile != null)
                 {
                     pile.TryRemoveCoal(pendingPile);

@@ -9,6 +9,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using TMPro;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -95,7 +96,7 @@ namespace RealisticFiring.Visuals
             CabRay.Settle(car);
             if (car == null || interior == null || interior.Find(RootName) != null || !InjectorRig.TryGet(car, out var rig))
                 return null;
-            if (!rig.Circuits.Any(c => c.Added != null))
+            if (!rig.Circuits.Any(c => c.SteamValve != null))
                 return null;
             if (S282InjectorCab.TryAttach(car, interior, rig, out var injectorModel))
                 return injectorModel;
@@ -106,7 +107,7 @@ namespace RealisticFiring.Visuals
             for (var i = 0; i < rig.Circuits.Count; i++)
             {
                 var circuit = rig.Circuits[i];
-                if (circuit.Added == null)
+                if (circuit.SteamValve == null)
                     continue;
                 var valve = InjectorValves.For(i, car.carLivery.id);
                 var feeders = interior.GetComponentsInChildren<InteractablePortFeeder>(true)
@@ -126,11 +127,21 @@ namespace RealisticFiring.Visuals
                             feeder.gameObject.AddComponent<Patches.NotchScroll>();
                     }
                 foreach (var feeder in feeders)
+                {
+                    if (circuit.FixedWater)
+                    {
+                        NameSteam(feeder, circuit);
+                        var plate = FeedPumpCab.InjectorPlate(interior, feeder.transform);
+                        FeedPumpCab.Retext(plate, "INJ STEAM");
+                        notes.Add($"'{feeder.name}' fixed lifting" + (plate != null ? ", plate INJ STEAM" : ""));
+                        continue;
+                    }
                     notes.Add(circuit.OwnLeverIsSteam
                         ? BuildCabRegulator(regulators, car, interior, root, feeder, circuit, valve) ?? BuildWater(car, interior, root, feeder, circuit, valve)
                         : LocomotiveProfiles.For(car.carLivery.id)?.Cab.InjectorDummyWheel is (string Name, float PlateAft) dummy
                             ? BuildWheel(car, interior, root, feeder, circuit, valve, dummy.Name, dummy.PlateAft)
                             : Build(car, interior, root, feeder, circuit, valve));
+                }
             }
             CabWaterRegulators.Finish(regulators);
             return (rig.Circuits.Any(c => c.OwnLeverIsSteam) ? "injector water regulators: " : "injector steam levers: ") + string.Join("; ", notes);
@@ -142,17 +153,30 @@ namespace RealisticFiring.Visuals
         private static string BuildCabRegulator(CabWaterRegulators.Cab cab, TrainCar car, Transform interior, Transform root, InteractablePortFeeder feeder,
             InjectorCircuit circuit, StokerJetControls.Valve valve)
         {
+            if (valve == InjectorValves.Water && LocomotiveProfiles.For(car.carLivery.id)?.Cab.RightWaterWheel is (string Name, Vector3 Plate) wheel
+                && CabWaterRegulators.BuildWheel(wheel.Name, car, interior, root, feeder, circuit, valve))
+            {
+                NameSteam(feeder, circuit);
+                var at = CabFrame.Of(car).TransformPoint(wheel.Plate);
+                return $"'{valve.Id}' on '{wheel.Name}' beside '{feeder.name}'"
+                       + Plates(interior, feeder.transform, root, at, Quaternion.identity, "INJ STEAM", "INJ WATER");
+            }
             var note = CabWaterRegulators.Build(cab, car, interior, root, feeder, circuit, valve);
             if (note == null)
                 return null;
-            var steamLabel = $"{Side(circuit)}injector steam";
-            steamLabel = char.ToUpperInvariant(steamLabel[0]) + steamLabel.Substring(1);
-            if (feeder.GetComponent<HoverName>() == null)
-                feeder.gameObject.AddComponent<HoverName>().Source = () => SteamHover(circuit, steamLabel);
+            NameSteam(feeder, circuit);
             var plate = FeedPumpCab.InjectorPlate(interior, feeder.transform);
             if (plate != null)
                 FeedPumpCab.Retext(plate, "INJ STEAM");
             return note + (plate != null ? ", plate INJ STEAM" : "");
+        }
+
+        private static void NameSteam(InteractablePortFeeder feeder, InjectorCircuit circuit)
+        {
+            var label = $"{Side(circuit)}injector steam";
+            label = char.ToUpperInvariant(label[0]) + label.Substring(1);
+            var hover = feeder.GetComponent<HoverName>() ?? feeder.gameObject.AddComponent<HoverName>();
+            hover.Source = () => SteamHover(circuit, label);
         }
 
         // Cabs whose own injector handles were set to step, once a session.
@@ -184,11 +208,17 @@ namespace RealisticFiring.Visuals
                     lever.useSteppedJoint = true;
                     lever.steppedValueUpdate = true;
                     lever.notches = InjectorValves.Notches.Length;
+                    lever.scrollWheelHoverScroll = lever.scrollWheelHoverScroll < 0f ? -1f : 1f;
                     if (byHand)
                         SpringFollowsHand.Unnotch(lever);
                 }
                 else
                     continue;
+                foreach (var names in feeder.GetComponents<MonoBehaviour>()
+                             .Where(c => c.GetType().Name == "PercentageControlNames" || c.GetType().Name == "NotchedControlCustomNames")
+                             .ToList())
+                    Object.DestroyImmediate(names);
+                feeder.gameObject.AddComponent<DV.HUD.NotchedControlCustomNames>().customNames = InjectorValves.Notches;
                 notched.Add(feeder.name);
             }
             return notched.Count == 0 ? "no injector steam handles to step"
@@ -257,6 +287,10 @@ namespace RealisticFiring.Visuals
             control.gameObject.AddComponent<HoverName>().Source = () => SteamHover(circuit, valve);
             if (feeder.GetComponent<HoverName>() == null)
                 feeder.gameObject.AddComponent<HoverName>().Source = () => WaterHover(circuit);
+            if (car.carLivery.id == SantaFeBr95Fittings.SantaFe
+                && SantaFeBr95Fittings.Get("injector2901") is S282CabFittingsModel.Fitting stays
+                && Globals.G.Types.TryGetLivery(SourceLivery, out var donor) && donor.interiorPrefab != null)
+                SantaFeBr95Fittings.Mount(car, frame, "injector2901", stays, donor.interiorPrefab.transform);
             frame.gameObject.SetActive(true);
             var move = dummyAt - stockAt;
             var plates = Plates(interior, stock, root, FeedPumpCab.InjectorPlate(interior, stock) is TextMeshPro water
@@ -326,8 +360,14 @@ namespace RealisticFiring.Visuals
             // it is copied switched off, to wake once set up: a lever reads
             // whether it steps as it wakes.
             var byHand = SpringFollowsHand.HandsTurnByForce;
+            var cock = car.carLivery.id == SantaFeBr95Fittings.Br95
+#if !PUBLIC_RELEASE
+                && !DevSeats.ContainsKey(car.carLivery.id)
+#endif
+                ? SantaFeBr95Fittings.Get("injector95") : null;
             Transform waking = null;
-            if (byHand)
+            var modeled = BoringCabFittings.TryGet(car.carLivery.id, "steam", out var boringCock);
+            if (byHand || cock != null || modeled)
             {
                 waking = new GameObject(valve.Id).transform;
                 waking.gameObject.SetActive(false);
@@ -388,6 +428,18 @@ namespace RealisticFiring.Visuals
             holder.position = surface + normal * (Back(holder, -normal) - proud);
             if (fixedSeat)
                 holder.position += stock.position + middle * fromHandle.x + up * fromHandle.y + forward * fromHandle.z - control.position;
+            if (cock != null)
+            {
+                var donor = source.Holder.parent.parent; // Right/Sand in the S282 interior prefab
+                var stand = SantaFeBr95Fittings.Mount(car, root, "injector95", cock, donor);
+                // Sander lever swings about local +X. Point it aft so the handle
+                // travels inboard in front of the gland, away from the blower.
+                holder.rotation = stand.rotation * Quaternion.Euler(0f, 90f, 0f);
+                holder.position += stand.position - control.position;
+                foreach (var target in holder.GetComponentsInChildren<SphereCollider>(true))
+                    target.radius = .065f;
+                SantaFeBr95Fittings.Label(stand, donor, cock.Plate);
+            }
             var move = holder.position - stock.position;
 
             foreach (var input in control.GetComponents<MonoBehaviour>()
@@ -423,10 +475,36 @@ namespace RealisticFiring.Visuals
             if (waking != null)
                 waking.gameObject.SetActive(true);
 
-            var bottom = Reach(holder, -upOnFace);
-            var plateAt = holder.position - upOnFace * (bottom + PlateGap) - normal * (Back(holder, -normal) - PlateProud);
-            var plates = Plates(interior, stock, root, plateAt,
-                Quaternion.AngleAxis(turns.x - SeatTurns.x, upOnFace) * Quaternion.FromToRotation(-forward, normal));
+            if (cock != null)
+            {
+                FeedPumpCab.Retext(FeedPumpCab.InjectorPlate(interior, stock), "INJ WATER");
+                return $"'{valve.Id}' on the BR95's bolted steam cock";
+            }
+
+            string plates;
+            if (modeled)
+            {
+                // The donor's local X is the spindle. Keep the casting, pipe
+                // runs and nameplate with its fixed holder through lever travel.
+                BoringCabFittings.Mount(boringCock, root, control.position,
+                    Quaternion.LookRotation(-holder.right, holder.up));
+                var water = FeedPumpCab.InjectorPlate(interior, stock);
+                if (water != null)
+                    FeedPumpCab.Retext(water, "INJ WATER");
+                plates = ", INJ STEAM on its cock";
+            }
+            else
+            {
+                // Just under the housing, flat against its mounting surface.
+                // Turn the plate with any extra turn applied on the seating bench.
+                var bottom = Reach(holder, -upOnFace);
+                var plateAt = holder.position - upOnFace * (bottom + PlateGap) - normal * (Back(holder, -normal) - PlateProud);
+                plates = Plates(interior, stock, root, plateAt,
+                    Quaternion.AngleAxis(turns.x - SeatTurns.x, upOnFace) * Quaternion.FromToRotation(-forward, normal));
+            }
+            // Add the fixed bearing after measuring the moving handle and its label.
+            if (car.carLivery.id == QjStokerCab.Livery && onBoiler)
+                QjStokerCab.Mount(holder, source.Holder.root, "qjInjector", control.localPosition);
             var at = car.transform.InverseTransformPoint(control.position);
             var handle = car.transform.InverseTransformPoint(stock.position);
             return $"'{valve.Id}' {(onBoiler ? $"on the backhead ('{surfaceName}')" : fixedSeat ? "on its fixed seat" : sideSeat ? "on the side of its handle's fitting" : "beside (no backhead found)")} by '{feeder.name}' (its handle at ({handle.x:F2}, {handle.y:F2}, {handle.z:F2}) m) " +
@@ -688,14 +766,16 @@ namespace RealisticFiring.Visuals
             var hint = flow.State switch
             {
                 InjectorState.Off when flow.Overflow > 0f => "water running out of the overflow: steam to Prime, or shut the water",
+                InjectorState.Off when circuit.FixedWater => "fixed lifting, turn to Prime to lift water",
                 InjectorState.Off => "shut",
                 InjectorState.Priming => "priming: it picks up as the overflow quiets",
                 InjectorState.Working when circuit.SteamValve.Value < InjectorSpec.SteamFeedFrom => "picked up: steam to Feed",
-                InjectorState.Working => $"feeding {flow.WaterIn:F1} kg/s; the water valve sets it",
+                InjectorState.Working when circuit.FixedWater => $"feeding {Readout.Mass(flow.WaterIn)}/s (fixed lifting)",
+                InjectorState.Working => $"feeding {Readout.Mass(flow.WaterIn)}/s; the water valve sets it",
                 InjectorState.Hot => "hot: hold it at Prime to cool it",
                 InjectorState.LowPressure => "waiting for pressure",
                 InjectorState.NoWater when circuit.TenderValveShut => "no water: open the tender water valve",
-                InjectorState.NoWater when circuit.WaterValve.Value <= InjectorSpec.OpenThreshold => "no water: open the water valve first",
+                InjectorState.NoWater when circuit.WaterValve?.Value <= InjectorSpec.OpenThreshold => "no water: open the water valve first",
                 InjectorState.NoWater => "the tender is dry",
                 _ => "the jet broke: steam Off, then prime it again",
             };
@@ -707,7 +787,7 @@ namespace RealisticFiring.Visuals
             var flow = circuit.Flow;
             var text = $"{Side(circuit)}injector water: {circuit.WaterValve.Value:P0} open" +
                        (circuit.TenderValveShut ? ", the tender valve shut"
-                           : flow.State == InjectorState.Working ? $", feeding {flow.WaterIn:F1} kg/s" : flow.Overflow > 0f ? ", running at the overflow" : "");
+                           : flow.State == InjectorState.Working ? $", feeding {Readout.Mass(flow.WaterIn)}/s" : flow.Overflow > 0f ? ", running at the overflow" : "");
             return char.ToUpperInvariant(text[0]) + text.Substring(1);
         }
     }

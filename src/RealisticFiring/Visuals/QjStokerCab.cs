@@ -1,11 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using DV;
 using DV.CabControls;
 using DV.Simulation.Ports;
 using LocoSim.Implementations;
+using RealisticFiring.Core;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -35,12 +37,12 @@ namespace RealisticFiring.Visuals
         // are the upper outer pair, back jets the middle pair, fines below.
         internal static readonly IReadOnlyList<Wheel> Wheels = new[]
         {
-            new Wheel("Blowdown", "blowdown", "blowdown.EXT_IN", 0, new Vector2(0.3f, 0.075f)),
-            new Wheel("Dynamo", "dynamo", "dynamoControl.EXT_IN", 1, new Vector2(-0.3f, -0.075f)),
+            new Wheel("Blowdown", "blowdown", "blowdown.EXT_IN", 0, new Vector2(0.1f, 0f)),
+            new Wheel("Dynamo", "dynamo", "dynamoControl.EXT_IN", 1, new Vector2(-0.3f, 0f)),
             new Wheel("Injector", "injector (1)", "injector.EXT_IN", 2, Vector2.zero, ControlSeat.FeedPump),
-            new Wheel("Compressor", "compressor", "compressorControl.EXT_IN", 3, new Vector2(-0.3f, 0.075f)),
+            new Wheel("Compressor", "compressor", "compressorControl.EXT_IN", 3, new Vector2(-0.1f, 0f)),
             new Wheel("Stoker", "stoker (1)", "stokerControl.EXT_IN", 4, Vector2.zero, ControlSeat.Stoker),
-            new Wheel("Blower", "blower", "blower.EXT_IN", 5, new Vector2(0.3f, -0.075f)),
+            new Wheel("Blower", "blower", "blower.EXT_IN", 5, new Vector2(0.3f, 0f)),
         };
 
         internal readonly struct Seat
@@ -50,18 +52,55 @@ namespace RealisticFiring.Visuals
             internal Vector3 Turns { get; }
         }
 
-        // Measured from 1.0.2's Cube.036: its front is centered at
-        // (0, 4.259, -0.225), pitched down 15 degrees. The native holders
-        // already carry 10 degrees of pitch; stand their stems off the face.
-        internal static readonly Seat StartingSeat = new Seat(new Vector3(0f, 4.25f, -0.255f), new Vector3(-25f, 0f, 0f));
-        // Across the top of the native triangle, below the speedometer.
-        // The usual vertical column would cover that instrument.
-        private static readonly Vector3[] GaugeSeats =
+        // One row low on Cube.036. Its pitch is the final wheel pitch, with
+        // each copied holder square to the row. The sockets reach 39.6 mm
+        // back to the face. Keep the native triangle in its own tilted frame.
+        internal static readonly Seat StartingSeat = new Seat(new Vector3(0f, 4.155f, -0.238f), new Vector3(-15f, 0f, 0f));
+        internal const string ModelFile = "QjCabFittings.json";
+        internal const float GaugeDepth = 0.010f;
+        internal static readonly Vector3[] GaugeSeats =
         {
-            new Vector3(-0.17f, 0f, 0.035f),
-            new Vector3(0f, 0f, 0.035f),
-            new Vector3(0.17f, 0f, 0.035f),
+            new Vector3(-0.104f, 0f, GaugeDepth),
+            new Vector3(0f, 0f, GaugeDepth),
+            new Vector3(0.104f, 0f, GaugeDepth),
         };
+
+        private static S282CabFittingsModel model;
+        private static bool loaded;
+
+        // The drop grate and injector can load independently of the stoker.
+        private static bool LoadModel()
+        {
+            if (!loaded)
+            {
+                loaded = true;
+                try
+                {
+                    var data = S282CabFittingsModel.LoadFromFile(Path.Combine(Main.Mod.Path, ModelFile));
+                    foreach (var key in new[] { "qjRail", "qjPump", "qjSteam", "qjPumpValve", "qjOverhead", "qjInjector", "qjPedestal" })
+                        if (!data.Fittings.ContainsKey(key))
+                            throw new InvalidDataException($"missing fitting {key}");
+                    model = data;
+                }
+                catch (Exception e)
+                {
+                    Main.Mod.Logger.Warning($"{ModelFile} unavailable ({e.Message})");
+                }
+            }
+            return model != null;
+        }
+
+        // Each mount follows its own bench adjustment. Use the stock atlas
+        // the fittings were built against, and keep LODs off the live controls.
+        internal static void Mount(Transform frame, Transform stock, string key, Vector3 at)
+        {
+            if (!LoadModel()) return;
+            var mount = new GameObject(key).transform;
+            mount.SetParent(frame, false);
+            mount.localPosition = at;
+            model.Fittings[key].AttachMeshes(mount.gameObject, mount, stock, key);
+        }
+
         private static readonly Dictionary<string, Seat> Seats = new Dictionary<string, Seat>();
 #if !PUBLIC_RELEASE
         internal static readonly Dictionary<string, Seat> DevSeats = new Dictionary<string, Seat>();
@@ -112,10 +151,11 @@ namespace RealisticFiring.Visuals
                 return "QJ cab layout unavailable: a cab template is missing; native controls retained";
             var stock = s282.interiorPrefab.transform;
             var labelSource = stock.Find(StokerCab.SourceLabel);
-            var valveSource = stock.Find(StokerCab.SourceValve);
-            var controlSource = valveSource != null ? valveSource.Find(StokerCab.SourceControl) : null;
+            var controlSource = stock.Find(StokerCab.SourceValve)?.Find(StokerCab.SourceControl);
             if (controlSource == null || labelSource == null)
                 return "QJ cab layout unavailable: stock fittings are missing; native controls retained";
+            if (!LoadModel())
+                return $"QJ cab layout unavailable: {ModelFile} missing or invalid; native controls retained";
             var pumpPresent = Sim.InjectorRig.TryGet(car, out var pumpRig) && pumpRig.Pump != null;
             Port pumpPort = null;
             if (pumpPresent && !flow.TryGetPort(Sim.FeedwaterFit.Valve.PortId, out pumpPort))
@@ -167,19 +207,16 @@ namespace RealisticFiring.Visuals
                         var above = wheel.Seat == ControlSeat.Overhead;
                         var moved = Object.Instantiate(source.gameObject, above ? overhead : fittings, false).transform;
                         CopiedMaterials.Own(moved.gameObject);
-                        if (above) moved.localPosition = new Vector3(wheel.Overhead.x, wheel.Overhead.y, 0f);
-                        else
-                        {
-                            var pumpAt = FeedPumpCab.SpotFor(Livery).Valve;
-                            moved.localPosition = wheel.Seat == ControlSeat.Stoker ? StokerSeatFor(Livery) : new Vector3(pumpAt.x, pumpAt.y, 0f);
-                            moved.localRotation = Quaternion.identity;
-                        }
                         var pump = wheel.Seat == ControlSeat.FeedPump;
+                        moved.localPosition = above ? (Vector3)wheel.Overhead
+                            : pump ? (Vector3)FeedPumpCab.SpotFor(Livery).Valve : StokerSeatFor(Livery);
+                        moved.localRotation = Quaternion.identity;
+                        Mount(moved.parent, stock, above ? "qjOverhead" : pump ? "qjPumpValve" : "qjSteam", moved.localPosition);
                         var control = Bind(moved, wheel.Port, pump ? Sim.FeedwaterFit.Valve.PortId : wheel.Port, pump ? pumpPort : nativePort, pump, pump ? "Feed pump" : null);
                         if (pump) control.GetComponent<HoverName>().Source = () => FeedPumpCab.Hover(pumpRig);
                         var movedLabel = Object.Instantiate(nativeLabelSource.gameObject, moved, false).transform;
                         CopiedMaterials.Own(movedLabel.gameObject);
-                        movedLabel.localPosition = live.InverseTransformPoint(label.position);
+                        movedLabel.localPosition = new Vector3(0f, -0.052f, 0.0018f);
                         movedLabel.localRotation = Quaternion.Inverse(live.rotation) * label.rotation;
                         if (pump)
                         {
@@ -195,7 +232,8 @@ namespace RealisticFiring.Visuals
                     holder.name = jet.Id;
                     holder.SetPositionAndRotation(live.position, live.rotation);
                     StepAsJet(holder.GetComponentsInChildren<DV.CabControls.Spec.Rotary>(true).FirstOrDefault(), rightJet);
-                    Bind(holder, wheel.Port, jet.PortId, jetPort, true, jet.Label);
+                    Bind(holder, wheel.Port, jet.PortId, jetPort, true, jet.Label).GetComponent<HoverName>().Source =
+                        () => StokerCab.StokerHover(car, jet);
                     // Reuse the QJ's own plate, at its exact native seat.
                     // A stock S282 plate uses a different facing convention.
                     var jetLabel = Object.Instantiate(nativeLabelSource.gameObject, root.transform, false).transform;
@@ -208,16 +246,19 @@ namespace RealisticFiring.Visuals
                     assembly.Hide(label, false);
                 }
 
+                Mount(fittings, stock, "qjRail", Vector3.zero);
                 var gauges = StokerGauges.Build(fittings, stock, car, GaugeSeats);
-                for (var i = 0; i < GaugeSeats.Length; i++)
+                // The QJ's open heater reads cold-pump pressure. Its bracket
+                // includes the pressure line, and the copied wheel works the valve.
+                StokerGauges.Built pumpGauge = null;
+                if (pumpPresent)
                 {
-                    var at = GaugeSeats[i];
-                    StokerCab.PipeToBackhead(fittings, car, new Vector2(at.x, at.y), at.z - 0.005f,
-                        0.006f, 0.013f, "stoker gauge line " + i, 0.15f);
+                    var spot = FeedPumpCab.SpotFor(Livery).Gauge;
+                    Mount(fittings, stock, "qjPump", spot);
+                    pumpGauge = StokerGauges.BuildOne(fittings, stock, new Vector3(spot.x, spot.y, GaugeDepth),
+                        PressureDial.FeedPump, () => pumpRig.PumpFlow.Gauge);
+                    FeedPumpSounds.Attach(car, pumpRig, Core.FeedHeaterType.Open, fittings);
                 }
-                // The native wheel above already controls the pump. Build its
-                // gauge and sound, without a second valve on a long S282 stem.
-                var pumpGauge = FeedPumpCab.BuildInManifold(car, flow, fittings, stock, null, controlSource, labelSource, null);
                 StokerSounds.Attach(car, fittings);
                 if (flow.TryGetPort(Sim.StokerJetControls.Reverse.PortId, out var reverse))
                     StokerCab.PlaceLever(stock, fittings, reverse, car, controlSource, labelSource);
@@ -226,8 +267,8 @@ namespace RealisticFiring.Visuals
                     foreach (var text in plate.Label.GetComponentsInChildren<TMPro.TextMeshPro>(true))
                         text.text = plate.Text;
                 gauges.WriteScales();
-                pumpGauge.Gauge?.WriteScales();
-                return "QJ six native handwheels work the stoker jets; stoker engine and feed pump beside the fireman; four auxiliary valves overhead; injector on the engineer's side (placement test)";
+                pumpGauge?.WriteScales();
+                return "QJ six native handwheels work the stoker jets; stoker engine and feed pump beside the fireman; four auxiliary valves overhead; injector on the engineer's side";
             }
             catch
             {
@@ -284,7 +325,7 @@ namespace RealisticFiring.Visuals
         internal static void RefreshAttachments(TrainCar car, Transform interior)
         {
             if (car.carLivery.id != Livery) return;
-            // The steam lever follows the overhead water wheel, including
+            // The steam lever follows the engineer's water wheel, including
             // when a settings change restores the unmodified native bank.
             InjectorSteamCab.Rebuild(car);
             if (Sim.InjectorRig.TryGet(car, out var rig))

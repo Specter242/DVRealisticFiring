@@ -49,7 +49,7 @@ namespace RealisticFiring.Patches
         // Fired by the mod: its coal firebox, or an oil burner it runs.
         private static bool Fired(TrainCar car) =>
             Main.ReplacementEnabled && FireboxRegistry.IsSupported(car)
-            || S282OilConversion.IsOil(car)
+            || StockOilConversion.IsOil(car)
             || OilBurnerFit.IsOilBurner(car);
     }
 }

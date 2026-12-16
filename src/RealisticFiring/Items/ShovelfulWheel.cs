@@ -11,6 +11,7 @@ using RealisticFiring.Sim;
 using TMPro;
 using UnityEngine;
 using VRTK;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Items
 {
@@ -148,7 +149,7 @@ namespace RealisticFiring.Items
         private static string Notice(float scoop, float largest, bool full, bool atLimit)
         {
             if (!full)
-                return atLimit ? $"Shovelful: {Kg(scoop)}, the smallest" : $"Shovelful: {scoop:0.#} of {Kg(largest)}";
+                return atLimit ? $"Shovelful: {Kg(scoop)}, the smallest" : $"Shovelful: {Readout.MassValue(scoop):0.#} of {Kg(largest)}";
             return atLimit
                 ? (Main.HostOverridesActive
                     ? $"Shovelful: {Kg(scoop)}, full (the host sets the largest)"
@@ -159,7 +160,7 @@ namespace RealisticFiring.Items
         internal static string VrNotice(float scoop, float largest, bool full, bool atLimit)
         {
             if (!full)
-                return atLimit ? $"Shovelful: {Kg(scoop)} (min)" : $"Shovelful: {scoop:0.#} / {Kg(largest)}";
+                return atLimit ? $"Shovelful: {Kg(scoop)} (min)" : $"Shovelful: {Readout.MassValue(scoop):0.#} / {Kg(largest)}";
             return $"Shovelful: {Kg(scoop)} (full)";
         }
 
@@ -175,7 +176,7 @@ namespace RealisticFiring.Items
 #endif
         }
 
-        internal static string Kg(float kg) => $"{kg:0.#} kg";
+        internal static string Kg(float kg) => Readout.Mass(kg, "0.#");
     }
 
     /// <summary>

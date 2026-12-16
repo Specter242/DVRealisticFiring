@@ -7,6 +7,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Items;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring
 {
@@ -65,7 +66,7 @@ namespace RealisticFiring
                         rig.RemotePump(player, true);
                         PumpingBy[player] = rig;
                         // Why it does nothing, if it does, as this game's own press is told.
-                        tell(HandPump.Notice(rig.HandPumpStop, InjectorRig.HandPumpMaxPressure - 1f, rig.OwnTanks));
+                        tell(HandPump.Notice(rig.HandPumpStop, InjectorRig.HandPumpMaxPressure - 1f, rig.OwnTanks, Readout));
                     }
                     break;
                 case FireAction.Hydrant:

@@ -29,18 +29,19 @@ namespace RealisticFiring.Sim
         private static readonly Dictionary<TrainCar, bool> Known = new Dictionary<TrainCar, bool>();
         private static readonly HashSet<string> Skipped = new HashSet<string>();
 
-        /// <summary>Whether <paramref name="car"/> fires its firebox with fuel oil: through a CCL stoker, or an S282 converted to oil.</summary>
+        /// <summary>Whether <paramref name="car"/> fires its firebox with fuel oil: through a CCL stoker, or a converted stock engine.</summary>
         public static bool IsOilBurner(TrainCar car)
         {
-            if (car == null || !Main.Session.RealisticOilBurners)
+            if (car == null || Main.Session == null || !Main.Session.RealisticOilBurners || LeftStock.IsExcluded(car))
                 return false;
+            if (StockOilConversion.Flag(car.carLivery?.id) != RealisticFiring.Core.UpgradeMask.None)
+                return StockOilConversion.IsOil(car);
             if (Known.TryGetValue(car, out var known))
                 return known;
             foreach (var stale in Known.Keys.Where(c => c == null).ToList())
                 Known.Remove(stale);
             var simController = car.SimController != null ? car.SimController : car.GetComponentInChildren<SimController>(true);
-            // The stock S282 converted to oil is one too (S282OilConversion).
-            var oil = FeedsFuel(simController != null ? simController.connectionsDefinition : null, out _) || S282OilConversion.IsOil(car);
+            var oil = FeedsFuel(simController != null ? simController.connectionsDefinition : null, out _);
             if (oil && LeftStock.Is(car))
             {
                 oil = false;

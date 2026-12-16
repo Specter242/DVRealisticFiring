@@ -49,7 +49,7 @@ namespace RealisticFiring.Items
         public static Bounds Bounds => new Bounds(new Vector3(0f, 0f, (HandleStart + Tip) / 2f),
             new Vector3(2f * BackRadius + 2f * WireRadius, 2f * BackRadius + 2f * WireRadius, Tip - HandleStart + WireRadius));
 
-        private sealed class Builder
+        internal sealed class Builder
         {
             public readonly List<Vector3> Vertices = new List<Vector3>();
             public readonly List<Vector3> Normals = new List<Vector3>();
@@ -98,13 +98,16 @@ namespace RealisticFiring.Items
 
         private static Vector2 In(Rect r, float u, float v) => new Vector2(Mathf.Lerp(r.xMin, r.xMax, u), Mathf.Lerp(r.yMin, r.yMax, v));
 
-        public static Mesh Create()
+        public static Mesh Create() => Geometry().Build("sand scoop");
+
+        // The same vertices serve the offline cab clearance check before Unity builds the mesh.
+        internal static Builder Geometry()
         {
             var b = new Builder();
             Handle(b);
             Body(b);
             Back(b);
-            return b.Build("sand scoop");
+            return b;
         }
 
         // A turned profile about z: (z, r) stations, its UVs in a region (along u, round v), its ends capped where asked.

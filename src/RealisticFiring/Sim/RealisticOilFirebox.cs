@@ -117,7 +117,8 @@ namespace RealisticFiring.Sim
             Car = car;
             Fees = new OwnedEngineFees(car);
             SmokeFees.Fees = Fees;
-            blankedDoor = S282OilConversion.IsOil(car);
+            blankedDoor = StockOilConversion.IsOil(car);
+            peepHoleShare = blankedDoor ? LocomotiveProfiles.For(car)?.OilPeepholeAreaShare ?? PeepHoleShare : 0f;
             startupMaxPressure = fDef.startupMaxPressure;
             Model = new OilFire(new FireboxParameters(
                 fDef.maxCoalCapacity,
@@ -191,11 +192,11 @@ namespace RealisticFiring.Sim
         public float PendingFlareback { get; set; }
 
         /// <summary>
-        /// The fire door's opening, 0 to 1, as its air reaches the fire. An S282
+        /// The fire door's opening, 0 to 1, as its air reaches the fire. A stock engine
         /// converted to oil has its fire door blanked (S282OilCab): its only
         /// opening is the peephole, whose bore is this share of the stock door's.
         /// </summary>
-        public float DoorOpening => blankedDoor ? PeepHole * PeepHoleShare : doorPort != null ? Mathf.Clamp01(doorPort.Value) : 0f;
+        public float DoorOpening => blankedDoor ? PeepHole * peepHoleShare : doorPort != null ? Mathf.Clamp01(doorPort.Value) : 0f;
 
         /// <summary>The peephole's 84 mm bore against the stock S282's fire door, 0.57 by 0.49 m.</summary>
         internal const float PeepHoleShare = 0.02f;
@@ -203,7 +204,7 @@ namespace RealisticFiring.Sim
         /// <summary>How far the way in is open for what is thrown in (waste, sand): the fire door, or on a blanked door the peephole.</summary>
         public float DoorwayOpening => blankedDoor ? PeepHole : DoorOpening;
 
-        // The S282 converted to oil: its fire door blanked, the peephole the only way in.
+        private readonly float peepHoleShare;
         private readonly bool blankedDoor;
 
         public float AtomizerValve => atomizerPort != null ? Mathf.Clamp01(atomizerPort.Value) : OilBurnerFit.Atomizer.Default;
@@ -475,13 +476,30 @@ namespace RealisticFiring.Sim
             return data;
         }
 
+        // The pooled oil and coal share a save key. A return to coal must never
+        // turn the pool into a lit bed. Keep the engine's fees and crew settings.
+        internal static JObject ReturnToCoal(JObject oil)
+        {
+            var cold = (JObject)oil.DeepClone();
+            foreach (var key in new[] { RealisticFirebox.FireOnSaveKey, BrickSaveKey, OilTemperatureSaveKey,
+                                       FlueSootSaveKey, VaporSaveKey, ValveStopSaveKey })
+                cold.Remove(key);
+            cold.SetFloat(RealisticFirebox.CoalMassSaveKey, 0f);
+            return cold;
+        }
+
+        internal static bool IsOilSave(JObject data) => data[BrickSaveKey] != null;
+
         public override void SetSaveStateData(JObject savedData)
         {
             SmokeFees.Restore(savedData);
             Fees.Restore(savedData);
-            if (S282OilConversion.IsOil(Car) && savedData.GetFloat(BrickSaveKey) == null)
+            var envDamage = savedData.GetFloat(RealisticFirebox.CoalEnvDamageSaveKey);
+            if (envDamage.HasValue)
+                coalEnvDamage.Value = envDamage.Value;
+            if (StockOilConversion.IsOil(Car) && !IsOilSave(savedData))
             {
-                // An S282 saved burning coal, out of the shops converted: its
+                // A stock engine saved burning coal, out of the shops converted: its
                 // coal is gone, the fire out, the brick and oil cold. Its saved
                 // coal would otherwise lie in the pan as oil, to flare back.
                 Model.Restore(false, OilFire.ColdBrick, OilFire.AmbientTemperature, 0f, 0f, 0f);
@@ -499,9 +517,6 @@ namespace RealisticFiring.Sim
                 savedData.GetFloat(FlueSootSaveKey) ?? 0f,
                 savedData.GetFloat(RealisticFirebox.CoalMassSaveKey) ?? 0f,
                 savedData.GetFloat(VaporSaveKey) ?? 0f);
-            var envDamage = savedData.GetFloat(RealisticFirebox.CoalEnvDamageSaveKey);
-            if (envDamage.HasValue)
-                coalEnvDamage.Value = envDamage.Value;
             Stop.Restore(savedData.GetFloat(ValveStopSaveKey) ?? 0f);
             SavedFireman = FiremanSave.Read(savedData);
             Fireman?.Restore(SavedFireman);

@@ -14,7 +14,7 @@ namespace RealisticFiring.Core
 
         /// <summary>
         /// Renders a square <paramref name="size"/> x <paramref name="size"/> RGBA32 texture
-        /// (bottom-up rows matching Unity Texture2D.LoadRawTextureData) with aged enamel,
+        /// (bottom-up rows matching Unity Texture2D.SetPixels32) with aged enamel,
         /// soot/rust weathering, rim vignette, and major/medium/minor graduation hatch marks
         /// spanning [<paramref name="startAngleRad"/>, <paramref name="startAngleRad"/> + <paramref name="sweepAngleRad"/>]
         /// in standard math polar coordinates (0 = +X right, +pi/2 = +Y up).

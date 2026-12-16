@@ -136,6 +136,15 @@ namespace RealisticFiring.Core
         /// </summary>
         public float AuxiliarySteam;
 
+        /// <summary>
+        /// Steam the booster takes from the boiler now that is not in
+        /// <see cref="Work"/>, kg/s: what its open cylinder cocks blow at the
+        /// trailing truck as it cuts in, and its steam idling. In gear, the
+        /// rest leaves by the stack with the cylinders' exhaust, so he hears
+        /// it among the beats in <see cref="Work"/> (tracker #351). 0 with none.
+        /// </summary>
+        public float BoosterSteam;
+
         /// <summary>The water in the cab's gauge glass, 0 at its foot to 1 at its top (<see cref="GlassScale"/>), less or more out of sight.</summary>
         public float Glass;
 
@@ -171,6 +180,7 @@ namespace RealisticFiring.Core
 
         /// <summary>Whether the injector has its own three-position steam valve, and where that sits.</summary>
         public bool InjectorSteamValve;
+        public bool InjectorFixedWater;
         public float InjectorSteam;
 
         /// <summary>The lever opening that primes the injector (<see cref="InjectorSpec.CrackOpening"/>).</summary>
@@ -195,6 +205,7 @@ namespace RealisticFiring.Core
         public InjectorState SecondInjector;
         public float SecondInjectorLever;
         public bool SecondInjectorSteamValve;
+        public bool SecondInjectorFixedWater;
         public float SecondInjectorSteam;
 
         /// <summary>Whether a feedwater pump is fitted, its state, and what it feeds wide open, in kg/s.</summary>

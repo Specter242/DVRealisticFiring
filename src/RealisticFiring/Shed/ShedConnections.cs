@@ -5,6 +5,7 @@ using LocoSim.Implementations;
 using RealisticFiring.Visuals;
 using RealisticStackEffects;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Shed
 {
@@ -391,7 +392,7 @@ namespace RealisticFiring.Shed
                 HoseGrip.Let(plug);
                 var billed = Sim.InjectorRig.TryGet(car, out var rig) && (rig.PlantWaterBilled >= 1f || rig.PlantFuelBilled >= 1f);
                 Said(car, socket, $"{HoseKind.Water.Name} off" + (billed
-                    ? $": {rig.PlantWaterBilled:F0} kg of the plant's water and {rig.PlantFuelBilled:F0} kg of its {rig.PlantFuelName} are on the loco's fees at the Career Manager"
+                    ? $": {Readout.Mass(rig.PlantWaterBilled, "F0")} of the plant's water and {Readout.Mass(rig.PlantFuelBilled, "F0")} of its {rig.PlantFuelName} are on the loco's fees at the Career Manager"
                     : ""));
             };
             WaterFittings.Cock(fitting, socket.IsPluggedIn);
@@ -407,10 +408,10 @@ namespace RealisticFiring.Shed
             var pressure = Sim.InjectorRig.TryGet(car, out var rig) && rig.BoilerPressure > Sim.InjectorRig.HoseMaxPressure;
             if (repair)
                 return pressure
-                    ? $"{HoseKind.Water.Name} in at the repair stand: open its Direct steam handwheel and the plant's steam ({Sim.InjectorRig.PlantGauge:F1} bar) raises the boiler's; the water fills only a cold boiler"
-                    : $"{HoseKind.Water.Name} in at the repair stand: open Hot water to wash out and fill the boiler at 180 F, only to the bottom of the glass (the steam's water fills it, a fifth of the boiler again), then Direct steam to raise it to the plant's {Sim.InjectorRig.PlantGauge:F1} bar";
+                    ? $"{HoseKind.Water.Name} in at the repair stand: open its Direct steam handwheel and the plant's steam ({Readout.Pressure(Sim.InjectorRig.PlantGauge)}) raises the boiler's; the water fills only a cold boiler"
+                    : $"{HoseKind.Water.Name} in at the repair stand: open Hot water to wash out and fill the boiler at {Readout.Temperature(Sim.InjectorRig.HotWaterTemperature)}, only to the bottom of the glass (the steam's water fills it, a fifth of the boiler again), then Direct steam to raise it to the plant's {Readout.Pressure(Sim.InjectorRig.PlantGauge)}";
             return pressure
-                ? $"{HoseKind.Water.Name} in, but the boiler has pressure: the hose fills only a cold boiler, under about {Sim.InjectorRig.HoseMaxGauge:F1} bar"
+                ? $"{HoseKind.Water.Name} in, but the boiler has pressure: the hose fills only a cold boiler, under about {Readout.Pressure(Sim.InjectorRig.HoseMaxGauge)}"
                 : $"{HoseKind.Water.Name} in: open the stand's valve and the shed's water washes the boiler out and fills it; shut it at the top of the glass";
         }
 
@@ -453,8 +454,8 @@ namespace RealisticFiring.Shed
             {
                 HoseGrip.Reach(plug, car);
                 Said(car, socket, Sim.RealisticOilFirebox.TryGet(car, out _)
-                    ? $"{HoseKind.BlowerLine.Name} in: open the stand's valve and the shed's steam (about {HousePressure - 1f:F0} bar) works the blower, atomizer, and oil heater; take it off once the engine makes about 1.4 bar of its own"
-                    : $"{HoseKind.BlowerLine.Name} in: open the stand's valve and the shed's steam (about {HousePressure - 1f:F0} bar) works the blower; take it off once the engine makes about 3.5 bar of its own");
+                    ? $"{HoseKind.BlowerLine.Name} in: open the stand's valve and the shed's steam (about {Readout.Pressure(HousePressure - 1f, "F0")}) works the blower, atomizer, and oil heater; take it off once the engine makes about {Readout.Pressure(1.4f)} of its own"
+                    : $"{HoseKind.BlowerLine.Name} in: open the stand's valve and the shed's steam (about {Readout.Pressure(HousePressure - 1f, "F0")}) works the blower; take it off once the engine makes about {Readout.Pressure(3.5f)} of its own");
             };
             socket.Unplugged += (plug, at) =>
             {

@@ -6,6 +6,7 @@ using RealisticFiring.Visuals;
 using UnityEngine;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Items
 {
@@ -139,7 +140,7 @@ namespace RealisticFiring.Items
                     zoneBorders[index] = Panel("Zone marker", new Rect(rect.x - 3, rect.y - 3, rect.width + 6, rect.height + 6), OverlayArt.Rounded, Color.clear);
                     zones[index] = Panel("Grate zone", rect, OverlayArt.Rounded, Color.white);
                     clinker[index] = Picture("Clinker", new Rect(rect.x + 4, rect.yMax - 7, rect.width - 8, 4), OverlayArt.White, new Color(0.6f, 0.63f, 0.65f));
-                    coal[index] = Words("Coal kg", rect, 17, TextAnchor.MiddleCenter, OverlayArt.Cream);
+                    coal[index] = Words("Coal mass", rect, 17, TextAnchor.MiddleCenter, OverlayArt.Cream);
                 }
             for (var i = 0; i < MaxRows; i++)
             {
@@ -318,15 +319,15 @@ namespace RealisticFiring.Items
             card.Gauges[1] = new FireOverlay.Gauge { Key = "draft", Label = "DRAFT", Value = 0.5f, Band0 = 0.36f, Band1 = 0.64f, Text = "right 125%", Level = AdviceLevel.Ok,
                 Smoke = new Color(0.78f, 0.78f, 0.76f) };
             card.Gauges[2] = new FireOverlay.Gauge { Key = "glass", Label = "GLASS", Value = 0.62f, Band0 = 0.4f, Band1 = 0.75f, Text = "62%", Level = AdviceLevel.Ok };
-            card.Gauges[3] = new FireOverlay.Gauge { Key = "boiler", Label = "BOILER", Value = 0.88f, Band0 = 0.85f / 1.1f, Band1 = 1f / 1.1f, Text = "13.4 bar", Level = AdviceLevel.Ok };
+            card.Gauges[3] = new FireOverlay.Gauge { Key = "boiler", Label = "BOILER", Value = 0.88f, Band0 = 0.85f / 1.1f, Band1 = 1f / 1.1f, Text = Readout.Pressure(13.4f), Level = AdviceLevel.Ok };
             card.ZoneCoal = new[] { 21f, 24f, 22f, 26f, 28f, 25f, 30f, 32f, 29f };
             card.ZoneGlow = new[] { 0.62f, 0.7f, 0.66f, 0.78f, 0.86f, 0.8f, 0.9f, 0.95f, 0.88f };
             card.ZoneClinker = new float[9];
             card.Rows.Add(new FireOverlay.Row { Label = "Door", Value = "0%" });
             card.Rows.Add(new FireOverlay.Row { Label = "Ashpan", Value = "12%", Meter = 0.12f, Level = AdviceLevel.Ok });
-            card.Rows.Add(new FireOverlay.Row { Label = "Clinker", Value = "0.4 kg", Level = AdviceLevel.Ok });
-            card.Rows.Add(new FireOverlay.Row { Label = "In the box", Value = "237 kg" });
-            card.Rows.Add(new FireOverlay.Row { Label = "Firebox", Value = "1180 °C" });
+            card.Rows.Add(new FireOverlay.Row { Label = "Clinker", Value = Readout.Mass(0.4f), Level = AdviceLevel.Ok });
+            card.Rows.Add(new FireOverlay.Row { Label = "In the box", Value = Readout.Mass(237f, "F0") });
+            card.Rows.Add(new FireOverlay.Row { Label = "Firebox", Value = Readout.Temperature(1180f) });
             card.Advice = new Advice(AdviceLevel.Ok, "A good fire: fire little and often, to the back corners.");
             Show(card, 0, null, null, false);
         }
@@ -436,7 +437,7 @@ namespace RealisticFiring.Items
                 if (!grate)
                     continue;
                 zones[i].color = OverlayArt.Ember(card.ZoneGlow[i]);
-                coal[i].text = card.ZoneCoal[i].ToString("F1") + (card.Thin == i ? " ▲" : "");
+                coal[i].text = Readout.MassValue(card.ZoneCoal[i]).ToString("F1") + (card.Thin == i ? " ▲" : "");
                 coal[i].color = card.ZoneGlow[i] > 0.72f ? OverlayArt.Ink : OverlayArt.Cream;
                 clinker[i].rectTransform.sizeDelta = new Vector2(54f * Mathf.Clamp(card.ZoneClinker[i], 0.15f, 1f), 4f) * scale;
             }

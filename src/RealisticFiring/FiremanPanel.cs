@@ -4,6 +4,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring
 {
@@ -65,6 +66,7 @@ namespace RealisticFiring
         private Card card;
         private object readFor;
         private FiremanMode readMode;
+        private (bool, bool) readUnits;
         private float readTime = float.NegativeInfinity;
         private GUIStyle panel, fill, plateOn, plateOff, loco, label, value, valueSmall, noteText, statusPlate, statusText, statusNote;
         private Font fontFor;
@@ -102,10 +104,12 @@ namespace RealisticFiring
 
         private bool Stale(FiremanRig rig, FiremanMode mode)
         {
-            if (card != null && ReferenceEquals(rig, readFor) && mode == readMode && Time.unscaledTime - readTime < RefreshSeconds)
+            if (card != null && ReferenceEquals(rig, readFor) && mode == readMode
+                && readUnits == DisplayKey && Time.unscaledTime - readTime < RefreshSeconds)
                 return false;
             readFor = rig;
             readMode = mode;
+            readUnits = DisplayKey;
             readTime = Time.unscaledTime;
             return true;
         }
@@ -165,8 +169,8 @@ namespace RealisticFiring
             c.Plate = Modes.First(m => m.Mode == mode).Plate;
             // Until a guest has the host's target the line leaves it out (Ace, DV Discord, 2026-11-19: "0.0 of 0.0 bar").
             c.Line = (TargetKnown(rig)
-                         ? $"{Gauge(Pressure(rig)):F1} of {Gauge(man.PressureTarget):F1} bar · glass {P0(rig.GlassShown)}"
-                         : $"{Gauge(Pressure(rig)):F1} bar · glass {P0(rig.GlassShown)}") +
+                         ? $"{Readout.PressureValue(Gauge(Pressure(rig))):F1} of {Readout.Pressure(Gauge(man.PressureTarget))} · glass {P0(rig.GlassShown)}"
+                         : $"{Readout.Pressure(Gauge(Pressure(rig)))} · glass {P0(rig.GlassShown)}") +
                      (man.Call == FiremanCall.HeavyAhead ? " · building for heavy work" : man.Call == FiremanCall.EasingOff ? " · easing off" : "");
             c.Warnings.AddRange(warnings.Select(w => new Note { Level = w.Level, Text = w.Text }));
             return c;
@@ -197,18 +201,18 @@ namespace RealisticFiring
             var man = rig.Fireman;
             var r = rig.Readings;
             if (TargetKnown(rig))
-                rows.Add(new Row { Label = "Pressure", Value = $"{Gauge(Pressure(rig)):F1} bar · holding {Gauge(man.PressureTarget):F1} · lifts {Gauge(r.SafetyValve):F1}" });
+                rows.Add(new Row { Label = "Pressure", Value = $"{Readout.Pressure(Gauge(Pressure(rig)))} · holding {Readout.PressureValue(Gauge(man.PressureTarget)):F1} · lifts {Readout.PressureValue(Gauge(r.SafetyValve)):F1}" });
             if (rig.CoalFireman is AutoFireman coal)
             {
                 rows.Add(new Row
                 {
                     Label = "Fire",
-                    Value = $"{rig.Firebox.Model.CoalMass:F0} kg · wants {coal.CoalTarget:F0} kg" +
+                    Value = $"{Readout.Mass(rig.Firebox.Model.CoalMass, "F0")} · wants {Readout.Mass(coal.CoalTarget, "F0")}" +
                             (coal.RoundLeft > 0 ? " · firing" : coal.Raking ? " · raking a pile level"
                                 : coal.EasingOnSmoke ? " · stoker eased for the smoke" : coal.WaitingOnSmoke ? " · waiting for the smoke"
                                 : coal.DriftDraft ? " · blower on for the smoke" : coal.SmokeLimited ? " · fired lighter for the smoke" : ""),
                 });
-                rows.Add(new Row { Label = "Firing for", Value = $"{man.PlannedSteam:F1} kg/s of steam" });
+                rows.Add(new Row { Label = "Firing for", Value = $"{Readout.Mass(man.PlannedSteam)}/s of steam" });
                 if (r.HasStoker)
                     rows.Add(r.StokerJammed
                         ? new Row { Label = "Stoker", Value = "jammed · reversing the screw", Level = AdviceLevel.Act }
@@ -222,13 +226,13 @@ namespace RealisticFiring
             {
                 var fire = rig.OilFirebox.Model;
                 rows.Add(new Row { Label = "Firing valve", Value = $"{P0(oil.Valve)} · keeping {P0(oil.LeastFire)}" });
-                rows.Add(new Row { Label = "Firing for", Value = $"{man.PlannedSteam:F1} kg/s of steam" });
+                rows.Add(new Row { Label = "Firing for", Value = $"{Readout.Mass(man.PlannedSteam)}/s of steam" });
                 rows.Add(oil.StackBlack
                     ? new Row { Label = "Stack", Value = "black · less oil, more air", Level = AdviceLevel.Watch }
                     : new Row { Label = "Stack", Value = oil.StackClear ? "clear · less air" : "a light haze" });
                 rows.Add(new Row { Label = "Atomizer", Value = $"{P0(rig.Actions.Atomizer)} · {fire.Atomizing:F1}× the oil's need" });
-                rows.Add(new Row { Label = "Oil", Value = $"{fire.OilTemperature:F0} °C · heater {P0(rig.Actions.Heater)}" });
-                rows.Add(new Row { Label = "Brick", Value = $"{fire.BrickTemperature:F0} °C · flue soot {P0(fire.FlueSoot)}" });
+                rows.Add(new Row { Label = "Oil", Value = $"{Readout.Temperature(fire.OilTemperature)} · heater {P0(rig.Actions.Heater)}" });
+                rows.Add(new Row { Label = "Brick", Value = $"{Readout.Temperature(fire.BrickTemperature)} · flue soot {P0(fire.FlueSoot)}" });
             }
             rows.Add(new Row { Label = "Glass", Value = $"{P0(rig.GlassShown)} · holding {P0(rig.GlassTargetShown)}", Level = rig.Actions.Notices.HasFlag(FiremanNotice.LowWater) ? AdviceLevel.Act : (AdviceLevel?)null });
             rows.Add(FeedRow(rig));
@@ -247,10 +251,10 @@ namespace RealisticFiring
                 rows.Add(new Row { Label = "Road", Value = "not read · standing, or off the end", RoadPlanning = true });
                 return;
             }
-            rows.Add(new Row { Label = "Road", Value = $"{Grade(road.GradeNow)} now · hardest {Grade(road.GradeSoon)} in {road.FireLead / 1000f:F1} km", RoadPlanning = true });
+            rows.Add(new Row { Label = "Road", Value = $"{Grade(road.GradeNow)} now · hardest {Grade(road.GradeSoon)} in {Lengths.Distance(road.FireLead)}", RoadPlanning = true });
             if (!float.IsNaN(road.GradeAhead))
-                rows.Add(new Row { Label = "Further on", Value = $"{Grade(road.GradeAhead)} by {road.WaterLead / 1000f:F1} km", RoadPlanning = true });
-            rows.Add(new Row { Label = "Train", Value = $"{road.Mass / 1000f:F0} t · work soon {P0(road.WorkSoon)}, ahead {P0(road.WorkAhead)}", RoadPlanning = true });
+                rows.Add(new Row { Label = "Further on", Value = $"{Grade(road.GradeAhead)} by {Lengths.Distance(road.WaterLead)}", RoadPlanning = true });
+            rows.Add(new Row { Label = "Train", Value = $"{Readout.TrainMass(road.Mass)} · work soon {P0(road.WorkSoon)}, ahead {P0(road.WorkAhead)}", RoadPlanning = true });
         }
 
         // The individual flows are mirrored on guests, including the second injector.

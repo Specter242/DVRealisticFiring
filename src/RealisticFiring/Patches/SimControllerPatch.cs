@@ -130,8 +130,8 @@ namespace RealisticFiring.Patches
                 if (__instance.simFlow.TryGetPort(RealisticFirebox.AshpanControl.PortId, out var ashpanPort, canBeNullOrEmpty: true))
                 {
                     firebox.AttachAshpanPort(ashpanPort);
-                    // An S282 converted to oil has a firepan, not an ashpan to dump (S282OilCab).
-                    if (!Visuals.S282OilCab.IsConverted(trainCar))
+                    // An oil burner has a firepan, not an ashpan to dump (S282OilCab).
+                    if (!OilBurnerFit.IsOilBurner(trainCar))
                         Visuals.AshpanLever.Attach(trainCar, firebox, ashpanPort);
                 }
             });

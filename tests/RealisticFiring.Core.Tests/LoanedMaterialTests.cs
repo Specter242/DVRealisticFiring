@@ -12,13 +12,13 @@ public class LoanedMaterialTests
     [InlineData("LocoS060_Interior [DVSeasons native snow]", "Hidden/DVSeasons/SnowVehicleStandard")]
     [InlineData("LocoS060_Interior [DVSeasons native snow]", null)]
     [InlineData("renamed", "Hidden/DVSeasons/SnowVehicleStandard")]
-    public void ASnowVariantIsLoaned(string name, string shader) => Assert.True(LoanedMaterial.IsLoaned(name, shader));
+    public void ASnowVariantIsLoaned(string name, string? shader) => Assert.True(LoanedMaterial.IsLoaned(name, shader));
 
     [Theory]
     [InlineData("LocoS060_Interior", "Standard")]
     [InlineData("LabelBlack", "TextMeshPro/Distance Field")]
     [InlineData(null, null)]
-    public void TheCabsOwnAreNot(string name, string shader) => Assert.False(LoanedMaterial.IsLoaned(name, shader));
+    public void TheCabsOwnAreNot(string? name, string? shader) => Assert.False(LoanedMaterial.IsLoaned(name, shader));
 
     [Fact]
     public void ItsOriginalNameHasNoSuffix()

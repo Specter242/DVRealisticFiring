@@ -257,11 +257,8 @@ namespace RealisticFiring.Visuals
 
             TrackInterior(car, interior);
 
-            // The S282's modeled manifold: on the seat box front (#158) in the two-person cab (#159), or on the
-            // stock right backhead shelf in the one-person cab. Any other engine, or an S282 without its model,
-            // falls back to the parts-built manifold.
             var twoPerson = S282TwoPersonCab.Applies(car);
-            if (car.carLivery.id == S282ManifoldModel.Livery && S282ManifoldModel.TryLoad(twoPerson, out var model))
+            if (S282ManifoldModel.TryLoad(car.carLivery.id, twoPerson, out var model))
                 return AttachModel(car, interior, flow, livery, anchor, sourceValve, sourceControl, sourceLabel, model, twoPerson);
 
             // Built inactive, so nothing wakes before it is posed and rewired.
@@ -273,14 +270,10 @@ namespace RealisticFiring.Visuals
             tracer.TwoPerson = S282TwoPersonCab.Applies(car);
             // The wheel spins as it turns; its mount doesn't.
             var mount = anchor.parent != null ? anchor.parent : anchor;
-            var placement = PlacementFor(car);
-            var offset = placement.OffsetCm;
-            var facing = mount.rotation * Quaternion.Euler(placement.Tilt, placement.Turn, 0f);
-            var into = facing * Vector3.forward;
-            var up = Vector3.ProjectOnPlane(car.transform.up, into);
             var frame = root.transform;
-            frame.rotation = Quaternion.LookRotation(into, up.sqrMagnitude > 1e-6f ? up : facing * Vector3.up);
-            frame.position = mount.TransformPoint(offset / 100f);
+            var placement = PlacementFor(car);
+            PlaceByValve(car, mount, frame, placement);
+            var offset = placement.OffsetCm;
 
             // Only an engine fitted with the mod's stoker has it; the lookup logs an error for any other.
             Port enginePort = null;
@@ -297,6 +290,7 @@ namespace RealisticFiring.Visuals
             if (engine)
             {
                 var control = PlaceWheel(sourceValve, frame, new Vector3(EngineAt.x, EngineAt.y, WheelDepth), StokerJetControls.Engine, enginePort);
+                control.GetComponent<HoverName>().Source = () => StokerHover(car, StokerJetControls.Engine);
                 if (HangLabel(sourceControl, sourceLabel, control, frame, EngineAt, "STOKER"))
                     labels++;
             }
@@ -307,6 +301,7 @@ namespace RealisticFiring.Visuals
                     continue;
                 var at = Layout[i].At;
                 var control = PlaceWheel(sourceValve, frame, new Vector3(at.x, at.y, WheelDepth), valve, port);
+                control.GetComponent<HoverName>().Source = () => StokerHover(car, valve);
                 plateFacing = control;
                 if (HangLabel(sourceControl, sourceLabel, control, frame, at, Layout[i].Plate))
                     labels++;
@@ -339,9 +334,42 @@ namespace RealisticFiring.Visuals
                    (feedPump.Note != null ? $"; {feedPump.Note}" : "");
         }
 
+        private static void PlaceByValve(TrainCar car, Transform mount, Transform frame, Placement placement)
+        {
+            var offset = placement.OffsetCm;
+            var facing = mount.rotation * Quaternion.Euler(placement.Tilt, placement.Turn, 0f);
+            var into = facing * Vector3.forward;
+            var up = Vector3.ProjectOnPlane(car.transform.up, into);
+            frame.rotation = Quaternion.LookRotation(into, up.sqrMagnitude > 1e-6f ? up : facing * Vector3.up);
+            frame.position = mount.TransformPoint(offset / 100f);
+        }
+
+        internal static void AttachLods(Transform frame, Material material, Mesh near, Mesh far, bool twoPerson = false)
+        {
+            var body = new GameObject("model");
+            body.transform.SetParent(frame, false);
+            body.AddComponent<MeshFilter>().sharedMesh = near;
+            var nearRenderer = body.AddComponent<MeshRenderer>();
+            nearRenderer.sharedMaterial = material;
+            if (far != null)
+            {
+                var lod1 = new GameObject("model LOD1");
+                lod1.transform.SetParent(frame, false);
+                lod1.AddComponent<MeshFilter>().sharedMesh = far;
+                var farRenderer = lod1.AddComponent<MeshRenderer>();
+                farRenderer.sharedMaterial = material;
+                var group = frame.gameObject.AddComponent<LODGroup>();
+                group.SetLODs(new[]
+                {
+                    new LOD(twoPerson ? 0.25f : 0.10f, new Renderer[] { nearRenderer }),
+                    new LOD(twoPerson ? 0.02f : 0f, new Renderer[] { farRenderer }),
+                });
+                group.RecalculateBounds();
+            }
+        }
+
         /// <summary>
-        /// The S282's modeled manifold (S282ManifoldModel): the mesh at its seat, the cab's blower wheel on each valve
-        /// along its stem, a plate under each, the gauges on top, and the operating lever and feed pump as before.
+        /// Seat each cab's manifold and bind its wheels, plates, gauges, operating lever and feed pump.
         /// </summary>
         private static string AttachModel(TrainCar car, Transform interior, SimulationFlow flow, TrainCarLivery livery,
             Transform mountAnchor, Transform sourceValve, Transform sourceControl, Transform sourceLabel, S282ManifoldModel model, bool twoPerson)
@@ -353,43 +381,29 @@ namespace RealisticFiring.Visuals
             tracer.Car = car;
             tracer.TwoPerson = twoPerson;
             var frame = root.transform;
-            frame.localPosition = model.Origin;
-            frame.localRotation = model.Turn;
-            // Keep the seating bench's 1P manifold sliders live without disturbing the signed-off 2P seat.
             var mount = mountAnchor.parent != null ? mountAnchor.parent : mountAnchor;
+            // The Hudson's manifold follows its tilted native stoker mount, including bench adjustments.
+            var hudson = car.carLivery.id == S282ManifoldModel.Hudson;
+            var customCab = hudson || model.IsNorthern;
+            if (hudson)
+                PlaceByValve(car, mount, frame, PlacementFor(car));
+            else
+            {
+                frame.localPosition = model.Origin;
+                frame.localRotation = model.Turn;
 #if !PUBLIC_RELEASE
-            if (!twoPerson && DevPlacements.TryGetValue(car.carLivery.id, out var dev))
-            {
-                var baseP = LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerManifold ?? DefaultPlacement;
-                var delta = (dev.OffsetCm - baseP.OffsetCm) / 100f;
-                frame.position += mount.TransformVector(delta);
-                frame.rotation = frame.rotation * Quaternion.Euler(dev.Tilt - baseP.Tilt, dev.Turn - baseP.Turn, 0f);
-            }
-#endif
-
-            var material = S282CabFittingsModel.ResolveInteriorMaterial(interior);
-            var body = new GameObject("model");
-            body.transform.SetParent(frame, false);
-            var near = model.Mesh(0);
-            body.AddComponent<MeshFilter>().sharedMesh = near;
-            var nearRenderer = body.AddComponent<MeshRenderer>();
-            nearRenderer.sharedMaterial = material;
-            var far = model.Mesh(1);
-            if (far != null)
-            {
-                var lod1 = new GameObject("model LOD1");
-                lod1.transform.SetParent(frame, false);
-                lod1.AddComponent<MeshFilter>().sharedMesh = far;
-                var farRenderer = lod1.AddComponent<MeshRenderer>();
-                farRenderer.sharedMaterial = material;
-                var group = root.AddComponent<LODGroup>();
-                group.SetLODs(new[]
+                if (!twoPerson && DevPlacements.TryGetValue(car.carLivery.id, out var dev))
                 {
-                    new LOD(twoPerson ? 0.25f : 0.10f, new Renderer[] { nearRenderer }),
-                    new LOD(twoPerson ? 0.02f : 0f, new Renderer[] { farRenderer }),
-                });
-                group.RecalculateBounds();
+                    var baseP = LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerManifold ?? DefaultPlacement;
+                    frame.position += mount.TransformVector((dev.OffsetCm - baseP.OffsetCm) / 100f);
+                    frame.rotation *= Quaternion.Euler(dev.Tilt - baseP.Tilt, dev.Turn - baseP.Turn, 0f);
+                }
+#endif
             }
+
+            // The custom castings all use the S282 atlas.
+            var material = S282CabFittingsModel.ResolveInteriorMaterial(customCab ? livery.interiorPrefab.transform : interior);
+            AttachLods(frame, material, model.Mesh(0), model.Mesh(1), twoPerson);
 
             Port enginePort = null;
             var engine = flow.OrderedSimComps.Any(c => c != null && c.id == StokerJetControls.Engine.Id)
@@ -406,9 +420,17 @@ namespace RealisticFiring.Visuals
             if (engine)
                 valves["engine"] = StokerJetControls.Engine;
             int wheels = 0, labels = 0;
+            string copied = null;
             Transform plateFacing = null;
             foreach (var anchor in model.Valves)
             {
+                if (model.IsNorthern && anchor.Valve == "copy"
+                    && LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerValveCopyPath is string copyPath)
+                {
+                    copied = PlaceStokerValveCopy(car, flow, frame, mount, copyPath, StokerPort,
+                        sourceControl, sourceLabel, frame, anchor) + RekeyStokerValve(interior, copyPath);
+                    continue;
+                }
                 if (!valves.TryGetValue(anchor.Valve, out var valve))
                     continue;
                 var port = valve == StokerJetControls.Engine ? enginePort : flow.TryGetPort(valve.PortId, out var p) ? p : null;
@@ -419,7 +441,9 @@ namespace RealisticFiring.Visuals
                 seat.SetParent(frame, false);
                 seat.localPosition = S282ManifoldModel.V(anchor.At);
                 seat.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(anchor.Axis));
-                var control = PlaceWheel(sourceValve, seat, Vector3.zero, valve, port, anchor.WheelScale ?? model.WheelScale);
+                var control = PlaceWheel(sourceValve, seat, Vector3.zero, valve, port,
+                    anchor.WheelScale ?? model.WheelScale, gripOnly: model.IsNorthern);
+                control.GetComponent<HoverName>().Source = () => StokerHover(car, valve);
                 wheels++;
                 var plate = new GameObject("plate " + anchor.Valve).transform;
                 plate.SetParent(frame, false);
@@ -427,7 +451,8 @@ namespace RealisticFiring.Visuals
                 plate.localRotation = S282ManifoldModel.Facing(-S282ManifoldModel.V(anchor.LabelFacing));
                 plateFacing = plate;
                 if (S282ManifoldModel.Plates.TryGetValue(anchor.Valve, out var text)
-                    && PlaceLabel(sourceControl, sourceLabel, plate, frame, plate.localPosition, text))
+                    && PlaceLabel(sourceControl, sourceLabel, plate, frame, plate.localPosition,
+                        customCab && anchor.Valve == "master" ? "MASTER" : text))
                     labels++;
             }
 
@@ -437,8 +462,9 @@ namespace RealisticFiring.Visuals
             var gauges = gaugeSeats.All(g => g != null)
                 ? StokerGauges.Build(frame, livery.interiorPrefab.transform, car, gaugeSeats.Select(g => S282ManifoldModel.V(g.At)).ToList())
                 : StokerGauges.Build(frame, livery.interiorPrefab.transform, car);
+            var modeledLever = UsesModeledLever(car.carLivery.id);
             Vector3? leverAboveOverride = null;
-            if (!twoPerson)
+            if ((!twoPerson && !customCab) || (customCab && !modeledLever))
             {
                 var p1 = PlacementFor(car);
                 var facing1 = mount.rotation * Quaternion.Euler(p1.Tilt, p1.Turn, 0f);
@@ -449,18 +475,21 @@ namespace RealisticFiring.Visuals
                 leverAboveOverride = pos1 + rot1 * LeverAbove + car.transform.TransformVector(LeverMoveFor(car));
             }
             var lever = flow.TryGetPort(StokerJetControls.Reverse.PortId, out var leverPort)
-                ? PlaceLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel, leverAboveOverride)
+                ? modeledLever
+                    ? PlaceModeledLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel, model, material)
+                    : PlaceLever(livery.interiorPrefab.transform, frame, leverPort, car, sourceControl, sourceLabel, leverAboveOverride)
                 : null;
             var feedPump = FeedPumpCab.BuildInManifold(car, flow, frame, livery.interiorPrefab.transform, sourceValve, sourceControl, sourceLabel, plateFacing,
-                plateDepth: model.PlateFront);
+                cabMaterial: material, plateDepth: model.PlateFront, manifold: model);
             StokerSounds.Attach(car, frame);
 
             root.SetActive(true);
             S282InteractionAreas.Attach(car, interior);
             gauges.WriteScales();
             feedPump.Gauge?.WriteScales();
-            return $"stoker jet manifold (modeled, {model.Place}) at ({model.Origin.x:F2}, {model.Origin.y:F2}, {model.Origin.z:F2}) m in the cab, " +
+            return $"stoker jet manifold (modeled, {model.Place}) at ({frame.localPosition.x:F2}, {frame.localPosition.y:F2}, {frame.localPosition.z:F2}) m in the cab, " +
                    $"{wheels} valves, {labels} labels, {gauges.Count} gauges" +
+                   (copied != null ? $", {copied}" : "") +
                    (lever != null ? $", operating lever {lever}" : "") +
                    (feedPump.Note != null ? $"; {feedPump.Note}" : "");
         }
@@ -561,13 +590,38 @@ namespace RealisticFiring.Visuals
             return stoker == null || stoker.Fitted;
         }
 
-        internal static Transform PlaceWheel(Transform sourceValve, Transform frame, Vector3 at, StokerJetControls.Valve valve, Port port, float scale = 1f)
+        internal static string StokerHover(TrainCar car, StokerJetControls.Valve valve)
+        {
+            if (!FireboxRegistry.TryGet(car, out var firebox) || !(firebox.LastStoker is Core.StokerFlow flow))
+                return valve.Label;
+            var bar = valve.Jet switch
+            {
+                Core.StokerJet.LeftBack => flow.LeftBackPressure,
+                Core.StokerJet.RightBack => flow.RightBackPressure,
+                Core.StokerJet.LeftFront => flow.LeftFrontPressure,
+                Core.StokerJet.RightFront => flow.RightFrontPressure,
+                Core.StokerJet.Fines => flow.FinesPressure,
+                _ => valve == StokerJetControls.Engine ? flow.EnginePressure : flow.ManifoldPressure,
+            };
+            return $"{valve.Label} · {ShownUnits.Readout.Pressure(bar)}";
+        }
+
+        internal static Transform PlaceWheel(Transform sourceValve, Transform frame, Vector3 at, StokerJetControls.Valve valve, Port port,
+            float scale = 1f, bool gripOnly = false)
         {
             var holder = Object.Instantiate(sourceValve.gameObject, frame, false).transform;
             CopiedMaterials.Own(holder.gameObject);
             holder.name = valve.Id;
             holder.localScale *= scale;
             var control = holder.Find(SourceControl);
+            // Keep the physical grip. From above the upper and lower wheels' larger
+            // desktop helpers overlap, particularly on the 840's low jet chest.
+            var spec = gripOnly ? control.GetComponent<DV.CabControls.Spec.Rotary>() : null;
+            if (spec != null && spec.nonVrStaticInteractionArea != null)
+            {
+                Object.DestroyImmediate(spec.nonVrStaticInteractionArea.gameObject);
+                spec.nonVrStaticInteractionArea = null;
+            }
             // The wheel turns about the manifold's z, like the stoker valve's.
             holder.rotation = frame.rotation * Quaternion.Inverse(control.localRotation);
             holder.position += frame.TransformPoint(at) - control.position;
@@ -596,12 +650,8 @@ namespace RealisticFiring.Visuals
             if (!onFloor)
                 floor = above - car.transform.up * FallbackDrop;
 
-            var holder = BuildFloorLever(cabPrefab, frame, car, floor, StokerJetControls.Reverse.Id, StokerJetControls.Reverse.PortId, port, LeverNotches, () =>
-            {
-                var direction = StokerJetControls.Direction(port.Value);
-                var jammed = FireboxRegistry.TryGet(car, out var firebox) && firebox.LastStoker is Core.StokerFlow flow && flow.Jammed;
-                return $"{StokerJetControls.Reverse.Label}: {direction}" + (jammed ? " (jammed: reverse to clear)" : "");
-            });
+            var holder = BuildFloorLever(cabPrefab, frame, car, floor, StokerJetControls.Reverse.Id,
+                StokerJetControls.Reverse.PortId, port, LeverNotches, () => LeverHover(car, port));
             if (holder == null)
                 return null;
             PlaceFloorLabel(holder, frame, sourceControl, sourceLabel, car, floor, "STOKER FWD-REV");
@@ -609,6 +659,85 @@ namespace RealisticFiring.Visuals
             var local = car.transform.InverseTransformPoint(floor);
             return $"on the floor at ({local.x:F2}, {local.y:F2}, {local.z:F2}) m" + (onFloor ? "" : " (no floor found; guessed)");
         }
+
+        private static string LeverHover(TrainCar car, Port port)
+        {
+            var direction = StokerJetControls.Direction(port.Value);
+            var jammed = FireboxRegistry.TryGet(car, out var firebox) && firebox.LastStoker is Core.StokerFlow flow && flow.Jammed;
+            return $"{StokerJetControls.Reverse.Label}: {direction}" + (jammed ? " (jammed: reverse to clear)" : "");
+        }
+
+        /// <summary>Whether <paramref name="livery"/> uses the modeled stoker reverse handle rather than the stock floor lever.</summary>
+        internal static bool UsesModeledLever(string livery) => livery == S282ManifoldModel.Hudson || livery == "FEF-3";
+
+        // Hudson (Locomotive Firing Course, 1944, p. 34): a left-wall pivot with a bent grip.
+        // The long arm points aft, so positive travel about -X lowers it into Forward.
+        private static string PlaceModeledLever(Transform prefab, Transform frame, Port port, TrainCar car,
+            Transform sourceControl, Transform sourceLabel, S282ManifoldModel model, Material material)
+        {
+            var donor = prefab.Find(SourceLever + "/" + SourceLeverControl);
+            if (donor == null || donor.GetComponent<DV.CabControls.Spec.Lever>() == null
+                || donor.GetComponent<InteractablePortFeeder>() == null)
+                return null;
+            var cab = CabFrame.Of(car);
+            var stand = new GameObject(StokerJetControls.Reverse.Id).transform;
+            stand.SetParent(frame, false);
+            // The Northerns have a deck stand and an upright lever, pushed forward to run.
+            var upright = model.IsNorthern;
+            var pivot = upright ? S282ManifoldModel.V(model.ReversePivot) : HudsonLeverPivot;
+            stand.SetPositionAndRotation(cab.TransformPoint(pivot + LeverMoveFor(car)), cab.rotation);
+            stand.gameObject.AddComponent<MeshFilter>().sharedMesh = model.Mesh(model.ReverseStand);
+            stand.gameObject.AddComponent<MeshRenderer>().sharedMaterial = material;
+
+            // Keep the stock lever's input behavior. Only the handle travels with the joint.
+            // Keep MeshFilter off control.gameObject itself: Unity initializes a newly added
+            // HingeJoint's anchor to MeshFilter.bounds.max.y, which would hinge the lever at its grip.
+            var control = Object.Instantiate(donor.gameObject, stand, false).transform;
+            CopiedMaterials.Own(control.gameObject);
+            control.localPosition = Vector3.zero;
+            control.localRotation = Quaternion.identity;
+            control.localScale = Vector3.one;
+            foreach (var r in control.GetComponentsInChildren<Renderer>(true)) Object.DestroyImmediate(r);
+            foreach (var f in control.GetComponentsInChildren<MeshFilter>(true)) Object.DestroyImmediate(f);
+            foreach (var c in control.GetComponentsInChildren<Collider>(true)) Object.DestroyImmediate(c);
+            S282InjectorCab.StripHandGuides(control.gameObject);
+            var handleVisual = new GameObject("handle") { layer = control.gameObject.layer };
+            handleVisual.transform.SetParent(control, false);
+            handleVisual.AddComponent<MeshFilter>().sharedMesh = model.Mesh(model.ReverseLever);
+            var handle = handleVisual.AddComponent<MeshRenderer>();
+            handle.sharedMaterial = material;
+            var grip = new GameObject("stoker reverse grip") { layer = control.gameObject.layer };
+            grip.transform.SetParent(control, false);
+            grip.transform.localPosition = upright ? new Vector3(.063f, .302f, 0f) : new Vector3(.103f, 0f, -.160f);
+            grip.AddComponent<BoxCollider>().size = new Vector3(.126f, .048f, .048f);
+            var spec = control.GetComponent<DV.CabControls.Spec.Lever>();
+            spec.nonVrStaticInteractionArea = null;
+            spec.interactionPoint = grip.transform;
+            spec.colliderGameObjects = new[] { grip };
+            spec.jointAxis = upright ? Vector3.right : Vector3.left;
+            spec.useLimits = true;
+            spec.jointLimitMin = -26f;
+            spec.jointLimitMax = 26f;
+            spec.invertDirection = false;
+            var highlight = control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>();
+            highlight.renderers = new List<Renderer> { handle };
+            RewireNotchedLever(control, StokerJetControls.Reverse.PortId, port, LeverNotches, () => LeverHover(car, port));
+
+            if (upright)
+            {
+                PlaceLabel(sourceControl, sourceLabel, stand, stand, new Vector3(-.042f, -.101f, -.041f),
+                    "STOKER FWD-REV", 1.4f);
+                return "stoker reverse pedestal on the deck";
+            }
+            var plate = new GameObject("reverse positions").transform;
+            plate.SetParent(stand, false);
+            plate.localRotation = Quaternion.LookRotation(Vector3.left, Vector3.up);
+            PlaceLabel(sourceControl, sourceLabel, plate, stand, new Vector3(-.078f, .104f, -.140f),
+                "STOKER   UP REV   DOWN FWD", 2f);
+            return "HT reverse valve on the fireman's left wall";
+        }
+
+        internal static readonly Vector3 HudsonLeverPivot = new Vector3(-1.496f, 2.469f, -.410f);
 
         /// <summary>
         /// A floor lever: a copy of the S282's cylinder cock lever standing
@@ -633,6 +762,8 @@ namespace RealisticFiring.Visuals
             var control = holder.Find(SourceLeverControl);
             holder.rotation = facing * Quaternion.Inverse(control.localRotation);
             holder.position += floor + up * PivotAboveFloor - control.position;
+            if (car.carLivery.id == QjStokerCab.Livery)
+                QjStokerCab.Mount(holder, cabPrefab, "qjPedestal", control.localPosition);
 
             if (!RewireNotchedLever(control, portId, port, notches, hover))
             {
@@ -764,7 +895,7 @@ namespace RealisticFiring.Visuals
         // same port; its keys stay with the original. Returns a line for the
         // log.
         private static string PlaceStokerValveCopy(TrainCar car, SimulationFlow flow, Transform frame, Transform liveValve, string sourcePath,
-            string portId, Transform sourceControl, Transform sourceLabel, Transform plateFacing)
+            string portId, Transform sourceControl, Transform sourceLabel, Transform plateFacing, S282ManifoldModel.ValveAnchor seat = null)
         {
             var source = car.carLivery.interiorPrefab != null ? car.carLivery.interiorPrefab.transform.Find(sourcePath) : null;
             if (source == null || !flow.TryGetPort(portId, out var port))
@@ -779,15 +910,20 @@ namespace RealisticFiring.Visuals
                 return $"'{sourcePath}' does not work '{portId}'; no copy";
             }
             var control = feeder.transform;
-            var at = new Vector3(CopiedValveAt.x, CopiedValveAt.y, WheelDepth);
+            var at = seat != null ? S282ManifoldModel.V(seat.At) : new Vector3(CopiedValveAt.x, CopiedValveAt.y, WheelDepth);
             holder.rotation = liveValve.rotation;
             holder.position += frame.TransformPoint(at) - control.position;
 
             foreach (var input in control.GetComponents<MonoBehaviour>().Where(c => InputComponents.Contains(c.GetType().Name)))
                 Object.DestroyImmediate(input);
             control.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
-            control.gameObject.AddComponent<HoverName>().Text = "Stoker engine";
+            control.gameObject.AddComponent<HoverName>().Source = () => StokerHover(car, StokerJetControls.Engine);
 
+            if (seat != null)
+            {
+                PlaceLabel(sourceControl, sourceLabel, plateFacing, frame, S282ManifoldModel.V(seat.Label), "STOKER");
+                return "a second stoker wheel on its own steam line";
+            }
             Pipe(frame, "body stoker engine", new Vector3(at.x, at.y, HeaderDepth), new Vector3(at.x, at.y, BodyFront), BodyRadius);
             var supply = BuildSupplyPipe(frame, car, at.y, "stoker engine steam");
             var label = plateFacing != null

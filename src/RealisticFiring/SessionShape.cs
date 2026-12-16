@@ -33,6 +33,7 @@ namespace RealisticFiring
             yield return Part("S282 feed pump", $"{session.S282FeedPump}");
             yield return Part("S282 booster", $"{session.S282Booster}");
             yield return Part("S282 oil burner", $"{session.S282OilBurner}");
+            yield return Part("S060 oil burner", $"{session.S060OilBurner}");
             yield return Part("boosters", $"{session.FitBoosters}");
             yield return Part("feed pumps", $"{session.FitFeedPumps}");
             yield return Part("oil burners", $"{session.RealisticOilBurners}");

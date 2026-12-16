@@ -6,6 +6,7 @@ using DV.Simulation.Ports;
 using LocoSim.Implementations;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -113,7 +114,7 @@ namespace RealisticFiring.Visuals
 
         public static void Attach(TrainCar car, RealisticFirebox firebox, Port port)
         {
-            if (car == null || firebox == null || port == null || car.GetComponent<AshpanLever>() != null)
+            if (car == null || firebox == null || port == null || OilBurnerFit.IsOilBurner(car) || car.GetComponent<AshpanLever>() != null)
                 return;
             var lever = car.gameObject.AddComponent<AshpanLever>();
             lever.car = car;
@@ -198,12 +199,15 @@ namespace RealisticFiring.Visuals
             var seatedFor = DevPlacements.TryGetValue(car.carLivery.id, out var seated) || TryProfilePull(car.carLivery.id, out seated)
                 || MakerFitRegistry.TryGetAshpan(car.carLivery.id, out seated);
 #endif
+            // On these frames a side ray can find the wheels or the running board.
+            var guided = CompactCabFittings.Fits(car.carLivery.id);
             float pull, y, z, side;
             bool found;
             if (seatedFor)
             {
                 (pull, y, z) = (seated.x, seated.y, seated.z);
-                found = TryFindSide(-SideSearch, y, z, out side);
+                side = CompactCabFittings.SideFrame(car.carLivery.id);
+                found = guided || TryFindSide(-SideSearch, y, z, out side);
             }
             else
             {
@@ -217,15 +221,26 @@ namespace RealisticFiring.Visuals
                     side = -FallbackHalfWidth;
                 pull = side - PullOut;
             }
-            // The plate goes on the wall beside the handle wherever it was
-            // moved: the first surface of the loco in from the pull.
+            // The nameplate sits on the guide's pad or the first wall in from the pull.
             BuiltPulls[car.carLivery.id] = new Vector3(pull, y, z);
-            if (!TryFindSide(pull - 0.05f, y + PlateUp, z, out var wall))
+            var wall = side - .041f;
+            if (!guided && !TryFindSide(pull - 0.05f, y + PlateUp, z, out wall))
                 wall = pull + PullOut;
 
             var holderRoot = new GameObject(RootName);
             holderRoot.SetActive(false);
             holderRoot.transform.SetParent(root, false);
+
+            if (car.carLivery.id == SantaFeBr95Fittings.Br95
+#if !PUBLIC_RELEASE
+                && !DevPlacements.ContainsKey(car.carLivery.id)
+#endif
+                && SantaFeBr95Fittings.Get("ashpan95") is S282CabFittingsModel.Fitting guide)
+            {
+                SantaFeBr95Fittings.Mount(car, holderRoot.transform, "ashpan95", guide, cabPrefab);
+                found = true;
+                side = wall = guide.Origin.x;
+            }
 
             // The rod out from the side, its pull at the end, pointing away
             // from the loco: its own z runs from its root to the pull.
@@ -235,8 +250,20 @@ namespace RealisticFiring.Visuals
             handle.SetPositionAndRotation(frame.TransformPoint(new Vector3(pull + RodLength, y, z)),
                 Quaternion.LookRotation(-frame.right, frame.up));
 
-            if (LocomotiveProfiles.For(car.carLivery.id)?.Cab.AshpanNoHanger == true || MakerFitRegistry.AshpanNoHanger(car.carLivery.id))
-                DropHanger(handle, pull + RodLength - (found ? side : wall) - RodIntoSide);
+            var boringGuide = BoringCabFittings.TryGet(car.carLivery.id, "ash", out var rodGuide);
+            if (boringGuide)
+            {
+                // Remove both tender LODs and their colliders, keeping the
+                // full moving button and its own interaction area.
+                handle.Find("StaticPart")?.gameObject.SetActive(false);
+                BoringCabFittings.Mount(rodGuide, holderRoot.transform, frame.TransformPoint(new Vector3(pull, y, z)),
+                    Quaternion.LookRotation(frame.right, frame.up));
+            }
+            else if (LocomotiveProfiles.For(car.carLivery.id)?.Cab.AshpanNoHanger == true || MakerFitRegistry.AshpanNoHanger(car.carLivery.id))
+                DropHanger(handle, pull + RodLength - (found ? side : wall) - (guided ? .002f : RodIntoSide), guided);
+
+            if (guided)
+                CompactCabFittings.Ashpan(handle, pull + RodLength - side);
 
             var button = handle.Find(SourceButton);
             foreach (var brake in button.GetComponents<MonoBehaviour>().Where(c => c != null && c.GetType().Name == "BrakeCylinderReleaseButtonFeeder").ToList())
@@ -250,6 +277,20 @@ namespace RealisticFiring.Visuals
             // Held, it stays pressed; let go, it comes back.
             spec.isToggle = true;
             spec.isTogglingBack = true;
+            // The tender's 220 mm desktop sphere would reach the 4F's step.
+            // Keep the full stroke inside a narrow target over the T-pull.
+            if (CompactCabFittings.Fowler(car.carLivery.id) && spec.nonVrStaticInteractionArea != null)
+            {
+                var sphere = spec.nonVrStaticInteractionArea.GetComponentInChildren<SphereCollider>(true);
+                if (sphere != null)
+                {
+                    var target = sphere.gameObject.AddComponent<BoxCollider>();
+                    target.isTrigger = true;
+                    target.center = sphere.center - Vector3.forward * .020f;
+                    target.size = new Vector3(.042f, .172f, .256f);
+                    DestroyImmediate(sphere);
+                }
+            }
             var feeder = button.gameObject.AddComponent<InteractablePortFeeder>();
             feeder.portId = RealisticFirebox.AshpanControl.PortId;
             button.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
@@ -258,11 +299,11 @@ namespace RealisticFiring.Visuals
             // The plate on the loco's side above the rod, facing out: a frame
             // whose z points into the side, as a valve's wheel faces back
             // along its z.
-            if (sourceControl != null && sourceLabel != null)
+            if (!boringGuide && sourceControl != null && sourceLabel != null)
             {
                 var plate = new GameObject("label frame").transform;
                 plate.SetParent(handle, false);
-                plate.SetPositionAndRotation(frame.TransformPoint(new Vector3(wall - 0.01f, y + PlateUp, z)),
+                plate.SetPositionAndRotation(frame.TransformPoint(new Vector3(wall - 0.01f, y + (guided ? .048f : PlateUp), z)),
                     Quaternion.LookRotation(frame.right, frame.up));
                 StokerCab.PlaceLabel(sourceControl, sourceLabel, plate, holderRoot.transform,
                     holderRoot.transform.InverseTransformPoint(plate.position), "ASHPAN");
@@ -271,12 +312,12 @@ namespace RealisticFiring.Visuals
 
             return $"ashpan handle out on the left side, its pull at ({pull:F2}, {y:F2}, {z:F2}) m in the car frame" +
                    (seatedFor ? " (seated for the livery)" : found ? $", the side at x {side:F2}" : " (no side of the loco found there; guessed)") +
-                   $", its plate on the wall at x {wall:F2}";
+                   (boringGuide || guided ? ", its plate on the rod guide" : $", its plate on the wall at x {wall:F2}");
         }
 
         // Hides the handle's rod and hanger and draws the rod alone from
         // from m along it (its root's end, inside the loco, unseen) to the pull.
-        private static void DropHanger(Transform handle, float from)
+        private static void DropHanger(Transform handle, float from, bool guided)
         {
             var staticPart = handle.Find("StaticPart");
             if (staticPart == null)
@@ -294,15 +335,20 @@ namespace RealisticFiring.Visuals
             var colliders = staticPart.Find("Colliders");
             if (colliders != null)
             {
-                foreach (var box in colliders.GetComponentsInChildren<BoxCollider>(true))
-                    DestroyImmediate(box);
+                // A guided rod ends at the side frame. Discard the tender's full-length capsule too.
+                foreach (var collider in colliders.GetComponentsInChildren<Collider>(true))
+                    if (guided || collider is BoxCollider)
+                        DestroyImmediate(collider);
             }
             from = Mathf.Clamp(from, 0f, CollarFrom - 0.05f);
             var rod = new Shed.FittingMesh();
             rod.Rod(Shed.Metal.Iron, RodRadius, from, CollarFrom + 0.002f, Vector3.zero, Vector3.forward);
             rod.Rod(Shed.Metal.Iron, CollarRadius, CollarFrom, CollarTo, Vector3.zero, Vector3.forward);
             rod.Rod(Shed.Metal.Iron, BossRadius, CollarTo - 0.001f, BossTo, Vector3.zero, Vector3.forward);
-            rod.Build(staticPart, "RealisticFiring ashpan rod", layer);
+            if (guided)
+                CompactCabFittings.Draw(rod, staticPart, "RealisticFiring ashpan rod", layer);
+            else
+                rod.Build(staticPart, "RealisticFiring ashpan rod", layer);
         }
 
         // The first surface of this car in toward its middle from a point on
@@ -326,7 +372,7 @@ namespace RealisticFiring.Visuals
             var model = firebox.Model;
             var open = port.Value > 0.05f;
             return $"{RealisticFirebox.AshpanControl.Label}: {(open ? "open, ashes falling" : "hold to let the ashes out")}; " +
-                   $"ashpan {model.Ashpan:F0} kg ({model.AshpanFill:P0}{(model.AshpanFill >= 0.5f ? ", clean it" : "")}); " +
+                   $"ashpan {Readout.Mass(model.Ashpan, "F0")} ({model.AshpanFill:P0}{(model.AshpanFill >= 0.5f ? ", clean it" : "")}); " +
                    (Shed.ShedStands.CanDisposeAsh(car) ? "service area: no disposal fee" : "outside service area: environmental fee");
         }
     }

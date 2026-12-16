@@ -10,6 +10,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using TMPro;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -256,12 +257,19 @@ namespace RealisticFiring.Visuals
             const bool devPumpOverride = false;
 #endif
             var fittingKey = onSeatBox ? (toFloor ? "feedPumpTwoPersonFloor" : "feedPumpTwoPerson") : "feedPumpOnePerson";
-            if (!devPumpOverride && id == S282CabFittingsModel.Livery
-                && S282CabFittingsModel.TryGet(fittingKey, out var fitting) && fitting.Wheel != null && fitting.Gauge != null
+            S282CabFittingsModel.Fitting fitting = null;
+            if (!devPumpOverride && id == S282CabFittingsModel.Livery)
+                S282CabFittingsModel.TryGet(fittingKey, out fitting);
+            else if (!devPumpOverride && id == SantaFeBr95Fittings.Br95)
+            {
+                fittingKey = "knorr95";
+                fitting = SantaFeBr95Fittings.Get(fittingKey);
+            }
+            if (fitting?.Wheel != null && fitting.Gauge != null
                 && flow.TryGetPort(FeedwaterFit.Valve.PortId, out var pumpPort))
             {
                 frame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
-                fitting.AttachMeshes(root, frame, interior, fittingKey);
+                fitting.AttachMeshes(root, frame, id == SantaFeBr95Fittings.Br95 ? source.interiorPrefab.transform : interior, fittingKey);
 
                 var wheelSeat = new GameObject("wheel seat").transform;
                 wheelSeat.SetParent(frame, false);
@@ -282,7 +290,7 @@ namespace RealisticFiring.Visuals
 
                 var open = fit.Type == FeedHeaterType.Open;
                 var gauge = StokerGauges.BuildOne(frame, source.interiorPrefab.transform, S282ManifoldModel.V(fitting.Gauge.At),
-                    open ? "FEED PUMP\nbar" : "FEEDWATER\nbar", open ? 5f : 30f, open ? 1f : 5f, () => rig.PumpFlow.Gauge);
+                    open ? PressureDial.FeedPump : PressureDial.Feedwater, () => rig.PumpFlow.Gauge);
                 FeedPumpSounds.Attach(car, rig, fit.Type, frame);
 
                 if (onSeatBox)
@@ -453,7 +461,10 @@ namespace RealisticFiring.Visuals
         internal const string LeverGaugeRoot = "[RealisticFiring feed pump gauge]";
         private static readonly Vector3 LeverGaugeDefault = new Vector3(0f, 0.25f, 0.06f);
         private const float WallSearch = 1.5f;
-        private static readonly Dictionary<string, Vector3> LeverGaugeSeats = new Dictionary<string, Vector3>();
+        private static readonly Dictionary<string, Vector3> LeverGaugeSeats = new Dictionary<string, Vector3>
+        {
+            [SantaFeBr95Fittings.SantaFe] = new Vector3(0f, .16994f, .071f),
+        };
 
         /// <summary>
         /// Builds the pump's valve (unless the fireman's injector lever works
@@ -464,7 +475,8 @@ namespace RealisticFiring.Visuals
         /// </summary>
         public static (string Note, StokerGauges.Built Gauge) BuildInManifold(TrainCar car, SimulationFlow flow, Transform frame, Transform cabPrefab,
             Transform sourceValve, Transform sourceControl, Transform sourceLabel, Transform plateFacing, Spot? at = null,
-            string where = "beside the manifold", bool toFloor = false, Material cabMaterial = null, float? plateDepth = null)
+            string where = "beside the manifold", bool toFloor = false, Material cabMaterial = null, float? plateDepth = null,
+            S282ManifoldModel manifold = null)
         {
             if (car == null || flow == null || !InjectorRig.TryGet(car, out var rig) || rig.Pump == null
                 || !FeedwaterFit.TryGet(car.carLivery.id, out var fit) || !flow.TryGetPort(FeedwaterFit.Valve.PortId, out var port))
@@ -473,17 +485,43 @@ namespace RealisticFiring.Visuals
             if (fit.Upgrade && at == null)
                 return (null, null);
 
+            if (manifold != null && manifold.IsNorthern)
+            {
+                // The Worthington's steam line, plate tab and cold-pump gauge bracket are part of both LODs.
+                var valve = manifold.FeedValve;
+                var wheel = StokerCab.PlaceWheel(sourceValve, frame, S282ManifoldModel.V(valve.At),
+                    FeedwaterFit.Valve, port, valve.WheelScale ?? 1f, gripOnly: true);
+                wheel.GetComponent<HoverName>().Source = () => Hover(rig);
+                StokerCab.PlaceLabel(sourceControl, sourceLabel, frame, frame, S282ManifoldModel.V(valve.Label), "FEED PUMP");
+                var coldPump = StokerGauges.BuildOne(frame, cabPrefab, S282ManifoldModel.V(manifold.FeedGauge.At),
+                    PressureDial.FeedPump, GaugeReader(rig, true));
+                FeedPumpSounds.Attach(car, rig, fit.Type, frame);
+                return ($"{rig.PumpName} valve and cold-pump gauge on the backhead", coldPump);
+            }
             var spot = at ?? SpotFor(car.carLivery.id);
             var valveAt = spot.Valve;
             var gaugeAt = spot.Gauge;
-            if (spot.ValveInCar is Vector3 inCar)
+            var gaugeDepth = GaugeDepth;
+            if (fit.OnInjectorLever && spot.ValveInCar is Vector3 handwheel)
+            {
+                // The native wheel faces straight back even when the stoker manifold is tilted.
+                // Keep the gauge under the manifold root for cleanup, in the wheel's own plane.
+                var cab = CabFrame.Of(car);
+                var mount = new GameObject("feedwater gauge mount").transform;
+                mount.SetParent(frame, false);
+                mount.SetPositionAndRotation(cab.TransformPoint(handwheel), cab.rotation);
+                frame = mount;
+                gaugeDepth = 0f;
+                where = "beside the feed pump handwheel";
+            }
+            else if (spot.ValveInCar is Vector3 inCar)
             {
                 var local = frame.InverseTransformPoint(CabFrame.Of(car).TransformPoint(inCar));
                 valveAt = new Vector2(local.x, local.y);
                 gaugeAt = valveAt + spot.Gauge;
             }
             var valvePoint = new Vector3(valveAt.x, valveAt.y, WheelDepth);
-            var gaugePoint = new Vector3(gaugeAt.x, gaugeAt.y, GaugeDepth);
+            var gaugePoint = new Vector3(gaugeAt.x, gaugeAt.y, gaugeDepth);
 
             var notes = new List<string>();
             if (!fit.OnInjectorLever && sourceValve != null)
@@ -506,14 +544,24 @@ namespace RealisticFiring.Visuals
                 notes.Add("its operating valve" + (labelled ? " and plate" : ""));
             }
             var open = fit.Type == FeedHeaterType.Open;
-            var gauge = StokerGauges.BuildOne(frame, cabPrefab, gaugePoint, open ? "FEED PUMP\nbar" : "FEEDWATER\nbar",
-                open ? 5f : 30f, open ? 1f : 5f, GaugeReader(rig, open));
+            var gauge = StokerGauges.BuildOne(frame, cabPrefab, gaugePoint, open ? PressureDial.FeedPump : PressureDial.Feedwater, GaugeReader(rig, open));
             notes.Add(open ? "a cold-pump gauge" : "a delivery gauge");
+            if (manifold?.FeedBracket != null && gauge.Count > 0)
+            {
+                // Share the dial's seat and orientation, independently of the tilted stoker header.
+                var bracket = new GameObject("feedwater gauge bracket").transform;
+                bracket.SetParent(frame, false);
+                bracket.localPosition = gaugePoint;
+                StokerCab.AttachLods(bracket, cabMaterial,
+                    manifold.Mesh(manifold.FeedBracket.First(m => m.Lod == 0)),
+                    manifold.Mesh(manifold.FeedBracket.First(m => m.Lod == 1)));
+                notes.Add("bolted bracket");
+            }
             // Its gauge line, from behind the gauge into the boiler.
             notes.Add(toFloor
-                ? StokerCab.PipeToFloor(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), GaugeDepth - 0.005f, GaugeRunBack, GaugeLineRadius,
+                ? StokerCab.PipeToFloor(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), gaugePoint.z - 0.005f, GaugeRunBack, GaugeLineRadius,
                     GaugeLineFlange, "gauge line", cabMaterial)
-                : StokerCab.PipeToBackhead(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), GaugeDepth - 0.005f, GaugeLineRadius,
+                : StokerCab.PipeToBackhead(frame, car, new Vector2(gaugePoint.x, gaugePoint.y), gaugePoint.z - 0.005f, GaugeLineRadius,
                     GaugeLineFlange, "gauge line", FallbackPanelDepth, plateDepth));
             FeedPumpSounds.Attach(car, rig, fit.Type, frame);
             return ($"{rig.PumpName} feed pump: " + string.Join(", ", notes) + " " + where, gauge);
@@ -558,6 +606,26 @@ namespace RealisticFiring.Visuals
         {
             if (!DV.Globals.G.Types.TryGetLivery(StokerCab.SourceLivery, out var livery) || livery.interiorPrefab == null)
                 return null;
+            // A collider on the 2901 sits outside the planking. Seat the whole bracket on
+            // the measured inner face and keep the original free placement for bench moves.
+            if (car.carLivery.id == SantaFeBr95Fittings.SantaFe
+#if !PUBLIC_RELEASE
+                && !DevLeverGaugeSeats.ContainsKey(car.carLivery.id)
+#endif
+                && SantaFeBr95Fittings.Get("worthington2901") is S282CabFittingsModel.Fitting stand && stand.Gauge != null)
+            {
+                var assembly = new GameObject(LeverGaugeRoot);
+                assembly.SetActive(false);
+                assembly.transform.SetParent(interior, false);
+                var donor = livery.interiorPrefab.transform;
+                var bracket = SantaFeBr95Fittings.Mount(car, assembly.transform, "worthington2901", stand, donor);
+                var cold = StokerGauges.BuildOne(bracket, donor, S282ManifoldModel.V(stand.Gauge.At),
+                    PressureDial.FeedPump, GaugeReader(rig, true));
+                FeedPumpSounds.Attach(car, rig, fit.Type, bracket);
+                assembly.SetActive(true);
+                cold.WriteScales();
+                return "its cold-pump gauge on the fireman's wall bracket";
+            }
             var seated = LeverGaugeSeated(car.carLivery.id);
             var spot = LeverGaugeSeatFor(car.carLivery.id);
             var up = car.transform.up;
@@ -575,7 +643,7 @@ namespace RealisticFiring.Visuals
             frame.SetPositionAndRotation(onWall ? wall : at, Quaternion.LookRotation(onWall ? -normal : car.transform.forward, up));
             var open = fit.Type == FeedHeaterType.Open;
             var gauge = StokerGauges.BuildOne(frame, livery.interiorPrefab.transform, Vector3.zero,
-                open ? "FEED PUMP\nbar" : "FEEDWATER\nbar", open ? 5f : 30f, open ? 1f : 5f, GaugeReader(rig, open));
+                open ? PressureDial.FeedPump : PressureDial.Feedwater, GaugeReader(rig, open));
             var dial = frame.childCount > 0 ? frame.GetChild(frame.childCount - 1) : null;
             if (dial != null && onWall)
             {
@@ -693,7 +761,7 @@ namespace RealisticFiring.Visuals
             return string.Join("/", names);
         }
 
- internal static string Hover(InjectorRig rig) => $"{FeedwaterFit.Valve.Label}: {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)}";
+ internal static string Hover(InjectorRig rig) => $"{FeedwaterFit.Valve.Label}: {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)} · {Readout.Pressure(rig.PumpFlow.Gauge)}";
 
         /// <summary>The same for the status log, with its make.</summary>
         internal static string Status(InjectorRig rig) => $"{FeedwaterFit.Valve.Label} ({rig.PumpName}): {rig.PumpValve:P0} open, {Describe(rig.PumpFlow)}";
@@ -704,11 +772,11 @@ namespace RealisticFiring.Visuals
             switch (flow.State)
             {
                 case FeedPumpState.Off:
-                    return $"shut; heater {flow.HeaterTemperature:F0} °C";
+                    return $"shut; heater {Readout.Temperature(flow.HeaterTemperature)}";
                 case FeedPumpState.Feeding:
-                    return $"feeding {flow.WaterIn:F1} kg/s at {flow.FeedTemperature:F0} °C";
+                    return $"feeding {Readout.Mass(flow.WaterIn)}/s at {Readout.Temperature(flow.FeedTemperature)}";
                 case FeedPumpState.Choked:
-                    return $"drifting: choked to half, {flow.WaterIn:F1} kg/s at {flow.FeedTemperature:F0} °C";
+                    return $"drifting: choked to half, {Readout.Mass(flow.WaterIn)}/s at {Readout.Temperature(flow.FeedTemperature)}";
                 case FeedPumpState.Racing:
                     return "RACING: the heater's water is flashing (ease it before hooking up or shutting off)";
                 case FeedPumpState.LostSuction:

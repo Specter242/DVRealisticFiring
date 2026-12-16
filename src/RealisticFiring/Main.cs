@@ -36,9 +36,10 @@ namespace RealisticFiring
             if (next.RetrofitS282Stoker && !session.RetrofitS282Stoker) added.Add("stoker");
             if (next.S282FeedPump && !session.S282FeedPump) added.Add("feed pump");
             if (next.S282Booster && !session.S282Booster) added.Add("booster");
-            if (next.S282OilBurner && !session.S282OilBurner) added.Add("oil burner");
+            if (next.S282OilBurner && !session.S282OilBurner) added.Add("S282 oil burner");
+            if (next.S060OilBurner && !session.S060OilBurner) added.Add("S060 oil burner");
             session = next;
-            Mod?.Logger.Log($"The S282 {string.Join(", ", added)} no longer never fitted: S282s are built with it from now on, without a restart");
+            Mod?.Logger.Log($"Newly available when engines are built: {string.Join(", ", added)}");
         }
 
         /// <summary>This player's own session settings (ignoring any active multiplayer host override).</summary>

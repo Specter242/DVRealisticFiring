@@ -290,10 +290,9 @@ namespace RealisticStackEffects
                 Mathf.Lerp(white.B, parcel.SmokeColor.b, tint), PlumeRise.OpacityOf(whole, 0f));
         }
 
-        // Every particle starts at the emitter, at a random point across its
-        // radius, placed here in the system's simulation space rather than
-        // through Unity's shape module.
-        private static void Emit(ParticleSystem system, float speed, float size, Color color, Vector3 carVelocity,
+        // Sample the emitter disk here so each particle can start at its
+        // own depth in the system's simulation space.
+        private void Emit(ParticleSystem system, float speed, float size, Color color, Vector3 carVelocity,
             float spread, float slowest, float fastest, float lifetime = 0f, PlumeAloft plume = null, float smokeShare = 0f,
             Color smokeColor = default, SteamCloud cloud = null, uint seed = 0, float late = 0f, float maxDisk = float.PositiveInfinity, float surge = 1f, float radial = PlumeAloft.NoShearBand,
             float streamKeep = 1f)
@@ -304,6 +303,22 @@ namespace RealisticStackEffects
             var start = Emitter(system) + transform.right * disk.x + transform.forward * disk.y;
             var jitter = Random.insideUnitSphere * spread;
             var launch = (up + jitter).normalized * (speed * Random.Range(slowest, fastest));
+            // Keep the maker's emitter as the geometry reference. Only the
+            // mixed exhaust starts deeper, so the mouth, vents, shimmer and
+            // cinders stay put. Drift confines everything below the same lip.
+            if (system == smoke)
+            {
+                var axialSpeed = Vector3.Dot(launch, up);
+                var recess = Smokebox.Recess(stackLip, boreRadius, axialSpeed);
+                if (recess > 0f)
+                {
+                    start -= up * recess;
+                    // Aim through the throat even when the first frame takes
+                    // the particle all the way through the chimney.
+                    launch = up * axialSpeed;
+                    lifetime = (lifetime > 0f ? lifetime : DrawLifetime(system)) + recess / axialSpeed;
+                }
+            }
             // A system in the stack's own space already moves with it.
             var local = system.main.simulationSpace == ParticleSystemSimulationSpace.Local;
             var lead = local ? Vector3.zero : carVelocity * Time.deltaTime;

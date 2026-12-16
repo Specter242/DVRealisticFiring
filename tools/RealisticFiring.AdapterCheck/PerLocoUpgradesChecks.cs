@@ -52,6 +52,15 @@ namespace RealisticFiring.AdapterCheck
                 CheckFittingsPacket(check);
                 CheckFittingsBeforeSpawn(check);
                 CheckSecondAirPumpFromHost(check);
+                Multiplayer.Integration.OnFittings(Word(true, UpgradeMask.None,
+                    new HostLocomotive(new Guid(OilGuid), UpgradeMask.S060OilBurner, true),
+                    new HostLocomotive(new Guid(CoalGuid), UpgradeMask.S060OilBurner, false)));
+                var tank = Spawn(OilGuid, livery: "LocoS060");
+                var due = Spawn(CoalGuid, livery: "LocoS060");
+                check(tank.Oil && OilBurnerFit.IsOilBurner(tank.Car) && !FireboxRegistry.IsSupported(tank.Car)
+                      && !due.Oil && StockOilConversion.Pending(due.Car) && FireboxRegistry.IsSupported(due.Car),
+                    "guest S060 builds the host's oil or still-coal graph before its GUID is assigned, including pending conversion");
+                Fittings.ClearHost();
                 CheckUnlistedFleetWideFittings(check);
                 CheckLeftOverWord(check);
                 CheckSpawnedCarGuid(multiplayer, check);
@@ -131,13 +140,13 @@ namespace RealisticFiring.AdapterCheck
         }
 
         // An S282 as the Multiplayer mod builds it: the sim first (IsOil), then its GUID.
-        internal static (TrainCar Car, bool Oil) Spawn(string guid, bool guest = true)
+        internal static (TrainCar Car, bool Oil) Spawn(string guid, bool guest = true, string livery = "LocoS282A")
         {
             var wasClient = Net.ClientCheck;
             Net.ClientCheck = () => guest;
             try
             {
-                return SpawnHere(guid);
+                return SpawnHere(guid, livery);
             }
             finally
             {
@@ -145,12 +154,12 @@ namespace RealisticFiring.AdapterCheck
             }
         }
 
-        private static (TrainCar Car, bool Oil) SpawnHere(string guid)
+        private static (TrainCar Car, bool Oil) SpawnHere(string guid, string livery = "LocoS282A")
         {
-            var car = MakeCar("LocoS282A", null, null);
-            var scope = S282OilConversion.Spawning(guid);
-            var oil = S282OilConversion.IsOil(car);
-            S282OilConversion.Spawned(scope);
+            var car = MakeCar(livery, null, null);
+            var scope = StockOilConversion.Spawning(guid);
+            var oil = StockOilConversion.IsOil(car);
+            StockOilConversion.Spawned(scope);
             var logic = (Car)FormatterServices.GetUninitializedObject(typeof(Car));
             AccessTools.Field(typeof(Car), "carGuid").SetValue(logic, guid);
             AccessTools.Field(typeof(Car), "ID").SetValue(logic, "L-097");
@@ -175,19 +184,19 @@ namespace RealisticFiring.AdapterCheck
             check(unheard && byGuid && !coalOil && oilOil
                   && Fittings.HasStoker(coal) && !Fittings.HasOilBurner(coal) && Fittings.EffectiveMask(coal) == UpgradeMask.S282Stoker
                   && Fittings.HasOilBurner(oil) && !Fittings.HasStoker(oil)
-                  && !S282OilConversion.Pending(coal) && !S282OilConversion.Pending(oil),
+                  && !StockOilConversion.Pending(coal) && !StockOilConversion.Pending(oil),
                 "the host's word heard before an S282 spawns builds it for coal or oil as the host's and fits it as the host's, whatever the guest's own rule");
 
             // A conversion due on the host waits out the session: the guest builds what the host runs, in either scope.
             Multiplayer.Integration.OnFittings(Word(true, UpgradeMask.None, new HostLocomotive(new Guid(CoalGuid), UpgradeMask.S282OilBurner, false)));
             var (due, dueOil) = Spawn(CoalGuid);
-            var duePending = S282OilConversion.Pending(due);
+            var duePending = StockOilConversion.Pending(due);
             Multiplayer.Integration.OnFittings(Word(false, UpgradeMask.S282OilBurner, new HostLocomotive(new Guid(CoalGuid), UpgradeMask.S282OilBurner, false)));
             var fleetDue = Spawn(CoalGuid);
             var fleetNew = Spawn("11112222-3333-4444-8555-666677778888");
             Multiplayer.Integration.OnFittings(Word(false, UpgradeMask.None, new HostLocomotive(new Guid(OilGuid), UpgradeMask.None, true)));
             var backToCoal = Spawn(OilGuid);
-            check(!dueOil && duePending && !fleetDue.Oil && S282OilConversion.ConvertedNow(due) == false && fleetNew.Oil && backToCoal.Oil,
+            check(!dueOil && duePending && !fleetDue.Oil && StockOilConversion.ConvertedNow(due) == false && fleetNew.Oil && backToCoal.Oil,
                 "an S282 due for conversion on the host is built on the guest as the host still runs it; one the host hasn't named takes the fleet's");
 
             // Named by a network ID alone before it spawns, and by a snapshot since.
@@ -260,11 +269,13 @@ namespace RealisticFiring.AdapterCheck
                 var listed = MakeCar("LocoS282A", "L-054", "aaaa0000-0000-4000-8000-000000000054");
                 var rebuilt = MakeCar("LocoS282A", "L-054", "aaaa0000-0000-4000-8000-000000000054");
                 const string unbuilt = "aaaa0000-0000-4000-8000-000000000071";
-                // As SessionRules.HeardFittings: the ten flags, then the two from the listed engines' common mask.
+                // As SessionRules.HeardFittings: the ten flags, then the three from the listed engines' common mask.
                 foreach (var spec in Fittings.All)
                     Fittings.SetHostOverride(spec.Id, spec.Id == UpgradeId.S282Stoker);
                 Fittings.SetHostOverride(UpgradeId.S282TwoPersonCab, true);
                 Fittings.SetHostOverride(UpgradeId.S282SecondAirPump, true);
+                Fittings.SetHostOverride(UpgradeId.S060OilBurner, true);
+                Fittings.SetHostOverride(UpgradeId.Speedometer, true);
                 Fittings.HostPerLocomotive = false;
                 Fittings.ApplyHostPerCar(new[] { (listed, UpgradeMask.S282Stoker | Fittings.FromHostPerLocomotiveOnly) }, 1, replaceAll: true);
                 var fitted = Fittings.HasS282SecondAirPump(listed) && Fittings.HasS282SecondAirPump(rebuilt) && Fittings.HasTwoPersonCab(rebuilt)
@@ -274,11 +285,13 @@ namespace RealisticFiring.AdapterCheck
                 Main.Settings.S282SecondAirPump = UpgradeRule.AlwaysFitted;
                 Fittings.SetHostOverride(UpgradeId.S282TwoPersonCab, false);
                 Fittings.SetHostOverride(UpgradeId.S282SecondAirPump, false);
+                Fittings.SetHostOverride(UpgradeId.S060OilBurner, false);
+                Fittings.SetHostOverride(UpgradeId.Speedometer, false);
                 Fittings.ApplyHostPerCar(new[] { (listed, UpgradeMask.S282Stoker) }, 2, replaceAll: true);
-                var bare = !Fittings.HasS282SecondAirPump(listed) && !Fittings.HasS282SecondAirPump(rebuilt) && !Fittings.HasTwoPersonCab(rebuilt)
+                var bare = !Fittings.HasSpeedometer(rebuilt) && !Fittings.HasS282SecondAirPump(listed) && !Fittings.HasS282SecondAirPump(rebuilt) && !Fittings.HasTwoPersonCab(rebuilt)
                            && !Fittings.HasForGuid(UpgradeMask.S282SecondAirPump, unbuilt);
                 check(fitted && bare,
-                    "fleet-wide under DvMp, an engine the host's list doesn't name (rebuilt, or not built yet) has the fleet's two-person cab and second air pump (#236)");
+                    "fleet-wide under DvMp, an engine the host's list doesn't name (rebuilt, or not built yet) has the fleet's two-person cab, speedometer and second air pump (#236)");
             }
             finally
             {
@@ -331,7 +344,7 @@ namespace RealisticFiring.AdapterCheck
 
         private static bool InsteadOfSpawning()
         {
-            guidInSpawn = (string)AccessTools.Field(typeof(S282OilConversion), "spawningGuid").GetValue(null);
+            guidInSpawn = (string)AccessTools.Field(typeof(StockOilConversion), "spawningGuid").GetValue(null);
             if (guidInSpawn == OilGuid)
                 throw new InvalidOperationException("a spawn that fails");
             return false;
@@ -352,7 +365,7 @@ namespace RealisticFiring.AdapterCheck
                 {
                     AccessTools.Field(part.GetType(), "CarGuid").SetValue(part, guid);
                     target.Invoke(null, new[] { part, true });
-                    return AccessTools.Field(typeof(S282OilConversion), "spawningGuid").GetValue(null);
+                    return AccessTools.Field(typeof(StockOilConversion), "spawningGuid").GetValue(null);
                 }
                 var after = Spawned(CoalGuid);
                 var during = guidInSpawn;
@@ -365,7 +378,7 @@ namespace RealisticFiring.AdapterCheck
                 {
                     threw = true;
                 }
-                var cleared = AccessTools.Field(typeof(S282OilConversion), "spawningGuid").GetValue(null) == null;
+                var cleared = AccessTools.Field(typeof(StockOilConversion), "spawningGuid").GetValue(null) == null;
                 // Instantiated (its sim built) before the GUID is on it: why the GUID is taken ahead.
                 var calls = PatchProcessor.GetOriginalInstructions(target).Select(i => (i.operand as MethodInfo)?.Name).ToList();
                 var instantiates = calls.IndexOf("GetFromPool");
@@ -381,7 +394,7 @@ namespace RealisticFiring.AdapterCheck
             }
         }
 
-        private static readonly FieldInfo SpawningGuid = AccessTools.Field(typeof(S282OilConversion), "spawningGuid");
+        private static readonly FieldInfo SpawningGuid = AccessTools.Field(typeof(StockOilConversion), "spawningGuid");
 
         private static string SpawningNow => (string)SpawningGuid.GetValue(null);
 
@@ -414,7 +427,7 @@ namespace RealisticFiring.AdapterCheck
                 var nearest = AccessTools.Method(typeof(CarSpawner), nameof(CarSpawner.SpawnLoadedCarAtNearestAvailableSpace));
                 var unique = AccessTools.Method(typeof(CarSpawner), "BaseSpawn");
                 foreach (var name in new[] { "SpawningLoaded", "SpawningNearest", "SpawningUnique" })
-                    harmony.CreateClassProcessor(AccessTools.Inner(typeof(S282OilConversion), name)).Patch();
+                    harmony.CreateClassProcessor(AccessTools.Inner(typeof(StockOilConversion), name)).Patch();
                 var guest = Multiplayer.SpawnedCarGuid.Target();
                 Multiplayer.SpawnedCarGuid.Install(owner, warnings.Add);
                 foreach (var target in new[] { loaded, nearest, unique, guest })
@@ -1564,7 +1577,7 @@ namespace RealisticFiring.AdapterCheck
                 var has = AccessTools.Method(typeof(UpgradesScreen), "Has");
                 var a = (string)has.Invoke(null, new object[] { new OwnedLocomotive("guid-loco-a", "S282-042", "LocoS282A"), s282 });
                 var b = (string)has.Invoke(null, new object[] { new OwnedLocomotive("guid-loco-b", "S060-012", "LocoS060"), s060 });
-                check(a == "3/12 fitted" && b == "1/6 fitted",
+                check(a == "3/13 fitted" && b == "1/8 fitted",
                     $"the owned list shows each engine's upgrades fitted of those it can take (S282 {a}, S060 {b})");
             }
             finally
@@ -1644,6 +1657,20 @@ namespace RealisticFiring.AdapterCheck
                 Fittings.ClearHost();
                 Fittings.InCareerOverride = true;
                 Main.Settings = new Settings { UpgradeScope = UpgradeScope.PerLocomotive, S282OilBurner = UpgradeRule.BuyInCareer };
+                var tank = MakeCar("LocoS060", "L-060", "tank");
+                Fittings.LoadLocalForTests(UpgradeMask.None);
+                var buy = UpgradesScreen.TankBurner.CanBuyFor(tank) && !StockOilConversion.IsOil(tank);
+                Fittings.LoadLocalForTests(UpgradeMask.None, new[] { new KeyValuePair<string, UpgradeMask>("tank", UpgradeMask.S060OilBurner) });
+                var fresh = MakeCar("LocoS060", "L-060", "tank");
+                var pending = StockOilConversion.Pending(tank) && !StockOilConversion.Pending(fresh)
+                    && StockOilConversion.IsOil(fresh) && UpgradesScreen.TankCoal.ShownFor(fresh)
+                    && Visuals.S282OilTender.IsConverted(fresh) && !Visuals.S282OilTender.IsConverted(tank)
+                    && OilBurnerFit.IsOilBurner(fresh) && !OilBurnerFit.IsOilBurner(tank)
+                    && UpgradesScreen.Arch.NotFor(fresh) != null && !FireboxRegistry.IsSupported(fresh);
+                Fittings.LoadLocalForTests(UpgradeMask.None);
+                check(buy && pending && StockOilConversion.FuelCarrier(fresh) == fresh && StockOilConversion.Pending(fresh) && !StockOilConversion.ConvertedNow(fresh)
+                      && !StockOilConversion.IsOil(MakeCar("LocoS060", "L-060", "tank")),
+                    "the S060 upgrade and return to coal change the next build only, withholding coal fittings while oil-fired");
                 var oilCar = MakeCar("LocoS282A", "L-071", "guid-oil-page");
                 var coalCar = MakeCar("LocoS282A", "L-072", "guid-coal-page");
                 Fittings.LoadLocalForTests(UpgradeMask.None, new[]
@@ -1654,7 +1681,7 @@ namespace RealisticFiring.AdapterCheck
                 var offered = row.ShownFor(oilCar) && row.CanBuyFor(oilCar) && row.ValueFor(oilCar) == "$10,000"
                               && row.Price == 10_000 && !row.IsFittedFor(oilCar) && !row.IsBoughtFor(oilCar)
                               && !row.ShownFor(coalCar) && !row.ShownFor(null) && !row.CanBuyFor(null)
-                              && UpgradesScreen.All.Count(u => u.Reverts) == 2
+                              && UpgradesScreen.All.Count(u => u.Reverts) == 3
                               && Array.IndexOf(UpgradesScreen.All, row) == Array.IndexOf(UpgradesScreen.All, UpgradesScreen.OilBurner) + 1
                               && UpgradesScreen.Stoker.NotFor(oilCar) != null && !UpgradesScreen.OilBurner.CanBuyFor(oilCar);
                 Main.Settings.S282OilBurner = UpgradeRule.AlwaysFitted;
@@ -1675,7 +1702,7 @@ namespace RealisticFiring.AdapterCheck
                     new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282Stoker),
                 });
                 var after = !row.ShownFor(oilCar) && UpgradesScreen.OilBurner.CanBuyFor(oilCar) && UpgradesScreen.OilBurner.Price == 35_000
-                            && !S282OilConversion.ConvertedNow(oilCar) && Fittings.HasStoker(oilCar);
+                            && !StockOilConversion.ConvertedNow(oilCar) && Fittings.HasStoker(oilCar);
 
                 // Oil bought for every S282 can't be taken back by one.
                 Fittings.LoadLocalForTests(UpgradeMask.S282OilBurner, new[]
@@ -1706,10 +1733,10 @@ namespace RealisticFiring.AdapterCheck
                     new KeyValuePair<string, UpgradeMask>("guid-oil-page", UpgradeMask.S282OilBurner),
                 });
                 var fleetAfter = !row.ShownFor(null) && UpgradesScreen.OilBurner.CanBuyFor(null) && UpgradesScreen.Stoker.NotFor(null) == null
-                                 && UpgradesScreen.Stoker.CanBuyFor(null) && !Fittings.OilBurner && !S282OilConversion.ConvertedNow(oilCar)
+                                 && UpgradesScreen.Stoker.CanBuyFor(null) && !Fittings.OilBurner && !StockOilConversion.ConvertedNow(oilCar)
                                  && row.StandingFor(null, null).Contains("no oil burner bought");
                 Main.Settings.UpgradeScope = UpgradeScope.PerLocomotive;
-                var ownAgain = row.ShownFor(oilCar) && S282OilConversion.ConvertedNow(oilCar);
+                var ownAgain = row.ShownFor(oilCar) && StockOilConversion.ConvertedNow(oilCar);
                 check(fleetOffered && fleetAlways && fleetAfter && ownAgain,
                     "fleet-wide, Back to coal is on the fleet's list at $10,000 for oil bought for every S282 (not under Always fitted); " +
                     "taken back, the S282s are coal, the stoker and the oil burner are for sale again, and an engine's own purchase per locomotive stays for that scope");
@@ -1724,7 +1751,7 @@ namespace RealisticFiring.AdapterCheck
 
         private static void CheckClientMirrorFittingsSection(Action<bool, string> check)
         {
-            var sent = UpgradeMask.BrickArch | UpgradeMask.OverFireJets | UpgradeMask.DriftingValve;
+            var sent = UpgradeMask.BrickArch | UpgradeMask.OverFireJets | UpgradeMask.DriftingValve | UpgradeMask.S060OilBurner;
             var data = ClientMirror.Capture(null, null, null, null, null, null, null, carFittings: sent, fittingsVersion: 1234);
             UpgradeMask? gotMask = null;
             ushort gotVersion = 0;

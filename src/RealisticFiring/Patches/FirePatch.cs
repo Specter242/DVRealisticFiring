@@ -54,6 +54,7 @@ namespace RealisticFiring.Patches
                     return lighting != null ? $"firebox {lighting}" : null;
                 });
             }
+            SetupGuard.Run(car, "cab speedometer", () => SpeedometerCab.Attach(car, interior));
             SetupGuard.Logged(car, "stoker's cab controls", () => StokerCab.Attach(car, interior));
             SetupGuard.Run(car, "S282 interaction areas", () => S282InteractionAreas.Attach(car, interior));
             SetupGuard.Logged(car, "feed pump on the backhead", () => FeedPumpCab.AttachOnBackhead(car, interior));

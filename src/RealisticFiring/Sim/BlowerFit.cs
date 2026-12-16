@@ -225,6 +225,19 @@ namespace RealisticFiring.Sim
                 : 0f;
 
         /// <summary>
+        /// The steam the engine's booster sends into its blast pipe now, kg/s
+        /// (<see cref="Booster.StackSteam"/>): with the cylinders' exhaust, it
+        /// draws the fire (#351).
+        /// </summary>
+        public static float BoosterSteam(SteamExhaust exhaust)
+        {
+            var car = exhaust != null ? SimCars.Of(exhaust) : null;
+            return car != null && RealisticBooster.TryGet(car, out var booster) && booster.Fitted
+                ? Booster.StackSteam(booster.Flow, booster.Model.Spec)
+                : 0f;
+        }
+
+        /// <summary>
         /// The steam the engine's over-fire jets take from the boiler now, kg/s:
         /// from the turret like the blower's, so drawn with it.
         /// </summary>

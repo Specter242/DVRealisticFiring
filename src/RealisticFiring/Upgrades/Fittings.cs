@@ -24,6 +24,8 @@ namespace RealisticFiring.Upgrades
         S282OilBurner,
         S282TwoPersonCab,
         S282SecondAirPump,
+        S060OilBurner,
+        Speedometer,
     }
 
     /// <summary>Table entry describing one upgrade's save key, mask, settings rule, host override accessors, and optional prerequisite.</summary>
@@ -114,6 +116,7 @@ namespace RealisticFiring.Upgrades
 
         /// <summary>The host's word on the S282's conversion to oil, as <see cref="FromHost"/>.</summary>
         public static bool? OilBurnerFromHost;
+        public static bool? S060OilBurnerFromHost;
 
         /// <summary>
         /// Not in the fleet-wide packet, which has no field for it (an older guest reads that packet by its
@@ -129,12 +132,13 @@ namespace RealisticFiring.Upgrades
         /// from what every engine the host listed has (#236).
         /// </summary>
         public static bool? SecondAirPumpFromHost;
+        public static bool? SpeedometerFromHost;
 
         /// <summary>
         /// Upgrades the host's fleet-wide flags don't carry; a guest reads them from the host's per-locomotive
         /// masks, which the host sends in either scope (<c>HostLocomotive</c>, by GUID).
         /// </summary>
-        internal const UpgradeMask FromHostPerLocomotiveOnly = UpgradeMask.S282TwoPersonCab | UpgradeMask.S282SecondAirPump;
+        internal const UpgradeMask FromHostPerLocomotiveOnly = UpgradeMask.S282TwoPersonCab | UpgradeMask.S282SecondAirPump | UpgradeMask.S060OilBurner | UpgradeMask.Speedometer;
 
         /// <summary>Whether the host is running in per-locomotive mode, on a Multiplayer client; null otherwise.</summary>
         public static bool? HostPerLocomotive;
@@ -154,6 +158,8 @@ namespace RealisticFiring.Upgrades
             new UpgradeSpec(UpgradeId.S282OilBurner, UpgradeMask.S282OilBurner, UpgradeKeys.S282OilBurner, s => s.S282OilBurner, () => OilBurnerFromHost, v => OilBurnerFromHost = v),
             new UpgradeSpec(UpgradeId.S282TwoPersonCab, UpgradeMask.S282TwoPersonCab, UpgradeKeys.S282TwoPersonCab, s => s.S282TwoPersonCab, () => TwoPersonCabFromHost, v => TwoPersonCabFromHost = v),
             new UpgradeSpec(UpgradeId.S282SecondAirPump, UpgradeMask.S282SecondAirPump, UpgradeKeys.S282SecondAirPump, s => s.S282SecondAirPump, () => SecondAirPumpFromHost, v => SecondAirPumpFromHost = v),
+            new UpgradeSpec(UpgradeId.S060OilBurner, UpgradeMask.S060OilBurner, UpgradeKeys.S060OilBurner, s => s.S060OilBurner, () => S060OilBurnerFromHost, v => S060OilBurnerFromHost = v),
+            new UpgradeSpec(UpgradeId.Speedometer, UpgradeMask.Speedometer, UpgradeKeys.Speedometer, s => s.Speedometer, () => SpeedometerFromHost, v => SpeedometerFromHost = v),
         };
 
         /// <summary>All registered upgrades, in <see cref="UpgradeId"/> order.</summary>
@@ -293,9 +299,10 @@ namespace RealisticFiring.Upgrades
         public static bool HasBooster(TrainCar car) => Has(UpgradeMask.S282Booster, car);
         public static bool HasSnifting(TrainCar car) => Has(UpgradeMask.SniftingValves, car);
         public static bool HasDriftingValve(TrainCar car) => Has(UpgradeMask.DriftingValve, car);
+        public static bool HasSpeedometer(TrainCar car) => Has(UpgradeMask.Speedometer, car);
         public static bool HasByPass(TrainCar car) => Has(UpgradeMask.ByPassValves, car);
         public static bool HasAutoFireDoor(TrainCar car) => Has(UpgradeMask.AutomaticFireDoor, car);
-        public static bool HasOilBurner(TrainCar car) => Has(UpgradeMask.S282OilBurner, car);
+        public static bool HasOilBurner(TrainCar car) => Has(Sim.StockOilConversion.Flag(car?.carLivery?.id), car);
         public static bool HasTwoPersonCab(TrainCar car) => Has(UpgradeMask.S282TwoPersonCab, car);
         public static bool HasS282SecondAirPump(TrainCar car) => Has(UpgradeMask.S282SecondAirPump, car);
 
@@ -579,7 +586,9 @@ namespace RealisticFiring.Upgrades
                 ToRule(s.S282Booster),
                 ToRule(s.S282OilBurner),
                 ToRule(s.S282TwoPersonCab),
-                ToRule(s.S282SecondAirPump));
+                ToRule(s.S282SecondAirPump),
+                ToRule(s.S060OilBurner),
+                ToRule(s.Speedometer));
         }
 
         private static FittingRule ToRule(UpgradeRule rule)

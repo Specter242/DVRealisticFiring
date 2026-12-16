@@ -15,7 +15,7 @@ namespace RealisticFiring.Sim
         }
 
         /// <summary>
-        /// The stock lever: the steam valve and feed together, or with
+        /// The stock lever: combined, steam only on a fixed lifter, or with
         /// <see cref="Added"/>, the water valve (or the steam valve where
         /// <see cref="OwnLeverIsSteam"/>).
         /// </summary>
@@ -24,11 +24,14 @@ namespace RealisticFiring.Sim
         /// <summary>The valve the mod adds (<see cref="InjectorValves"/>); null for the one lever.</summary>
         public Port Added { get; internal set; }
 
-        /// <summary>Whether the stock lever is the steam valve and <see cref="Added"/> the water regulator (the LMS 8F).</summary>
+        /// <summary>Whether the stock lever is the steam valve with a fixed or separately regulated water supply.</summary>
         public bool OwnLeverIsSteam { get; internal set; }
 
-        /// <summary>The steam valve, where the injector has two; null for the one lever.</summary>
-        public Port SteamValve => Added == null ? null : OwnLeverIsSteam ? Control : Added;
+        /// <summary>A notched steam valve with a fixed water passage and no water control.</summary>
+        public bool FixedWater => OwnLeverIsSteam && Added == null;
+
+        /// <summary>The notched steam valve, or null for a continuously variable combined lever.</summary>
+        public Port SteamValve => OwnLeverIsSteam ? Control : Added;
 
         /// <summary>The water valve, where the injector has two; null for the one lever.</summary>
         public Port WaterValve => Added == null ? null : OwnLeverIsSteam ? Added : Control;
@@ -47,10 +50,18 @@ namespace RealisticFiring.Sim
 
         /// <summary>
         /// The water the injector's own valve lets through, as far as the
-        /// tender's valve lets water to it; null for the one lever.
+        /// tender's valve lets water to it, or null for a combined lever.
         /// </summary>
-        public float? WaterInput => WaterValve == null ? (float?)null
-            : TenderValve == null ? WaterValve.Value : System.Math.Min(WaterValve.Value, TenderValve.Value);
+        public float? WaterInput
+        {
+            get
+            {
+                var opening = FixedWater ? 1f : WaterValve?.Value;
+                return opening.HasValue && TenderValve != null
+                    ? System.Math.Min(opening.Value, TenderValve.Value) : opening;
+            }
+        }
+
         public Injector Injector { get; }
         public string Name { get; }
         private readonly Port workingReadout;

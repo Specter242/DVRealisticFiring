@@ -17,7 +17,17 @@ namespace RealisticFiring
     /// </summary>
     public class Settings : UnityModManager.ModSettings, IDrawable
     {
+#if PUBLIC_RELEASE
         [Header("Display")]
+#else
+        [Header("Display")]
+        [Draw("Units", DrawType.ToggleGroup, Tooltip = UnitsHelp)]
+        public Core.UnitMode Units = Core.UnitMode.Auto;
+
+        internal const string UnitsHelp = "Auto uses metric unless the map runs in imperial units.\n" +
+            "Choose Metric or Imperial to override it for RF gauges and readouts.";
+
+#endif
         [Draw("Detailed firebox", Tooltip =
             "Coal heaps, flames, smoke, and firelight inside the firebox. Turn off to use the\n" +
             "stock visuals. Applies immediately.")]
@@ -336,7 +346,7 @@ namespace RealisticFiring
         // The stock S282's mechanical stoker, the same way. Never fitted
         // leaves it out of engines built while it is; switched on mid-game,
         // each S282 fitted with it is rebuilt where it stands
-        // (Main.FollowS282Retrofits, Upgrades.S282LiveConversion).
+        // (Main.FollowS282Retrofits, Upgrades.StockLiveConversion).
         [Draw("S282 stoker", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A mechanical stoker for the S282, worked from the cab, that feeds the fire from\n" +
             "the tender. Buy it in a career at a career manager's Upgrades screen. Fitted, it\n" +
@@ -373,6 +383,12 @@ namespace RealisticFiring
             "next loads).")]
         public Upgrades.UpgradeRule S282OilBurner = Upgrades.UpgradeRule.BuyInCareer;
 
+        [Draw("S060 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Convert the S060's rear bunker to an oil tank. Buy the conversion in\n" +
+            "Upgrades. In sandbox, Always fitted converts every S060. Leave the engine\n" +
+            "standing empty for the change, or reload in multiplayer.")]
+        public Upgrades.UpgradeRule S060OilBurner = Upgrades.UpgradeRule.BuyInCareer;
+
         [Draw("S282 two-person cab", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "The S282's cab laid out for a fireman and an engineer: the stoker's manifold,\n" +
             "gauges and reverse lever on the fireman's side, the boiler pressure gauge in\n" +
@@ -387,6 +403,11 @@ namespace RealisticFiring
             "steam. Buy it in a career at a career manager's Upgrades screen; sandbox has\n" +
             "it unless set to Never fitted. It comes and goes at once.")]
         public Upgrades.UpgradeRule S282SecondAirPump = Upgrades.UpgradeRule.BuyInCareer;
+
+        [Draw("Speedometer", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "The stock S282 and S060 cab gauge. Buy it at a career manager's Upgrades\n" +
+            "screen. Sandbox includes it. The HUD and portable gauges are unchanged.")]
+        public Upgrades.UpgradeRule Speedometer = Upgrades.UpgradeRule.BuyInCareer;
 
         [Header("Sound")]
         [Draw("Realistic chuffs", Tooltip =

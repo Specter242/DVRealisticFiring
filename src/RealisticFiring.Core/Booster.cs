@@ -205,6 +205,17 @@ namespace RealisticFiring.Core
         private float primingTimer;
         private float crankRpm;
 
+ public static float StackSteam(BoosterFlow flow, BoosterSpec spec)
+        {
+            var steam = float.IsNaN(flow.SteamUsed) ? 0f : Math.Max(0f, flow.SteamUsed);
+            var cocks = flow.CocksOpen && flow.InletPressure > 0f && spec != null ? spec.CockBlow : 0f;
+            return Math.Max(0f, steam - cocks);
+        }
+
+        /// <summary>The steam its open cylinder cocks blow at the trailing truck now, kg/s; none up the stack.</summary>
+        public static float CockSteam(BoosterFlow flow, BoosterSpec spec) =>
+            (float.IsNaN(flow.SteamUsed) ? 0f : Math.Max(0f, flow.SteamUsed)) - StackSteam(flow, spec);
+
         public Booster(BoosterSpec spec)
         {
             this.spec = spec ?? throw new ArgumentNullException(nameof(spec));

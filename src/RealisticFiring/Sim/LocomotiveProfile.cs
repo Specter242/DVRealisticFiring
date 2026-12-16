@@ -141,6 +141,12 @@ namespace RealisticFiring.Sim
         /// <summary>Whether the locomotive's injector lifts water rather than being non-lifting.</summary>
         public bool Lifting { get; set; }
 
+        /// <summary>Every injector lifts through a fixed water passage with only its native notched steam handle.</summary>
+        public bool FixedLifting { get; set; }
+
+        /// <summary>The left injector lifts through a fixed water passage with only a notched steam valve.</summary>
+        public bool FixedLiftingLeft { get; set; }
+
         /// <summary>Whether the cab's own injector levers are the steam valves and the added controls the water regulators.</summary>
         public bool OwnLeverIsSteam { get; set; }
     }
@@ -231,6 +237,10 @@ namespace RealisticFiring.Sim
         public Vector3? StokerLeverMoveTwoPerson { get; set; }
         public Vector3? AshpanPull { get; set; }
         public bool AshpanNoHanger { get; set; }
+
+        /// <summary>Measured deck in car coordinates for BorING's modeled fittings.</summary>
+        public float? BoringDeckHeight { get; set; }
+
         public Vector3? DropGrateOffset { get; set; }
 
         /// <summary>The drop grate lever's seat in a cab laid out for two, as <see cref="DropGrateOffset"/>.</summary>
@@ -245,7 +255,7 @@ namespace RealisticFiring.Sim
         public (string Name, float PlateAft)? InjectorDummyWheel { get; set; }
         public (Vector2 Right, Vector2 Left)? InjectorWaterSeats { get; set; }
         public (string Mesh, float RightTurn, float LeftTurn)? WaterRegulatorMesh { get; set; }
-        public Visuals.CabWaterRegulators.Levers WaterRegulatorInPlace { get; set; }
+        public (string Name, Vector3 Plate)? RightWaterWheel { get; set; }
         public Visuals.StokerCab.Placement? StokerManifold { get; set; }
         public Vector3? StokerLeverMove { get; set; }
         public string StokerAnchorPort { get; set; }
@@ -282,6 +292,9 @@ namespace RealisticFiring.Sim
     internal sealed class LocomotiveProfile
     {
         public string Id { get; set; }
+
+        /// <summary>Fraction of the stock firehole left open by a fully open oil peephole.</summary>
+        public float? OilPeepholeAreaShare { get; set; }
         public string[] Liveries { get; set; }
 
         /// <summary>Whether the mod replaces this locomotive's coal firebox.</summary>

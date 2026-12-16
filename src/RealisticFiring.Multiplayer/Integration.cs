@@ -460,7 +460,7 @@ namespace RealisticFiring.Multiplayer
                     continue;
                 var mask = Upgrades.Fittings.EffectiveMask(car);
                 if (HostLocomotive.TryParseGuid(Upgrades.Fittings.CarGuidOf(car), out var guid) && named.Add(guid))
-                    locomotives.Add(new HostLocomotive(guid, mask, S282OilConversion.TryBuilt(car, out var oil) ? oil : (bool?)null));
+                    locomotives.Add(new HostLocomotive(guid, mask, StockOilConversion.TryBuilt(car, out var oil) ? oil : (bool?)null));
                 if (perLoco && api != null && api.TryGetNetId(car, out ushort netId))
                     carFittings.Add((netId, (ushort)mask));
             }
@@ -582,7 +582,7 @@ namespace RealisticFiring.Multiplayer
         internal static bool TellIfBuiltOtherwise(TrainCar car)
         {
             var guid = Upgrades.Fittings.CarGuidOf(car);
-            if (!(Upgrades.Fittings.HostBuiltOil(guid) is bool host) || !S282OilConversion.TryBuilt(car, out var here) || here == host || !Mismatched.Add(guid))
+            if (!(Upgrades.Fittings.HostBuiltOil(guid) is bool host) || !StockOilConversion.TryBuilt(car, out var here) || here == host || !Mismatched.Add(guid))
                 return false;
             mod?.Logger.Warning($"{car.ID}: built here as {(here ? "an oil burner" : "a coal engine")}, {(host ? "an oil burner" : "a coal engine")} on the host; rejoin the host's game to build it alike");
             FireController.Announce($"{car.ID} burns {(host ? "oil" : "coal")} in the host's game but {(here ? "oil" : "coal")} in yours. Leave the session and rejoin.");
@@ -1375,12 +1375,12 @@ namespace RealisticFiring.Multiplayer
             }
         }
 
-        private static void Before(object[] __args, out S282OilConversion.SpawnScope __state) =>
-            __state = S282OilConversion.Spawning(carGuid.GetValue(__args[0]) as string);
+        private static void Before(object[] __args, out StockOilConversion.SpawnScope __state) =>
+            __state = StockOilConversion.Spawning(carGuid.GetValue(__args[0]) as string);
 
-        private static Exception After(Exception __exception, S282OilConversion.SpawnScope __state)
+        private static Exception After(Exception __exception, StockOilConversion.SpawnScope __state)
         {
-            S282OilConversion.Spawned(__state);
+            StockOilConversion.Spawned(__state);
             return __exception;
         }
     }

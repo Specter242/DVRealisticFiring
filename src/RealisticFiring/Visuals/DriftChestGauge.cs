@@ -56,6 +56,10 @@ namespace RealisticFiring.Visuals
             gauge.reader = reader;
             gauge.car = car;
             gauge.engine = null;
+#if !PUBLIC_RELEASE
+            if (Mathf.Approximately(reader.valueMultiplier, 1f) && Mathf.Approximately(reader.valueOffset, 0f))
+                ChestDial.Attach(reader.GetComponent<IndicatorGauge>(), car.transform);
+#endif
         }
 
         /// <summary>Whether the reader's own update should be left out: while this gauge holds the needle.</summary>

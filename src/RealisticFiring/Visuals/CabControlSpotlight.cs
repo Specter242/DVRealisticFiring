@@ -5,6 +5,7 @@ using DV.CabControls;
 using DV.Simulation.Ports;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -17,6 +18,12 @@ namespace RealisticFiring.Visuals
     /// </summary>
     internal static class CabControlSpotlight
     {
+#if PUBLIC_RELEASE
+        private static string HeaterRange => "warm oil to 45–80 °C";
+#else
+        private static string HeaterRange => Readout.Imperial ? "warm oil to 113–176 °F" : "warm oil to 45–80 °C";
+#endif
+
         internal const float DurationSeconds = 10f;
         private const float MaxDistance = 12f;
 
@@ -132,7 +139,7 @@ namespace RealisticFiring.Visuals
             var interior = car.loadedInterior != null ? car.loadedInterior.transform : null;
             if (interior != null)
             {
-                CollectInjectorSteam(interior, results);
+                CollectInjectorSteam(car, interior, results);
                 CollectSimpleRoot(interior, DriftingValveCab.RootName, "DRIFTING", "steam to chests while drifting", results);
                 CollectSimpleRoot(interior, JetsCab.RootName, "JETS", "over-fire smoke jets", results);
                 CollectSimpleRoot(interior, DropGrateCab.RootName, "DROP GRATE", "drop front clinker", results);
@@ -146,12 +153,22 @@ namespace RealisticFiring.Visuals
             CollectTenderFittings(car, results);
         }
 
-        private static void CollectInjectorSteam(Transform interior, List<Marker> results)
+        private static void CollectInjectorSteam(TrainCar car, Transform interior, List<Marker> results)
         {
             var root = interior.Find(InjectorSteamCab.RootName);
             if (root == null)
                 return;
             var added = 0;
+            if (InjectorRig.TryGet(car, out var rig) && rig.Circuits.Any(c => c.OwnLeverIsSteam))
+            {
+                foreach (var feeder in interior.GetComponentsInChildren<InteractablePortFeeder>(false))
+                {
+                    if (!rig.Circuits.Any(c => c.OwnLeverIsSteam && c.Control.id == feeder.portId))
+                        continue;
+                    AddUnique(results, "INJ STEAM", "Off / Prime / Feed", feeder.transform);
+                    added++;
+                }
+            }
             // S282 Lilla model and standard InjectorSteamCab both place named control children.
             foreach (var feeder in root.GetComponentsInChildren<InteractablePortFeeder>(false))
             {
@@ -236,9 +253,9 @@ namespace RealisticFiring.Visuals
             {
                 var marks = new[]
                 {
-                    (S282OilConversion.FiringValve.Id, "FIRING VALVE", "oil to the burner"),
+                    (StockOilConversion.FiringValve.Id, "FIRING VALVE", "oil to the burner"),
                     (S282OilCab.AtomizerName, "ATOMIZER", "steam to break up oil"),
-                    (S282OilCab.HeaterName, "OIL HEATER", "warm oil to 45–80 °C"),
+                    (S282OilCab.HeaterName, "OIL HEATER", HeaterRange),
                     ("flue sand box", "SAND BOX", "flue sand, through the peephole"),
                 };
                 foreach (var (name, label, detail) in marks)
@@ -253,14 +270,11 @@ namespace RealisticFiring.Visuals
                 return;
             var atomizer = FindChild(root, OilBurnerFit.Atomizer.Id);
             var heater = FindChild(root, OilBurnerFit.Heater.Id);
-            var shopSteam = FindChild(root, OilBurnerFit.ShopSteam.Id);
             if (atomizer != null)
                 results.Add(new Marker { Label = "ATOMIZER", Detail = "steam to break up oil", Target = atomizer });
             if (heater != null)
-                results.Add(new Marker { Label = "OIL HEATER", Detail = "warm oil to 45–80 °C", Target = heater });
-            if (shopSteam != null)
-                results.Add(new Marker { Label = "SHOP STEAM", Detail = "shed blower line indicator", Target = shopSteam });
-            if (atomizer == null && heater == null && shopSteam == null)
+                results.Add(new Marker { Label = "OIL HEATER", Detail = HeaterRange, Target = heater });
+            if (atomizer == null && heater == null)
                 results.Add(new Marker { Label = "OIL VALVES", Detail = "atomizer & oil heater", Target = root });
         }
 

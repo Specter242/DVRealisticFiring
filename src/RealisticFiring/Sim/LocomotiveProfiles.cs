@@ -144,6 +144,9 @@ namespace RealisticFiring.Sim
             new LocomotiveProfile
             {
                 Id = "LocoS060",
+                // 84 mm bore through a 526 mm round door. OilFire takes the feed and
+                // atomizing steam from this engine's own 60 kg / 180 s firebox.
+                OilPeepholeAreaShare = (84f / 526f) * (84f / 526f),
                 // The USATC S100's 16-1/2 by 24 in. (Wikipedia, "USATC S100 Class"), as the game's engine has them.
                 PrototypeCylinders = (0.419f, 0.610f),
                 Liveries = new[] { "LocoS060" },
@@ -240,6 +243,7 @@ namespace RealisticFiring.Sim
                     PeriodDelivery = 5f,
                     HasSteamValves = true,
                     Lifting = true,
+                    FixedLifting = true,
                     // JK3 1.0.1 two-valve averaging graph.
                     TwoValveGraph = new TwoValveInjectorGraph
                     {
@@ -259,7 +263,8 @@ namespace RealisticFiring.Sim
                 {
                     AshpanPull = new Vector3(-0.86f, 1.01f, -0.87f), 
                     AshpanNoHanger = true,
-                    InjectorSteamSeat = (new Vector3(-0.06f, -0.13f, 0.02f), StandardInjectorTurns), // both levers, 2026-10-11
+                    // Keep the grate clear of the shaker's swept grip.
+                    DropGrateOffset = new Vector3(-.192f, 0f, -.369f),
                 },
             },
 
@@ -320,11 +325,14 @@ namespace RealisticFiring.Sim
                 {
                     CoalBed = (0.35f, 0.16f), // the firebox is a hopper, as wide as the bed only from here up
                     AshpanPull = new Vector3(-1.07f, 1.18f, 1.79f), 
-                    FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0.076f, 0.24f)),
+                    FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0.12f, 0f), new Vector3(-1.1638f, 3.217f, 0.0438f)),
                     InjectorSteamSeat = (new Vector3(0f, -0.22f, 0f), StandardInjectorTurns), // 2026-10-11
                     StokerManifold = new StokerCab.Placement(new Vector3(19.2f, -8.1f, -11.5f), 8f, -1f), 
-                    StokerLeverMove = new Vector3(0.45f, 0f, -0.15f), 
+                    StokerLeverMove = Vector3.zero, 
                     StokerSupplyPipeAt = -0.08f,
+                    // Dreyfuss interior wall x=1.57608, deck y=1.96935. Seat the casting's 28.8 mm
+                    // backplate offset and 196.6 mm risers here, 26 cm aft of the reverser.
+                    BoosterCarSeat = new Vector3(1.54728f, 2.16595f, -0.4162f),
                     BoosterPlacement = new Vector3(-26f, 15f, 0f),
                 },
             },
@@ -507,7 +515,11 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
-                    AshpanPull = new Vector3(-1.00f, 1.42f, -2.39f), 
+                    AshpanPull = new Vector3(-1.00f, 1.42f, -2.39f), // 2026-10-14
+                    // The tall tender hanger pierces the running board. Guide the rod on the frame.
+                    AshpanNoHanger = true,
+                    // Inboard of Cab Pipes.013 and aft of both damper handles on the shared floor.
+                    DropGrateOffset = new Vector3(-.341f, 0f, -.274f),
                     InjectorWaterSeats = (new Vector2(0.55f, 0.95f), new Vector2(0.4f, 1.3f)),
                     // Regulators cut from CAB.113: handwheel nearly a whole turn (354°), handle as far as cab side lets it (150°).
                     WaterRegulatorMesh = ("CAB.113", 354f, 150f),
@@ -561,6 +573,7 @@ namespace RealisticFiring.Sim
                     PeriodDelivery = 5.4f,
                     HasSteamValves = true,
                     OwnLeverIsSteam = true,
+                    FixedLiftingLeft = true,
                     TwoValveGraph = EmeraldTwoValveGraph,
                 },
                 Firehole = new FireholeSeat(0.000f, 1.946f, 0.423f, 0.432f, -2.773f),
@@ -572,15 +585,12 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
-                    AshpanPull = new Vector3(-0.92f, 0.79f, -3.45f), 
-                    DropGrateOffset = new Vector3(0f, 0f, -0.3f), 
-                    WaterRegulatorInPlace = new CabWaterRegulators.Levers
-                    {
-                        Left = new Vector3(-1.0425f, 2.115f, -3.6905f),
-                        Right = new Vector3(1.0425f, 2.405f, -3.6905f),
-                        Reach = 0.115f,
-                        Turn = 150f,
-                    },
+                    // 15 mm aft of the bench seat to clear the rear driver with the guide fitted.
+                    AshpanPull = new Vector3(-.92f, .79f, -3.465f),
+                    AshpanNoHanger = true,
+                    // On the flat deck inboard of the raised housing and behind the shaker.
+                    DropGrateOffset = new Vector3(-.18f, 0f, -.366f),
+                    RightWaterWheel = ("Valve (OOU)", new Vector3(.68725f, 2.810f, -3.0095f)),
                 },
             },
 
@@ -642,13 +652,17 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     CoalBed = (0.35f, 0.16f), // the Hudson's firebox
-                    AshpanPull = new Vector3(-1.4f, 1.53f, -0.11f), 
+                    // Clear the running board with the bare rod. Seat the plate on Circle.019.
+                    AshpanPull = new Vector3(-1.4f, 1.44f, -0.11f),
+                    AshpanNoHanger = true,
                     DropGrateOffset = new Vector3(0.95f, -0.17f, -0.3f), 
                     FeedPumpSpot = new FeedPumpCab.Spot(new Vector2(0.26f, -0.28f), new Vector2(0.26f, -0.14f)),
-                    InjectorSteamSeat = (new Vector3(-0.2f, 0f, 0f), StandardInjectorTurns), 
+                    InjectorSteamSeat = (new Vector3(-0.2f, 0f, -0.008f), StandardInjectorTurns), // engineer's injector on its pivot flange
+                    // Instrument bracket above the triangle, below the speedometer, standing clear of the cladding;
+                    // existing six-wheel bank stays in place and needs no manifold; pump sits to the bank's right.
                     StokerManifold = new StokerCab.Placement(new Vector3(0f, 10f, -4f), 0f, 0f),
                     StokerLeverMove = new Vector3(-0.38f, 0f, 0f), 
-                    QjStokerSeat = new Vector3(0.12f, 0.17f, 0.06f),
+                    QjStokerSeat = new Vector3(0.12f, 0.17f, 0.012f),
                 },
             },
 
@@ -701,10 +715,13 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
-                    AshpanPull = new Vector3(-1.46f, 1.05f, -3.9f), 
-                    DropGrateOffset = new Vector3(0f, 0f, -0.3f), 
-                    FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0f, 0.12f), new Vector3(-0.8f, 3.11f, -3.53f)),
-                    InjectorSteamSeat = (new Vector3(0.09f, -0.17f, 0f), StandardInjectorTurns), 
+                    // The ashpan guide bolts to the skirt above the piping. The grate's deck
+                    // socket is inboard of the maker's shaker, clear of its fore-and-aft throw.
+                    AshpanPull = new Vector3(-1.605f, 1.45f, -3.90f),
+                    AshpanNoHanger = true,
+                    DropGrateOffset = new Vector3(.115f, 0f, -.17f),
+                    FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0f, .159f), new Vector3(-.8f, 3.11f, -3.58f)),
+                    InjectorSteamSeat = (new Vector3(.27507f, -.22089f, -.096f), new Vector3(-180f, 0f, 0f)),
                     PlainFireboxWallTone = new Color(0.30f, 0.24f, 0.20f),
                     CoalFloor = (0.199f, 0.011f), // from its bundle, 2026-12-03
                 },
@@ -743,8 +760,10 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     AshpanPull = new Vector3(-0.79f, 0.8f, -0.03f), 
-                    DropGrateOffset = new Vector3(0f, 0f, -0.3f), 
-                    InjectorSteamSeat = (new Vector3(0f, 0f, 0f), StandardInjectorTurns), 
+                    BoringDeckHeight = 1.1565f,
+                    DropGrateOffset = new Vector3(-.26739f, 0f, .05483f),
+                    InjectorSteamSeat = (Vector3.zero, new Vector3(-180f, 0f, 0f)),
+                    InjectorSteamFixedSeat = new Vector3(.17013f, .15511f, -.10032f),
                 },
             },
 
@@ -778,9 +797,12 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
-                    AshpanPull = new Vector3(-0.63f, 0.53f, -1.26f), 
-                    DropGrateOffset = new Vector3(0.72f, 0f, -0.3f), 
-                    InjectorSteamSeat = (new Vector3(0f, 0f, 0f), StandardInjectorTurns), 
+                    AshpanPull = new Vector3(-0.63f, .488f, -1.26f), // clear the underside of the running board
+                    // Stand aft of the regulator target, steam pipes inboard of the water wheel.
+                    BoringDeckHeight = .6469f,
+                    DropGrateOffset = new Vector3(.72f, 0f, -.49005f),
+                    InjectorSteamSeat = (Vector3.zero, new Vector3(-180f, 0f, 0f)),
+                    InjectorSteamFixedSeat = new Vector3(.19248f, .00013f, -.47707f),
                 },
             },
 
@@ -815,8 +837,10 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     AshpanPull = new Vector3(-1.09f, 0.84f, -0.9f), 
-                    DropGrateOffset = new Vector3(0.88f, 0f, -0.05f), 
-                    InjectorSteamSeat = (new Vector3(0f, 0f, 0f), StandardInjectorTurns), 
+                    BoringDeckHeight = 1.1401f,
+                    DropGrateOffset = new Vector3(.86078f, 0f, -.16841f),
+                    InjectorSteamSeat = (Vector3.zero, new Vector3(-180f, 0f, 0f)),
+                    InjectorSteamFixedSeat = new Vector3(.24676f, .16361f, -.24205f),
                 },
             },
 
@@ -855,9 +879,11 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     AshpanPull = new Vector3(-0.92f, 0.86f, 0.4f), 
-                    DropGrateOffset = new Vector3(0f, 0f, 0.3f), 
-                    InjectorSteamSeat = (new Vector3(0.02f, -0.01f, 0.11f), new Vector3(-360f, 0f, 2f)),
-                    InjectorSteamSideSeat = new Vector3(0.07f, -0.01f, 0.15f),
+                    BoringDeckHeight = 1.1468f,
+                    DropGrateOffset = new Vector3(0f, 0f, .3f),
+                    // Inboard of the upright. Offset follows the reversed firing frame along -Z.
+                    InjectorSteamSeat = (Vector3.zero, new Vector3(-180f, 0f, 0f)),
+                    InjectorSteamSideSeat = new Vector3(.157f, .07956f, .09201f),
                 },
             },
 
@@ -902,12 +928,14 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     InjectorDummyWheel = ("Injector 2", 0.1f),
-                    OilBurnerValveSeat = new Vector3(-0.36f, 0.03f, 0f),
+                    // Fallback row on the header if the named loose wheels are absent.
+                    OilBurnerValveSeat = new Vector3(-.45f, .012f, -.064f),
+                    // The 2901's red loose wheels below the fuel oil feeder (HW.014 and HW.017, read offline from
+                    // its bundle): atomizer nearest the feeder, heater beside it. Shop steam is on the shed stand.
                     OilBurnerLooseWheels = new Dictionary<string, string>
                     {
                         [OilBurnerFit.Atomizer.Id] = "HW.014",
                         [OilBurnerFit.Heater.Id] = "HW.017",
-                        [OilBurnerFit.ShopSteam.Id] = "HW.015",
                     },
                 },
             },

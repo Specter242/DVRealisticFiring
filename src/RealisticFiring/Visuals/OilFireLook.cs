@@ -71,7 +71,7 @@ namespace RealisticFiring.Visuals
             look.controller = car.SimController != null ? car.SimController.firebox : null;
             look.flames = fire.fireObj != null ? fire.fireObj.GetComponentInChildren<ParticleSystem>(true) : null;
             look.sparks = fire.sparksObj != null ? fire.sparksObj.GetComponentInChildren<ParticleSystem>(true) : null;
-            if (look.sparks != null && S282OilConversion.IsOil(car))
+            if (look.sparks != null && StockOilConversion.IsOil(car))
             {
                 look.sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
                 var emission = look.sparks.emission;
@@ -89,7 +89,7 @@ namespace RealisticFiring.Visuals
             }
             look.seed = Random.value * 100f;
             look.roar = look.BuildRoar(car);
-            if (S282OilConversion.IsOil(car))
+            if (StockOilConversion.IsOil(car))
             {
                 look.darkWalls = true;
                 foreach (var renderer in fire.emissiveRenderersAffectedByFire ?? new Renderer[0])
@@ -199,7 +199,7 @@ namespace RealisticFiring.Visuals
         // material's shader and the tongues below. Returns a note for the log, or null where it has no firepan.
         private string BuildPanFlame(TrainCar car)
         {
-            var pan = S282OilConversion.IsOil(car) ? S282OilTender.Data?.Firebox?.Pan : null;
+            var pan = StockOilConversion.IsOil(car) ? S282OilTender.For(car)?.Firebox?.Pan : null;
             var source = flames != null ? flames.GetComponent<ParticleSystemRenderer>() : null;
             if (pan == null || source == null || source.sharedMaterial == null || car.loadedInterior == null || pan.Front <= pan.Back + PanFromFlashWall)
                 return null;

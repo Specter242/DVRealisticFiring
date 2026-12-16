@@ -44,18 +44,13 @@ namespace RealisticFiring.Visuals
         internal const string AtomizerName = "atomizer wheel";
         internal const string HeaterName = "oil heater wheel";
 
-        private static readonly string[] Unused =
-        {
-            "Center/CoalDump", "Center/Firebox/C_FireboxHandle", "Center/Firebox/IA_FireboxHandle", "Center/Firebox/FireboxDoor_animated",
-        };
+        /// <summary>Whether <paramref name="car"/> is a stock locomotive built to burn oil, which wears this cab.</summary>
+        internal static bool IsConverted(TrainCar car) => StockOilConversion.IsOil(car);
 
-        /// <summary>Whether <paramref name="car"/> is an S282 built to burn oil, which wears this cab.</summary>
-        internal static bool IsConverted(TrainCar car) => S282OilConversion.IsOil(car);
-
-        /// <summary>Fits every loaded S282 cab that lacks its oil burner's equipment.</summary>
+        /// <summary>Fits every loaded stock oil cab that lacks its oil burner's equipment.</summary>
         internal static void EnsureFitted()
         {
-            if (!Main.Session.S282OilBurner || !CabPreload.FreshCab && Time.unscaledTime < nextCheck)
+            if ((!Main.Session.S282OilBurner && !Main.Session.S060OilBurner) || !CabPreload.FreshCab && Time.unscaledTime < nextCheck)
                 return;
             nextCheck = Time.unscaledTime + 1f;
             var spawner = CarSpawner.Instance;
@@ -65,9 +60,19 @@ namespace RealisticFiring.Visuals
             {
                 if (!IsConverted(car) || car.loadedInterior == null || car.loadedInterior.transform.Find(RootName) != null)
                     continue;
-                var note = Fit(car, car.loadedInterior.transform);
-                if (note != null)
-                    Main.Mod.Logger.Log($"{car.ID}: {note}");
+                try
+                {
+                    var note = Fit(car, car.loadedInterior.transform);
+                    if (note != null)
+                        Main.Mod.Logger.Log($"{car.ID}: {note}");
+                }
+                catch
+                {
+                    var partial = car.loadedInterior != null ? car.loadedInterior.transform.Find(RootName) : null;
+                    if (partial != null && !partial.gameObject.activeSelf)
+                        Object.Destroy(partial.gameObject);
+                    throw;
+                }
             }
         }
 
@@ -211,11 +216,20 @@ namespace RealisticFiring.Visuals
 
         private static string Fit(TrainCar car, Transform interior)
         {
-            var data = S282OilTender.Data;
+            var data = S282OilTender.For(car);
+            CoalCabControls.Disable(interior, data?.CabHide);
             if (data == null || data.Cab == null || data.Cab.Length == 0)
                 return null;
-            var interiorMaterial = interior.Find(InteriorMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial;
-            var gaugeMaterial = interior.Find(GaugeMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial;
+            // Both drawings use S282 controls, plates and dial faces. The S060's
+            // steam fittings continue the brass pipe on its own backhead.
+            var cabPrefab = Globals.G.Types.TryGetLivery(StockOilConversion.Livery, out var livery) && livery.interiorPrefab != null
+                ? livery.interiorPrefab.transform
+                : null;
+            var tankEngine = car.carLivery.id == StockOilConversion.TankLivery;
+            var donor = tankEngine ? cabPrefab : interior;
+            var interiorMaterial = donor?.Find(InteriorMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial;
+            var tankMaterial = tankEngine ? interior.Find("Static/s060_cab")?.GetComponent<MeshRenderer>()?.sharedMaterial : null;
+            var gaugeMaterial = donor?.Find(GaugeMaterialPath)?.GetComponent<MeshRenderer>()?.sharedMaterial;
             if (interiorMaterial == null)
                 return "oil burner cab: the cab's own material is missing; left as it is";
             var root = new GameObject(RootName).transform;
@@ -231,11 +245,16 @@ namespace RealisticFiring.Visuals
             Material firebrick = null;
             Material liner = null;
             Material lining = null;
-            foreach (var p in data.Cab.Where(p => p.Lod == 0))
+            // Leave the controls and hot surfaces live across both levels. Only
+            // the static fittings switch to a coarser drawing at a distance.
+            var levels = new[] { new List<Renderer>(), new List<Renderer>() };
+            var reduced = new HashSet<string>(data.Cab.Where(p => tankEngine && p.Lod == 1).Select(p => p.Name));
+            foreach (var p in data.Cab.Where(p => p.Lod == 0 || tankEngine))
             {
                 if (p.Material == S282OilTenderData.Firebrick && firebrick == null)
                     firebrick = BrickArch.FirebrickMaterial(interiorMaterial);
                 var material = p.Material == "LocoS282A_Gauges" ? gaugeMaterial
+                    : p.Material == S282OilTenderData.TankInterior ? tankMaterial ?? interiorMaterial
                     : p.Name == SootyPiece ? Bore(interiorMaterial)
                     : p.Name == LinerPiece ? liner ?? (liner = BrickArch.MatteFirebrick())
                     : p.Name == LiningPiece ? lining ?? (lining = Lining()) ?? (lining = BrickArch.MatteFirebrick())
@@ -251,65 +270,39 @@ namespace RealisticFiring.Visuals
                     moving[p.Name] = (mesh, material);
                     continue;
                 }
-                Piece(root, p.Name, mesh, material, interior.gameObject.layer);
+                var piece = Piece(root, p.Name + (p.Lod == 0 ? "" : " LOD1"), mesh, material, interior.gameObject.layer);
+                if (reduced.Contains(p.Name))
+                    levels[p.Lod].Add(piece.GetComponent<MeshRenderer>());
                 pieces++;
+            }
+            if (levels[1].Count > 0)
+            {
+                var group = root.gameObject.AddComponent<LODGroup>();
+                group.SetLODs(new[] { new LOD(0.38f, levels[0].ToArray()), new LOD(0f, levels[1].ToArray()) });
+                group.RecalculateBounds();
             }
             notes.Add($"{pieces} pieces");
             if (firebrick != null || lining != null)
                 root.gameObject.AddComponent<FirepanHeat>().Set(firebrick, lining != null && lining.HasProperty(LiningEmissionId) ? lining : null, oil);
             if (lining != null)
                 notes.Add($"the peephole lined in '{lining.shader.name}'");
-            var hidden = 0;
-            foreach (var path in data.CabHide ?? new string[0])
+            foreach (var path in data.Firebox?.Hide ?? Array.Empty<string>())
             {
                 var part = interior.Find(path);
-                if (part == null)
-                    continue;
-                foreach (var r in part.GetComponentsInChildren<Renderer>(true))
-                {
-                    r.enabled = false;
-                    hidden++;
-                }
+                if (part != null)
+                    foreach (var renderer in part.GetComponentsInChildren<Renderer>(true))
+                        renderer.enabled = false;
             }
-            foreach (var path in data.Firebox?.Hide ?? new string[0])
-            {
-                var part = interior.Find(path);
-                if (part == null)
-                    continue;
-                foreach (var r in part.GetComponentsInChildren<Renderer>(true))
-                {
-                    r.enabled = false;
-                    hidden++;
-                }
-            }
-            notes.Add($"{hidden} coal-firing parts hidden");
-            var unused = 0;
-            foreach (var path in Unused)
-            {
-                var part = interior.Find(path);
-                if (part == null)
-                    continue;
-                foreach (var collider in part.GetComponentsInChildren<Collider>(true))
-                {
-                    collider.enabled = false;
-                    unused++;
-                }
-            }
-            if (unused > 0)
-                notes.Add($"the shaker's and the fire doors' {unused} grips off");
 
             var flow = car.SimController != null ? car.SimController.SimulationFlow : null;
             // The stock doors are gone: their control (its keys still work it unseen) is held shut.
             var doorId = car.SimController != null && car.SimController.firebox != null ? car.SimController.firebox.fireboxDoorPortId : null;
             if (flow != null && !string.IsNullOrEmpty(doorId) && flow.TryGetPort(doorId, out var door, canBeNullOrEmpty: true) && door != null)
-                {
+            {
                 var held = root.gameObject.AddComponent<DoorHeldShut>();
                 held.Port = door;
                 held.Car = car;
             }
-            var cabPrefab = Globals.G.Types.TryGetLivery(S282OilConversion.Livery, out var livery) && livery.interiorPrefab != null
-                ? livery.interiorPrefab.transform
-                : null;
             var valves = new List<Transform>();
             foreach (var c in data.CabClones ?? new S282OilTenderData.Clone[0])
             {
@@ -323,13 +316,13 @@ namespace RealisticFiring.Visuals
                 }
                 else
                 {
-                    notes.Add(PlaceClone(interior, root, c) + " (drawn only)");
+                    notes.Add(PlaceClone(donor, root, c) + " (drawn only)");
                 }
             }
 
             Transform lever = null;
             if (data.FiringValve != null && moving.ContainsKey(S282OilTenderData.FiringLever)
-                && flow != null && flow.TryGetPort(S282OilConversion.FiringValve.PortId, out var firingPort, canBeNullOrEmpty: true) && firingPort != null
+                && flow != null && flow.TryGetPort(StockOilConversion.FiringValve.PortId, out var firingPort, canBeNullOrEmpty: true) && firingPort != null
                 && cabPrefab != null)
             {
                 lever = PlaceFiringLever(car, interior, root, cabPrefab, data.FiringValve, moving, firingPort, oil);
@@ -364,17 +357,19 @@ namespace RealisticFiring.Visuals
                 if (!moving.TryGetValue(g.Needle, out var needle))
                     continue;
                 var hand = Piece(root, g.Needle, needle.Mesh, needle.Material, interior.gameObject.layer);
-                Func<float> read = g.Needle == S282OilTenderData.AtomizerNeedle && oil != null ? () => AtomizerGaugeBar(oil) : (Func<float>)(() => 0f);
-                GaugeNeedle.Fit(hand, g, read);
+                if (g.Needle == S282OilTenderData.AtomizerNeedle)
+                    GaugeNeedle.FitAtomizer(hand, g, gaugeMaterial, oil);
+                else
+                    GaugeNeedle.Fit(hand, g, () => 0f);
                 gauges++;
             }
             if (gauges > 0)
                 notes.Add($"{gauges} gauge needle{(gauges > 1 ? "s" : "")}");
 
             var labels = 0;
-            var sourceLabel = interior.Find(StokerCab.SourceLabel);
+            var sourceLabel = donor.Find(StokerCab.SourceLabel);
             foreach (var l in data.CabLabels ?? new S282OilTenderData.Label[0])
-                if (PlaceLabel(sourceLabel, root, l))
+                if (PlaceLabel(sourceLabel, donor, root, l))
                     labels++;
             notes.Add($"{labels} plates");
 
@@ -384,6 +379,7 @@ namespace RealisticFiring.Visuals
             if (sand != null)
                 notes.Add(PlaceSandScoop(car, root, data, shape));
             root.gameObject.SetActive(true);
+            S282InteractionAreas.Attach(car, interior);
             return "oil burner cab: " + string.Join(", ", notes);
         }
 
@@ -522,7 +518,7 @@ namespace RealisticFiring.Visuals
                 return null;
             var holder = Object.Instantiate(source.gameObject, root, false).transform;
             CopiedMaterials.Own(holder.gameObject);
-            holder.name = S282OilConversion.FiringValve.Id;
+            holder.name = StockOilConversion.FiringValve.Id;
             var control = holder.Find(StokerCab.SourceLeverControl);
             // The control upright at the pivot in the cab's frame.
             holder.localRotation = Quaternion.Inverse(control.localRotation);
@@ -596,13 +592,13 @@ namespace RealisticFiring.Visuals
             if (crank != null && link != null)
                 root.gameObject.AddComponent<FiringLinkage>().Set(root, control, crank, link, shape);
 
-            feeder.portId = S282OilConversion.FiringValve.PortId;
+            feeder.portId = StockOilConversion.FiringValve.PortId;
             control.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
             var hover = control.gameObject.AddComponent<HoverName>();
             if (oil != null)
                 hover.Source = () => OilBurnerCab.FiringHover(oil);
             else
-                hover.Text = S282OilConversion.FiringValve.Label;
+                hover.Text = StockOilConversion.FiringValve.Label;
             control.gameObject.AddComponent<FiringStopWhenSpawned>().Firebox = oil;
             CabKeys.Bind(interior, control, FiringValveKeys, flip: false);
             return control;
@@ -707,23 +703,8 @@ namespace RealisticFiring.Visuals
         /// </summary>
         internal static Vector3? PeepholeWorld(TrainCar car)
         {
-            var shape = IsConverted(car) ? S282OilTender.Data?.Peephole : null;
+            var shape = IsConverted(car) ? S282OilTender.For(car)?.Peephole : null;
             return shape != null && car.loadedInterior != null ? CabFrame.Of(car).TransformPoint(V(shape.Middle)) : (Vector3?)null;
-        }
-
-        /// <summary>
-        /// The atomizer's gauge, bar: the steam behind the atomizer valve, the
-        /// boiler's (or the shed line's, stronger), let through as far as the
-        /// valve is open against the burner's nozzle, about a third the nozzle's
-        /// bore at full open (inferred).
-        /// </summary>
-        internal static float AtomizerGaugeBar(RealisticOilFirebox oil)
-        {
-            var supply = Mathf.Max(0f, oil.BoilerPressure - 1f);
-            if (oil.Model.OnSteamLine)
-                supply = Mathf.Max(supply, RealisticOilFirebox.SteamLinePressure - 1f);
-            var open = 3f * oil.AtomizerValve;
-            return supply * open * open / (open * open + 1f);
         }
 
         // A copy of the cab's own part (its meshes and materials), turned from its own axis onto the fitting's and
@@ -750,7 +731,7 @@ namespace RealisticFiring.Visuals
         }
 
         // A copy of the cab's own label plate, facing where the fitting's plate faces, with its text.
-        private static bool PlaceLabel(Transform sourceLabel, Transform root, S282OilTenderData.Label l)
+        private static bool PlaceLabel(Transform sourceLabel, Transform donor, Transform root, S282OilTenderData.Label l)
         {
             if (sourceLabel == null)
                 return false;
@@ -758,7 +739,7 @@ namespace RealisticFiring.Visuals
             CopiedMaterials.Own(label.gameObject);
             label.name = "label " + l.Text;
             // The stock plate faces the cab (-z in the car's frame); turned to face the fitting's way.
-            var stockRotation = Quaternion.Inverse(root.rotation) * sourceLabel.rotation;
+            var stockRotation = Quaternion.Inverse(donor.rotation) * sourceLabel.rotation;
             label.localRotation = Quaternion.LookRotation(-V(l.Facing), Vector3.up) * stockRotation;
             label.localPosition = V(l.At);
             label.localScale = sourceLabel.lossyScale;

@@ -196,16 +196,17 @@ namespace RealisticFiring.Core
             if (StackBlack && !sputtering)
             {
                 oilCap = Math.Max(LeastFire, Math.Min(oilCap, Valve) - BlackCut * dt);
-                capWork = HeardWork;
+                capWork = HeardDraw;
             }
             else
             {
-                if (HeardWork < capWork)
-                    capWork = HeardWork;
-                else if (HeardWork >= capWork + CapWorkStep)
+                // The booster cut in is more oil wanted, as the engine's work is (#351).
+                if (HeardDraw < capWork)
+                    capWork = HeardDraw;
+                else if (HeardDraw >= capWork + CapWorkStep)
                 {
-                    oilCap = Math.Min(1f, oilCap + HeardWork - capWork);
-                    capWork = HeardWork;
+                    oilCap = Math.Min(1f, oilCap + HeardDraw - capWork);
+                    capWork = HeardDraw;
                 }
                 if (StackClear)
                     oilCap = Math.Min(1f, oilCap + ClearRecover * dt);

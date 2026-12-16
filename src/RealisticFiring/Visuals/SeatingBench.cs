@@ -147,9 +147,9 @@ namespace RealisticFiring.Visuals
             },
             new Part
             {
-                Title = "Stoker operating lever (moved from under the manifold, car frame)",
+                Title = "Stoker operating lever (Hudson wall pivot or floor lever offset)",
                 Table = "LocomotiveProfiles (Cab.StokerLeverMove)",
-                Labels = new[] { "Across, m (+ right)", "Up, m (where the floor is looked for)", "Along, m (+ forward)" },
+                Labels = new[] { "Across, m (+ right)", "Up, m (pivot height or floor search)", "Along, m (+ forward)" },
                 Spans = new[] { 1f, 0.5f, 1f },
                 Present = car => InCab(car, StokerCab.RootName),
                 Read = (part, car, id) =>

@@ -1,4 +1,7 @@
 using System;
+using System.Linq;
+using RealisticFiring.Core;
+using RealisticFiring.Sim;
 using UnityEngine;
 
 namespace RealisticFiring.Visuals
@@ -17,6 +20,46 @@ namespace RealisticFiring.Visuals
         private Quaternion face;
         private float from, to, low, high, angle;
         private bool set;
+#if !PUBLIC_RELEASE
+        private MeshRenderer[] dials;
+        private Material metric;
+        private bool imperial;
+#endif
+
+        // Both cab conversions use the 0–18 bar face on the stock gauge atlas.
+        // Keep the original mesh, UVs and metric material intact for switching back.
+        internal static GaugeNeedle FitAtomizer(Transform hand, S282OilTenderData.Gauge gauge,
+            Material gaugeAtlas, RealisticOilFirebox oil)
+        {
+            var needle = Fit(hand, gauge, () => oil != null ? AtomizerGaugeBar(oil) : 0f);
+#if !PUBLIC_RELEASE
+            // All the cab's gauge-atlas pieces are the atomizer face. Match the
+            // installed donor material so alternate names and both LODs stay in sync.
+            if (gaugeAtlas != null)
+            {
+                needle.dials = hand.parent.GetComponentsInChildren<MeshRenderer>(true)
+                    .Where(r => r.sharedMaterial == gaugeAtlas).ToArray();
+                needle.metric = gaugeAtlas;
+                needle.LateUpdate();
+            }
+#endif
+            return needle;
+        }
+
+        /// <summary>
+        /// The atomizer's gauge, bar: the steam behind the atomizer valve, the
+        /// boiler's (or the shed line's, stronger), let through as far as the
+        /// valve is open against the burner's nozzle, about a third the nozzle's
+        /// bore at full open (inferred).
+        /// </summary>
+        internal static float AtomizerGaugeBar(RealisticOilFirebox oil)
+        {
+            var supply = Mathf.Max(0f, oil.BoilerPressure - 1f);
+            if (oil.Model.OnSteamLine)
+                supply = Mathf.Max(supply, RealisticOilFirebox.SteamLinePressure - 1f);
+            var open = 3f * oil.AtomizerValve;
+            return supply * open * open / (open * open + 1f);
+        }
 
         /// <summary>Places <paramref name="hand"/> at <paramref name="gauge"/>'s pivot and turns it to <paramref name="reading"/> each frame.</summary>
         internal static GaugeNeedle Fit(Transform hand, S282OilTenderData.Gauge gauge, Func<float> reading)
@@ -39,6 +82,20 @@ namespace RealisticFiring.Visuals
 
         private void LateUpdate()
         {
+#if !PUBLIC_RELEASE
+            if (dials != null && dials.Length != 0 && imperial != ShownUnits.Readout.Imperial)
+            {
+                imperial = ShownUnits.Readout.Imperial;
+                var material = imperial
+                    ? StokerGauges.DialFaceMaterial(PressureDial.Atomizer, true, (90f - from) * Mathf.Deg2Rad, (from - to) * Mathf.Deg2Rad)
+                    : metric;
+                foreach (var dial in dials)
+                    if (dial != null)
+                        dial.sharedMaterial = material;
+                high = PressureDial.Atomizer.For(imperial).FullScaleBar;
+                set = false; // Never damp across two different scales, even with time paused.
+            }
+#endif
             float value;
             try
             {

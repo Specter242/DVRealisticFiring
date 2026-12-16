@@ -226,7 +226,7 @@ namespace RealisticFiring.Core
             bool lighterLightsCoal = false, bool sniftingOpen = false, bool driftingValve = false, SupplyHint? supplies = null,
             GlassCheck glassCheck = GlassCheck.Clear, float boilerPressure = GaugeGlassChoke.BlowMinPressure,
             bool boilerWarmingTooFast = false, bool superheaterHot = false, bool boostedStart = false,
-            bool workingHard = false, string shakeKey = null, bool waterComingIn = false)
+            bool workingHard = false, string shakeKey = null, bool waterComingIn = false, DisplayUnits units = default)
         {
             if (fire == null)
                 throw new ArgumentNullException(nameof(fire));
@@ -294,7 +294,7 @@ namespace RealisticFiring.Core
                 return new Advice(AdviceLevel.Watch, "She's smoking: crack the fire door to burn it off.");
             var thin = ThinZone(fire.Zones);
             if (thin >= 0)
-                return new Advice(AdviceLevel.Watch, $"Fire the {GrateLayout.Describe((GrateZone)thin)}: it's burning thin ({fire.Zones[thin].Coal:F1} kg).");
+                return new Advice(AdviceLevel.Watch, $"Fire the {GrateLayout.Describe((GrateZone)thin)}: it's burning thin ({units.Mass(fire.Zones[thin].Coal)}).");
             var clean = WantsCleaning(fire);
             var pan = fire.AshpanFill >= FullAshpan;
             var shake = ShakeDue(fire, boostedStart);
@@ -331,12 +331,12 @@ namespace RealisticFiring.Core
             return new Advice(AdviceLevel.Watch, "The rag is heating the wood: give it a minute. Coal on top now would smother it.");
         }
 
-        public static Advice? Bursting(float pressure, float safetyValve, float burst)
+        public static Advice? Bursting(float pressure, float safetyValve, float burst, DisplayUnits units = default)
         {
             if (!(burst < safetyValve))
                 return null;
             return new Advice(pressure > burst - AutoFiremanBase.BurstMargin ? AdviceLevel.Act : AdviceLevel.Watch,
-                $"The boiler's damaged: it would burst at {burst - 1f:F1} bar, under the safety valve. Keep the pressure down and get it repaired.");
+                $"The boiler's damaged: it would burst at {units.Pressure(burst - 1f)}, under the safety valve. Keep the pressure down and get it repaired.");
         }
 
         /// <summary>The zone burning thinnest against the middle of the bed, or -1 when none is thin.</summary>
@@ -358,7 +358,7 @@ namespace RealisticFiring.Core
             fire.Zones.Any(z => z.Clinker > AutoFireman.CleanClinkerShare * fire.ReferenceZoneMass);
 
         /// <summary>The next step on an oil fire: lighting it up, then reading the burner.</summary>
-        public static Advice ForOil(OilReading oil)
+        public static Advice ForOil(OilReading oil, DisplayUnits units = default)
         {
             var canBlowGlass = GaugeGlassChoke.CanBlowThrough(oil.BoilerPressure);
             // Water before fire: a fire lit over an empty glass burns the
@@ -369,12 +369,12 @@ namespace RealisticFiring.Core
                 && WaterAdvice(oil.GlassLevel, oil.BoilerPressure, oil.Injectors, oil.WaterComingIn, !oil.FireOn) is Advice water)
                 return water;
             if (!oil.FireOn)
-                return IsCold(oil) ? Lighting(oil) : Relighting(oil);
+                return IsCold(oil) ? Lighting(oil, units) : Relighting(oil, units);
             if (oil.FeedRate > 0f && oil.Atomizing < OilFire.FlameAtomizing)
                 return new Advice(AdviceLevel.Act, (oil.AtomizerOpen ? "Too little atomizer steam" : "Atomizer shut")
                     + ": the oil's burning raw off the pan and brick, black and weak. Open the atomizer or shut the firing valve before she goes out.");
             if (oil.OilTemperature > OilFire.HotOil)
-                return new Advice(AdviceLevel.Act, $"The oil's too hot ({oil.OilTemperature:F0} °C): it sputters and smokes. Shut the OIL HEATER and let it cool.");
+                return new Advice(AdviceLevel.Act, $"The oil's too hot ({units.Temperature(oil.OilTemperature)}): it sputters and smokes. Shut the OIL HEATER and let it cool.");
             if (oil.BoilerWarmingTooFast)
                 return new Advice(AdviceLevel.Act, "Ease the fire — boiler warming too fast.");
             if (oil.SuperheaterHot)
@@ -382,7 +382,7 @@ namespace RealisticFiring.Core
                     ? "Superheater hot — crack throttle or drifting valve."
                     : "Superheater hot — crack throttle or ease the firing valve.");
             if (oil.OnSteamLine && oil.SteamLineOpening > 0f && oil.BoilerPressure >= OwnSteam)
-                return new Advice(AdviceLevel.Watch, $"She makes her own steam ({oil.BoilerPressure - 1f:F1} bar): shut the stand's valve and take its line off before you leave.", LightingSteps + 1);
+                return new Advice(AdviceLevel.Watch, $"She makes her own steam ({units.Pressure(oil.BoilerPressure - 1f)}): shut the stand's valve and take its line off before you leave.", LightingSteps + 1);
             if (oil.GlassCheck == GlassCheck.Sluggish && canBlowGlass)
                 return new Advice(AdviceLevel.Watch, "The glass is moving sluggishly: blow it through with its bottom cock and check the try cocks.");
             if (oil.StackSmoke >= BlackStack)
@@ -423,7 +423,7 @@ namespace RealisticFiring.Core
         private static bool HasSteam(OilReading oil) => oil.OnSteamLine || oil.BoilerPressure >= DeadBoiler;
 
         // A fire out on an engine that is not cold: what happened, and what to do.
-        private static Advice Relighting(OilReading oil)
+        private static Advice Relighting(OilReading oil, DisplayUnits units)
         {
             var state = Out(oil);
             var hot = oil.BrickTemperature > OilFire.BrickRelights;
@@ -435,14 +435,14 @@ namespace RealisticFiring.Core
                 case OilOut.Unburned:
                     var why = oil.AtomizerOpen ? "Too little atomizer steam" : "Atomizer shut";
                     return new Advice(AdviceLevel.Act, gathered > OilFire.SafeToLight
-                        ? $"{why}, fire out: oil's going in unburned ({gathered:F1} kg in the box). Shut the firing valve and clear the box with the blower before any atomizer steam: it would flare back."
+                        ? $"{why}, fire out: oil's going in unburned ({units.Mass(gathered)} in the box). Shut the firing valve and clear the box with the blower before any atomizer steam: it would flare back."
                         : hot && HasSteam(oil)
                             ? $"{why}, fire out: oil's going in unburned. Shut the firing valve, or open the atomizer now and she relights off the brick."
                             : $"{why}, fire out: oil's going in unburned. Shut the firing valve.");
                 case OilOut.NotClear:
                     return new Advice(AdviceLevel.Act, oil.Vapor >= oil.PooledOil
-                        ? $"Fire's out, {gathered:F1} kg of oil vapor in the box: {shutFirst}blow it out with the blower before you relight, or it flares back."
-                        : $"Fire's out, {gathered:F1} kg of oil pooled in the pan: {shutFirst}let it drain out, damper open, before you relight, or it flares back.");
+                        ? $"Fire's out, {units.Mass(gathered)} of oil vapor in the box: {shutFirst}blow it out with the blower before you relight, or it flares back."
+                        : $"Fire's out, {units.Mass(gathered)} of oil pooled in the pan: {shutFirst}let it drain out, damper open, before you relight, or it flares back.");
             }
             if (Injector(oil.Injectors) is Advice injector && injector.Level == AdviceLevel.Act)
                 return injector;
@@ -453,7 +453,7 @@ namespace RealisticFiring.Core
                         ? "Fire's out and there's no steam for the burner: plug the stand's blower line in and open the stand's valve."
                         : "Fire's out and there's no steam for the burner: tow her to a stand's blower line.");
                 case OilOut.ColdOil:
-                    return new Advice(AdviceLevel.Watch, $"Fire's out and the oil's too cold to run ({oil.OilTemperature:F0} °C): OIL HEATER open before you relight.");
+                    return new Advice(AdviceLevel.Watch, $"Fire's out and the oil's too cold to run ({units.Temperature(oil.OilTemperature)}): OIL HEATER open before you relight.");
                 case OilOut.NoOil:
                     return new Advice(AdviceLevel.Act, "Fire's out, the firing valve's open and no oil comes: check the tender's oil, or shut the firing valve.");
                 case OilOut.BlownOut:
@@ -471,11 +471,11 @@ namespace RealisticFiring.Core
             ready += oil.BlowerOn ? "" : "blower on, ";
             ready += oil.AtomizerOpen ? "" : "atomizer cracked, ";
             return new Advice(valveOpen ? AdviceLevel.Act : AdviceLevel.Watch,
-                $"Fire's out, steam's up, the brick too cool to relight her ({oil.BrickTemperature:F0} °C): {ready}{LightingHow(oil)}.");
+                $"Fire's out, steam's up, the brick too cool to relight her ({units.Temperature(oil.BrickTemperature)}): {ready}{LightingHow(oil)}.");
         }
 
         /// <summary>Lighting a cold oil fire, step by step: done steps ticked, the current one lit.</summary>
-        public static IReadOnlyList<LightingStep> Steps(OilReading oil)
+        public static IReadOnlyList<LightingStep> Steps(OilReading oil, DisplayUnits units = default)
         {
             var done = new[]
             {
@@ -488,8 +488,8 @@ namespace RealisticFiring.Core
             var titles = new[]
             {
                 ("Steam available", "the boiler's own steam, or a shed stand's blower line plugged in with its valve open"),
-                ("Oil warm", $"OIL HEATER open; runs from {OilFire.WarmOil:F0} °C (now {oil.OilTemperature:F0} °C)"),
-                ("Box clear", $"under {OilFire.SafeToLight:F2} kg of vapor and pooled oil (now {oil.Vapor + oil.PooledOil:F2}); the blower clears vapor, pooled oil drains from the pan"),
+                ("Oil warm", $"OIL HEATER open; runs from {units.Temperature(OilFire.WarmOil)} (now {units.Temperature(oil.OilTemperature)})"),
+                ("Box clear", $"under {units.Mass(OilFire.SafeToLight, "F2")} of vapor and pooled oil (now {units.MassValue(oil.Vapor + oil.PooledOil):F2}); the blower clears vapor, pooled oil drains from the pan"),
                 ("Blower on, atomizer cracked", "air through the box, steam at the burner"),
                 ("Light it", LightingHow(oil)),
             };
@@ -509,9 +509,9 @@ namespace RealisticFiring.Core
         private static bool FiremanBlocksLighting(OilReading oil) =>
             oil.FiremanActive && oil.Torch <= 0f && oil.BrickTemperature <= OilFire.BrickRelights;
 
-        private static Advice Lighting(OilReading oil)
+        private static Advice Lighting(OilReading oil, DisplayUnits units)
         {
-            var steps = Steps(oil);
+            var steps = Steps(oil, units);
             var step = steps.Select((s, i) => (s, i)).First(x => x.s.Current).i + 1;
             var of = $"Step {step} of {LightingSteps}";
             switch (step)
@@ -521,7 +521,7 @@ namespace RealisticFiring.Core
                         ? $"{of}, no steam for the burner: plug the stand's blower line into the fitting on the smokebox and open the stand's valve."
                         : $"{of}, no steam for the burner: tow her to a roundhouse stall or engine shed and plug a stand's blower line into the fitting on the smokebox.", step);
                 case 2:
-                    return new Advice(AdviceLevel.Watch, $"{of}, warm the oil: OIL HEATER open. It's {oil.OilTemperature:F0} °C and runs from {OilFire.WarmOil:F0} °C.", step);
+                    return new Advice(AdviceLevel.Watch, $"{of}, warm the oil: OIL HEATER open. It's {units.Temperature(oil.OilTemperature)} and runs from {units.Temperature(OilFire.WarmOil)}.", step);
                 case 3:
                     return new Advice(AdviceLevel.Act, oil.Vapor >= oil.PooledOil
                         ? $"{of}, vapor in the box: blow it out with the blower before you light."

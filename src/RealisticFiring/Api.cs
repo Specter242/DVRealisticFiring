@@ -332,7 +332,7 @@ namespace RealisticFiring
                 ["flueSootPct"] = fire.FlueSoot * 100f,
                 ["lighting"] = FiringAdvice.Out(reading) != OilOut.Cold
                     ? new List<object>()
-                    : FiringAdvice.Steps(reading).Select(step => (object)new Dictionary<string, object>
+                    : FiringAdvice.Steps(reading, ShownUnits.Readout).Select(step => (object)new Dictionary<string, object>
                     {
                         ["title"] = step.Title,
                         ["how"] = step.How,
@@ -406,7 +406,8 @@ namespace RealisticFiring
                 if (circuit.SteamValve != null)
                 {
                     injector["steamValve"] = InjectorValves.Position(circuit.SteamValve.Value);
-                    injector["waterValvePct"] = circuit.WaterValve.Value * 100f;
+                    if (circuit.WaterValve != null)
+                        injector["waterValvePct"] = circuit.WaterValve.Value * 100f;
                 }
                 else
                     injector["leverPct"] = circuit.Control.Value * 100f;

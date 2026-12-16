@@ -21,7 +21,7 @@ using UnityEngine;
 
 namespace RealisticFiring.Upgrades
 {
- internal static class S282LiveConversion
+ internal static class StockLiveConversion
     {
         private const float LookInterval = 1f;
 
@@ -73,7 +73,7 @@ namespace RealisticFiring.Upgrades
         /// <summary>Whether the live conversion works in this game (its bindings found); otherwise the conversion comes at the next load.</summary>
         internal static bool Works => !broken;
 
-        /// <summary>Looks at the loaded S282s once a second and rebuilds one that is due and safe.</summary>
+        /// <summary>Looks at the loaded stock steam engines once a second and rebuilds one that is due and safe.</summary>
         internal static void Tick()
         {
             if (broken || Main.Session == null || Time.unscaledTime < nextLook || !AStartGameData.carsAndJobsLoadingFinished || PlayerManager.PlayerTransform == null)
@@ -92,16 +92,16 @@ namespace RealisticFiring.Upgrades
             }
             foreach (var car in spawner.AllLocos.ToList())
             {
-                if (car == null || car.carLivery == null || car.carLivery.id != S282OilConversion.Livery)
+                if (car == null || car.carLivery == null || StockOilConversion.Flag(car.carLivery.id) == UpgradeMask.None)
                     continue;
                 // Converted to oil or back since it was built, or now fitted with a part it was built without.
-                var converting = S282OilConversion.Pending(car);
+                var converting = StockOilConversion.Pending(car);
                 var refit = converting ? null : MissingParts(car);
                 var id = car.ID;
                 var key = Fittings.CarGuidOf(car) ?? id;
                 if (!converting && (refit == null || Refitted.Contains(key)))
                     continue;
-                var toOil = converting ? S282OilConversion.ConvertedNow(car) : S282OilConversion.IsOil(car);
+                var toOil = converting ? StockOilConversion.ConvertedNow(car) : StockOilConversion.IsOil(car);
                 var comesOut = converting ? (toOil ? "burning oil" : "burning coal again") : $"with its {refit} fitted";
                 var verdict = Judge(car, out var why);
                 var changed = !Last.TryGetValue(car, out var last) || last.Verdict != verdict || last.Why != why;
@@ -122,7 +122,7 @@ namespace RealisticFiring.Upgrades
                 catch (TypeInitializationException e)
                 {
                     broken = true;
-                    Main.Mod.Logger.LogException("The S282's live conversion can't find the game's members it needs; conversions come at the next load", e);
+                    Main.Mod.Logger.LogException("The live conversion can't find the game's members it needs; conversions come at the next load", e);
                     return;
                 }
                 catch (Exception e)
@@ -160,12 +160,12 @@ namespace RealisticFiring.Upgrades
         {
             var session = Main.Session;
             var order = car != null ? car.SimController?.connectionsDefinition?.executionOrder : null;
-            if (session == null || order == null || car.carLivery == null || car.carLivery.id != S282OilConversion.Livery)
+            if (session == null || order == null || car.carLivery == null || car.carLivery.id != StockOilConversion.Livery)
                 return null;
             bool Built(string id) => order.Any(d => d != null && d.ID == id);
             var missing = new List<string>();
             // A coal engine's: an oil burner has no stoker.
-            if (session.RetrofitS282Stoker && Main.ReplacementEnabled && !S282OilConversion.IsOil(car) && Fittings.HasStoker(car)
+            if (session.RetrofitS282Stoker && Main.ReplacementEnabled && !StockOilConversion.IsOil(car) && Fittings.HasStoker(car)
                 && !Built(StokerJetControls.StokerId))
                 missing.Add("stoker");
             if (session.S282FeedPump && Main.RealisticInjectorsEnabled && Fittings.HasFeedPump(car) && !Built(FeedwaterFit.Valve.Id))
@@ -325,7 +325,7 @@ namespace RealisticFiring.Upgrades
             if (data.GetInt("bog1TrackChildInd") is int b1 && b1 < 0 || data.GetInt("bog2TrackChildInd") is int b2 && b2 < 0)
                 throw new InvalidOperationException("its bogies' tracks aren't known to the game's save");
             // Back to coal from oil: the oil fire goes out with it. A coal engine rebuilt for a part keeps its fire.
-            if (!toOil && S282OilConversion.IsOil(car))
+            if (!toOil && StockOilConversion.IsOil(car))
                 PutFireOut(car, data);
 
             var front = Snapshot(car.frontCoupler);
@@ -422,7 +422,7 @@ namespace RealisticFiring.Upgrades
                 Game.SetLastLoco.Invoke(null, new object[] { fresh });
             PutItems(items, fresh);
 
-            var built = S282OilConversion.IsOil(fresh);
+            var built = StockOilConversion.IsOil(fresh);
             Main.Mod.Logger.Log($"{id} ({guid}): rebuilt where it stood, {(built ? "an oil burner" : "a coal engine")}" +
                                 $"; coupled front {Describe(fresh.frontCoupler)}, rear {Describe(fresh.rearCoupler)}; {items.Count} loose item(s) moved" +
                                 $"{(garage != null ? "; its garage keeps it" : "")}{(unique ? "; owned" : "")}");
@@ -476,12 +476,15 @@ namespace RealisticFiring.Upgrades
         private static void PutFireOut(TrainCar car, JObject data)
         {
             var firebox = car.SimController?.connectionsDefinition?.executionOrder?.OfType<FireboxDefinition>().FirstOrDefault()?.ID ?? "firebox";
-            var sim = data.GetJObject("simCarState")?.GetJObject("sim");
-            if (sim == null)
-                return;
-            var cold = new JObject();
-            cold.SetFloat(RealisticFirebox.CoalMassSaveKey, 0f);
-            sim.SetJObject(firebox, cold);
+            PutFireOut(firebox, data);
+        }
+
+        internal static void PutFireOut(string firebox, JObject data)
+        {
+            // DV's GetJObject deserializes a copy. Edit the tree the spawner will actually read.
+            var sim = (data["simCarState"] as JObject)?["sim"] as JObject;
+            if (sim?[firebox] is JObject oil)
+                sim.SetJObject(firebox, RealisticOilFirebox.ReturnToCoal(oil));
         }
 
         // The cab's loose items, out into the world while the engine is rebuilt (the sand scoop, made for each cab, stays).

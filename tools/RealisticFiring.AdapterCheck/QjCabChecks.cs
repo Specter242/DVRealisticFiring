@@ -1,14 +1,62 @@
 using System;
+using System.IO;
 using System.Linq;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
+using UnityEngine;
 
 namespace RealisticFiring.AdapterCheck
 {
     internal static class QjCabChecks
     {
+        private static void CheckFittings(Action<bool, string> check)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "fx", "models", QjStokerCab.ModelFile)))
+                dir = dir.Parent;
+            check(dir != null, "QJ cab fittings asset is present");
+            if (dir == null) return;
+            var model = S282CabFittingsModel.LoadFromFile(Path.Combine(dir.FullName, "fx", "models", QjStokerCab.ModelFile));
+            var id = QjStokerCab.Livery;
+            var pump = FeedPumpCab.SpotFor(id);
+            var pumpAt = new Vector3(pump.Gauge.x, pump.Gauge.y, QjStokerCab.GaugeDepth);
+            var gauges = QjStokerCab.GaugeSeats.Concat(new[] { pumpAt }).ToArray();
+            var seats = model.Fittings;
+            check(seats["qjOverhead"].Origin == QjStokerCab.SeatFor(id).At
+                  && QjStokerCab.SeatFor(id).Turns == new Vector3(-15f, 0f, 0f)
+                  && seats["qjPumpValve"].Origin == (Vector3)pump.Valve
+                  && seats["qjSteam"].Origin == QjStokerCab.StokerSeatFor(id)
+                  && seats["qjPump"].Origin == pumpAt
+                  && StokerCab.PlacementFor(id).OffsetCm == new Vector3(0f, 10f, -4f),
+                "QJ sockets match the baked seats and the overhead panel slope");
+            check(DropGrateCab.SeatFor(id) == new Vector3(.95f, -.17f, -.3f)
+                  && StokerCab.LeverMoveFor(id) == new Vector3(-.38f, 0f, 0f)
+                  && LocomotiveProfiles.For(id).Cab.AshpanNoHanger
+                  && AshpanLever.TrySeat(id, out var pull) && pull == new Vector3(-1.4f, 1.44f, -0.11f)
+                  && InjectorSteamCab.SeatFor(id).Move == new Vector3(-.2f, 0f, -.008f),
+                "QJ ashpan rod clears the running board and injector pivot stands on its flange");
+            var keys = new[] { "qjOverhead", "qjRail", "qjPump", "qjSteam", "qjPumpValve", "qjPedestal", "qjInjector" };
+            foreach (var lod in new[] { 0, 1 })
+            {
+                check(keys.All(k => seats[k].Meshes.Count(m => m.Lod == lod && m.Triangles.Length > 0) == 1),
+                    $"QJ LOD{lod} has all seven supports and sockets");
+                var gap = gauges.SelectMany((g, i) => gauges.Skip(i + 1).Select(other =>
+                    (g - other).magnitude - 2f * .0422f)).Min();
+                check(gap >= .019f, $"QJ LOD{lod} minimum bezel clearance across four gauges is {gap * 1000f:F1} mm");
+                // Each cup lip reaches the back of the half-size S282 case, 7.5 mm behind its pivot.
+                check(gauges.All(g =>
+                {
+                    var part = seats[g == pumpAt ? "qjPump" : "qjRail"].Meshes.Single(m => m.Lod == lod);
+                    var x = g == pumpAt ? 0f : g.x;
+                    return part.Vertices.Count(v => Math.Abs(v[2] - g.z - .007f) < .0001f
+                        && Math.Abs(Math.Sqrt((v[0] - x) * (v[0] - x) + v[1] * v[1]) - .033) < .0001) >= 12;
+                }), $"QJ LOD{lod} all four cases sit on matching backing cups");
+            }
+        }
+
         internal static void Run(Action<bool, string> check)
         {
+            CheckFittings(check);
             var wheels = QjStokerCab.Wheels;
             check(wheels.Count == 6 && wheels.Select(w => w.Holder).Distinct().Count() == 6
                   && wheels.Select(w => w.Port).Distinct().Count() == 6
@@ -26,9 +74,11 @@ namespace RealisticFiring.AdapterCheck
             check(expected.All(e => wheels.Any(w => w.Holder == e.Item1 && w.Port == e.Item2 && StokerJetControls.Valves[w.Jet].Id == e.Item3)),
                 "QJ triangle reads as the grate: master at the top middle, front outer pair, back middle pair and fines below");
             var overhead = wheels.Where(w => w.Seat == QjStokerCab.ControlSeat.Overhead).ToArray();
-            check(overhead.Length == 4 && overhead.All(w => overhead.Where(other => other.Holder != w.Holder)
-                      .All(other => (w.Overhead - other.Overhead).sqrMagnitude >= 0.14f * 0.14f)),
-                "QJ four auxiliary overhead valve centers have at least 14 cm separation");
+            check(overhead.OrderBy(w => w.Overhead.x).Select(w => w.Holder)
+                      .SequenceEqual(new[] { "Dynamo", "Compressor", "Blowdown", "Blower" })
+                  && overhead.All(w => w.Overhead.y == 0f)
+                  && overhead.Select(w => w.Overhead.x).OrderBy(x => x).SequenceEqual(new[] { -.3f, -.1f, .1f, .3f }),
+                "QJ four auxiliary wheels form one row on the overhead panel with 20 cm center spacing");
             check(wheels.Single(w => w.Holder == "Stoker").Seat == QjStokerCab.ControlSeat.Stoker
                   && wheels.Single(w => w.Holder == "Injector").Seat == QjStokerCab.ControlSeat.FeedPump,
                 "QJ stoker engine and spare injector wheel belong to the fireman's stoker and feed-pump controls");

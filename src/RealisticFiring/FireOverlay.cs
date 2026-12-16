@@ -4,6 +4,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring
 {
@@ -58,6 +59,7 @@ namespace RealisticFiring
         private Card card;
         private object readFor;
         private int readPage = -1;
+        private (bool, bool) readUnits;
         private float readTime = float.NegativeInfinity;
         private RealisticFirebox shownCoal;
         private GUIStyle panel, plateOn, plateOff, loco, label, value, gaugePlate, gaugeValue, kg, ends, nextText, stepText, stepHow, fill;
@@ -122,10 +124,12 @@ namespace RealisticFiring
 
         private bool Stale(object source)
         {
-            if (card != null && ReferenceEquals(source, readFor) && readPage == Page && Time.unscaledTime - readTime < RefreshSeconds)
+            if (card != null && ReferenceEquals(source, readFor) && readPage == Page
+                && readUnits == DisplayKey && Time.unscaledTime - readTime < RefreshSeconds)
                 return false;
             readFor = source;
             readPage = Page;
+            readUnits = DisplayKey;
             readTime = Time.unscaledTime;
             return true;
         }
@@ -196,7 +200,7 @@ namespace RealisticFiring
         {
             switch (flow.State)
             {
-                case InjectorState.Working: return $"feeding {flow.WaterIn:F1} kg/s";
+                case InjectorState.Working: return $"feeding {Readout.Mass(flow.WaterIn)}/s";
                 case InjectorState.Off: return "off";
                 case InjectorState.Hot: return "too hot";
                 case InjectorState.Priming: return "priming";
@@ -210,7 +214,9 @@ namespace RealisticFiring
             state == InjectorState.Hot || state == InjectorState.NoWater || state == InjectorState.Broken ? AdviceLevel.Act
             : state == InjectorState.Priming || state == InjectorState.LowPressure ? AdviceLevel.Watch : AdviceLevel.Ok;
 
-        private static string Valves(InjectorCircuit circuit) => circuit.SteamValve != null
+        private static string Valves(InjectorCircuit circuit) => circuit.FixedWater
+            ? $"steam {InjectorValves.Position(circuit.Control.Value)} · fixed lifting"
+            : circuit.SteamValve != null
             ? $"steam {InjectorValves.Position(circuit.SteamValve.Value)} · water {P0(circuit.WaterValve.Value)}" + (circuit.TenderValveShut ? " · tender shut" : "")
             : $"lever {P0(circuit.Control.Value)}";
 
@@ -237,7 +243,7 @@ namespace RealisticFiring
             card.Gauges[3] = new Gauge
             {
                 Key = "boiler", Label = "BOILER", Value = share / 1.1f, Band0 = 0.85f / 1.1f, Band1 = 1f / 1.1f,
-                Text = heating ? $"water {water.WaterTemperature:F0} °C" : $"{gauge:F1} bar",
+                Text = heating ? $"water {Readout.Temperature(water.WaterTemperature)}" : Readout.Pressure(gauge),
                 Level = BoilerLevel(share),
             };
         }
@@ -283,12 +289,12 @@ namespace RealisticFiring
                     c.Thin = FiringAdvice.ThinZone(fire.Zones);
                     c.Rows.Add(new Row { Label = "Door", Value = firebox.HasDoorPort ? P0(door) : "—" });
                     c.Rows.Add(new Row { Label = "Ashpan", Value = P0(fire.AshpanFill), Meter = fire.AshpanFill, Level = fire.AshpanFill >= FiringAdvice.FullAshpan ? AdviceLevel.Watch : AdviceLevel.Ok });
-                    c.Rows.Add(new Row { Label = "Clinker", Value = $"{fire.ClinkerMass:F1} kg", Level = FiringAdvice.WantsCleaning(fire) ? AdviceLevel.Watch : AdviceLevel.Ok });
-                    c.Rows.Add(new Row { Label = "In the box", Value = $"{fire.CoalMass:F0} kg" });
+                    c.Rows.Add(new Row { Label = "Clinker", Value = Readout.Mass(fire.ClinkerMass), Level = FiringAdvice.WantsCleaning(fire) ? AdviceLevel.Watch : AdviceLevel.Ok });
+                    c.Rows.Add(new Row { Label = "In the box", Value = Readout.Mass(fire.CoalMass, "F0") });
                     c.Rows.Add(CoalRow(fire.FeedMoisture, firebox.CoalCoverOpen));
                     c.Rows.Add(firebox.LastStoker is StokerFlow stoker
                         ? StokerRow(firebox, stoker)
-                        : new Row { Label = "Firebox", Value = $"{fire.Temperature:F0} °C" });
+                        : new Row { Label = "Firebox", Value = Readout.Temperature(fire.Temperature) });
                     break;
                 case 1:
                     WaterRows(c, rig);
@@ -302,7 +308,7 @@ namespace RealisticFiring
 
         // A boiler damaged past its safety valve, warned of first.
         private static Advice? Bursting(BoilerWaterRig water) =>
-            water != null ? FiringAdvice.Bursting(water.BoilerPressure, water.SafetyValve, water.BurstPressure) : null;
+            water != null ? FiringAdvice.Bursting(water.BoilerPressure, water.SafetyValve, water.BurstPressure, Readout) : null;
 
         /// <summary>The next step at the foot of a coal fire's pages.</summary>
         // The regulator over half open: too hard at work for a shake that loses fire.
@@ -328,14 +334,14 @@ namespace RealisticFiring
                 waterRig != null && waterRig.DriftingWearing, LighterRule.LightsCoal, waterRig != null && waterRig.Drift.SniftingOpen,
                 DriftingFittings.Valve(firebox.Car), supplies, glassCheck, boilerPressure, warmingTooFast, superheaterHot,
                 firebox.StartupMultiplier > 1.01f, WorkingHard(firebox.Car),
-                Main.Settings.ShakeGrateKey.keyCode != KeyCode.None ? Main.Settings.ShakeGrateKey.keyCode.ToString() : null, WaterComingIn(rig));
+                Main.Settings.ShakeGrateKey.keyCode != KeyCode.None ? Main.Settings.ShakeGrateKey.keyCode.ToString() : null, WaterComingIn(rig), Readout);
             if (advice.Level == AdviceLevel.Ok && firebox.StokerTableLoaded)
                 advice = new Advice(AdviceLevel.Watch, "Rake the back of the fire to clear the stoker table. Ease the feed or raise the jets to keep it clear.");
             return advice;
         }
 
         /// <summary>The next step at the foot of an oil fire's pages.</summary>
-        internal static Advice OilAdvice(OilReading reading, BoilerWaterRig waterRig) => Bursting(waterRig) ?? FiringAdvice.ForOil(reading);
+        internal static Advice OilAdvice(OilReading reading, BoilerWaterRig waterRig) => Bursting(waterRig) ?? FiringAdvice.ForOil(reading, Readout);
 
         internal static Card Read(RealisticOilFirebox oil, int page)
         {
@@ -362,18 +368,18 @@ namespace RealisticFiring
                 case 0:
                     if (FiringAdvice.Out(reading) == OilOut.Cold)
                     {
-                        c.Steps = FiringAdvice.Steps(reading);
+                        c.Steps = FiringAdvice.Steps(reading, Readout);
                         break;
                     }
                     var valve = oil.Feed != null ? oil.Feed.FiringValve : 0f;
-                    c.Rows.Add(new Row { Label = "Firing valve", Value = $"{P0(valve)}{(oil.Stop.In ? $" · stop {P0(oil.Stop.At)}" : "")} · {fire.FeedRate:F2} kg/s" });
+                    c.Rows.Add(new Row { Label = "Firing valve", Value = $"{P0(valve)}{(oil.Stop.In ? $" · stop {P0(oil.Stop.At)}" : "")} · {Readout.Mass(fire.FeedRate, "F2")}/s" });
                     c.Rows.Add(new Row { Label = "Atomizer", Value = $"{P0(oil.AtomizerValve)} · {fire.Atomizing:F1}× need", Level = !fire.FireOn && valve <= 0.01f ? (AdviceLevel?)null : fire.Atomizing < 1f ? AdviceLevel.Act : fire.Atomizing > 2.2f ? AdviceLevel.Watch : AdviceLevel.Ok });
-                    c.Rows.Add(new Row { Label = "Oil", Value = $"{fire.OilTemperature:F0} °C · heater {P0(oil.HeaterValve)}", Level = fire.OilTemperature < OilFire.WarmOil || fire.OilTemperature > 80f ? AdviceLevel.Watch : AdviceLevel.Ok });
-                    c.Rows.Add(new Row { Label = "Brick", Value = $"{fire.BrickTemperature:F0} °C" });
+                    c.Rows.Add(new Row { Label = "Oil", Value = $"{Readout.Temperature(fire.OilTemperature)} · heater {P0(oil.HeaterValve)}", Level = fire.OilTemperature < OilFire.WarmOil || fire.OilTemperature > 80f ? AdviceLevel.Watch : AdviceLevel.Ok });
+                    c.Rows.Add(new Row { Label = "Brick", Value = Readout.Temperature(fire.BrickTemperature) });
                     c.Rows.Add(new Row { Label = "Shop steam", Value = fire.OnSteamLine ? "on the shed's line" : oil.SteamLineOpening > 0f ? "open" : "shut" });
                     var gathered = fire.Vapor + fire.PooledOil;
                     c.Rows.Add(!fire.FireOn
-                        ? new Row { Label = "Unburned oil", Value = $"{gathered:F1} kg in the box", Level = gathered > OilFire.SafeToLight ? AdviceLevel.Act : (AdviceLevel?)null }
+                        ? new Row { Label = "Unburned oil", Value = $"{Readout.Mass(gathered)} in the box", Level = gathered > OilFire.SafeToLight ? AdviceLevel.Act : (AdviceLevel?)null }
                         : new Row { Label = "Flues", Value = $"{P0(fire.FlueSoot)} sooted", Level = fire.FlueSoot > FiringAdvice.SootedFlues ? AdviceLevel.Watch : (AdviceLevel?)null });
                     break;
                 case 1:
@@ -422,7 +428,7 @@ namespace RealisticFiring
             }
             var water = rig.Circuits.Sum(x => x.Flow.Overflow);
             var steam = rig.Circuits.Sum(x => x.Flow.OverflowSteam);
-            c.Rows.Add(new Row { Label = "Overflow", Value = water > 0.05f || steam > 0.05f ? $"{water:F1} kg/s water, {steam:F1} steam" : "dry", Level = steam > 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null });
+            c.Rows.Add(new Row { Label = "Overflow", Value = water > 0.05f || steam > 0.05f ? $"{Readout.Mass(water)}/s water, {Readout.MassValue(steam):F1} steam" : "dry", Level = steam > 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null });
             c.Rows.Add(new Row { Label = "Feed pump", Value = rig.Pump == null ? "none fitted" : Pump(rig.PumpFlow), Level = rig.Pump != null && (rig.PumpFlow.State == FeedPumpState.Racing || rig.PumpFlow.State == FeedPumpState.LostSuction) ? AdviceLevel.Act : (AdviceLevel?)null });
             if (HandPumpRow(rig) is Row handPump)
                 c.Rows.Add(handPump);
@@ -450,7 +456,7 @@ namespace RealisticFiring
                 var scale = BoilerFouling.ScaleLossOf(waterRig.Fouling.ScaleMass, waterRig.HeatingSurface);
                 c.Rows.Add(new Row
                 {
-                    Label = "Tubes, scale", Value = $"soot {P1(soot)} · scale {P1(scale)} of the heat · {waterRig.Fouling.ScaleMass:F1} kg scale",
+                    Label = "Tubes, scale", Value = $"soot {P1(soot)} · scale {P1(scale)} of the heat · {Readout.Mass(waterRig.Fouling.ScaleMass)} scale",
                     Level = soot + scale >= 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null,
                 });
                 var shock = waterRig.ThermalShock;
@@ -460,7 +466,7 @@ namespace RealisticFiring
                         ? shock.Wear >= 0.005f ? $"WARMING TOO FAST · {P0(shock.Wear)} leak" : "WARMING TOO FAST"
                         : shock.Wear >= 0.005f
                             ? waterRig.TubeLeakRate * 60f >= 0.05f
-                                ? $"{P0(shock.Wear)} leak · {waterRig.TubeLeakRate * 60f:F1} kg/min"
+                                ? $"{P0(shock.Wear)} leak · {Readout.Mass(waterRig.TubeLeakRate * 60f)}/min"
                                 : $"{P0(shock.Wear)} tube leak"
                             : "sound";
                     var leakLevel = shock.WarmingTooFast || shock.Wear >= 0.25f ? AdviceLevel.Act
@@ -470,7 +476,7 @@ namespace RealisticFiring
                 else
                     c.Rows.Add(new Row { Label = "Tubes, stays", Value = "off" });
                 c.Rows.Add(waterRig.Plug != null
-                    ? new Row { Label = "Fusible plug", Value = waterRig.Plug.Melted ? "MELTED" : $"{waterRig.Plug.CoreTemperature:F0} °C", Level = waterRig.Plug.Melted ? AdviceLevel.Act : (AdviceLevel?)null }
+                    ? new Row { Label = "Fusible plug", Value = waterRig.Plug.Melted ? "MELTED" : Readout.Temperature(waterRig.Plug.CoreTemperature), Level = waterRig.Plug.Melted ? AdviceLevel.Act : (AdviceLevel?)null }
                     : waterRig.Alarm != null
                         ? new Row { Label = "Low water", Value = waterRig.Alarm.Sounding ? "ALARM" : "alarm quiet", Level = waterRig.Alarm.Sounding ? AdviceLevel.Act : (AdviceLevel?)null }
                         : new Row { Label = "Low water", Value = "the engine's own" });
@@ -490,7 +496,7 @@ namespace RealisticFiring
             return new Row
             {
                 Label = "Hand pump",
-                Value = HandPump.Row(stop, rig.FillRate, InjectorRig.HandPumpMaxPressure - 1f),
+                Value = HandPump.Row(stop, rig.FillRate, InjectorRig.HandPumpMaxPressure - 1f, Readout),
                 Level = stop == HandPumpStop.None ? (AdviceLevel?)null : AdviceLevel.Watch,
             };
         }
@@ -500,8 +506,8 @@ namespace RealisticFiring
             switch (flow.State)
             {
                 case FeedPumpState.Off: return "shut";
-                case FeedPumpState.Feeding: return $"{flow.WaterIn:F1} kg/s at {flow.FeedTemperature:F0} °C";
-                case FeedPumpState.Choked: return $"drifting, {flow.WaterIn:F1} kg/s";
+                case FeedPumpState.Feeding: return $"{Readout.Mass(flow.WaterIn)}/s at {Readout.Temperature(flow.FeedTemperature)}";
+                case FeedPumpState.Choked: return $"drifting, {Readout.Mass(flow.WaterIn)}/s";
                 case FeedPumpState.Racing: return "RACING: ease it";
                 case FeedPumpState.LostSuction: return "LOST SUCTION";
                 default: return flow.State.ToString();
@@ -514,8 +520,8 @@ namespace RealisticFiring
             {
                 var cycle = cylinders.Cycle;
                 c.Rows.Add(new Row { Label = "Cut-off", Value = P0(cycle.Events.Cutoff) });
-                c.Rows.Add(new Row { Label = "Steam chest", Value = $"{engine.steamChestPressureReadOut.Value - 1f:F1} bar" });
-                c.Rows.Add(new Row { Label = "Mean pressure", Value = $"{cycle.MeanEffectivePressure:F1} bar" });
+                c.Rows.Add(new Row { Label = "Steam chest", Value = Readout.Pressure(engine.steamChestPressureReadOut.Value - 1f) });
+                c.Rows.Add(new Row { Label = "Mean pressure", Value = Readout.Pressure(cycle.MeanEffectivePressure) });
                 if (EngineSuperheater.TryGet(engine, out var superheater))
                 {
                     c.Rows.Add(new Row
@@ -523,7 +529,7 @@ namespace RealisticFiring
                         Label = "Superheat",
                         Value = superheater.Model.Spec.Saturated
                             ? "none: saturated"
-                            : $"{superheater.Model.Superheat:F0} °C · steam {superheater.SteamTemperature(engine.intakePressure.Value):F0} °C",
+                            : $"{Readout.TemperatureRise(superheater.Model.Superheat)} · steam {Readout.Temperature(superheater.SteamTemperature(engine.intakePressure.Value))}",
                     });
                     if (!superheater.Model.Spec.Saturated)
                     {
@@ -536,29 +542,29 @@ namespace RealisticFiring
                             c.Rows.Add(new Row
                             {
                                 Label = "Elements",
-                                Value = $"{model.ElementTemperature:F0} °C · {status}{P0(model.Health)} health",
+                                Value = $"{Readout.Temperature(model.ElementTemperature)} · {status}{P0(model.Health)} health",
                                 Level = level,
                             });
                         }
                         else
-                            c.Rows.Add(new Row { Label = "Elements", Value = $"{model.ElementTemperature:F0} °C · off" });
+                            c.Rows.Add(new Row { Label = "Elements", Value = $"{Readout.Temperature(model.ElementTemperature)} · off" });
                     }
                 }
                 var condensing = cylinders.Admitted > 0f ? cylinders.Condensed / cylinders.Admitted : 0f;
                 c.Rows.Add(new Row
                 {
                     Label = "Steam used",
-                    Value = condensing >= 0.01f ? $"{engine.exhaustFlowReadOut.Value:F2} kg/s · {P0(condensing)} condensing" : $"{engine.exhaustFlowReadOut.Value:F2} kg/s",
+                    Value = condensing >= 0.01f ? $"{Readout.Mass(engine.exhaustFlowReadOut.Value, "F2")}/s · {P0(condensing)} condensing" : $"{Readout.Mass(engine.exhaustFlowReadOut.Value, "F2")}/s",
                 });
                 // The open cocks' steam to the air, and worn rings and valves blowing to the chimney (#163).
                 if (cylinders.Leaks.CockRate > 0f && engine.cylinderCockControl.Value > 0f)
-                    c.Rows.Add(new Row { Label = "Cylinder cocks", Value = $"open · {cylinders.Leaks.CockRate:F2} kg/s to the air" });
+                    c.Rows.Add(new Row { Label = "Cylinder cocks", Value = $"open · {Readout.Mass(cylinders.Leaks.CockRate, "F2")}/s to the air" });
                 var blow = EngineBlow.EffectiveOf(engine);
                 if (blow >= 0.01f)
                     c.Rows.Add(new Row
                     {
                         Label = "Rings & valves",
-                        Value = $"{P0(blow)} worn · blowing {cylinders.SteadyBlow:F2} kg/s",
+                        Value = $"{P0(blow)} worn · blowing {Readout.Mass(cylinders.SteadyBlow, "F2")}/s",
                         Level = blow >= 0.6f ? AdviceLevel.Act : blow >= 0.25f ? AdviceLevel.Watch : (AdviceLevel?)null,
                     });
             }
@@ -595,7 +601,7 @@ namespace RealisticFiring
             var table = firebox.StokerTableCoal;
             var status = flow.Jammed ? "JAMMED" : P0(firebox.StokerEngineSpeed);
             return new Row { Label = "Stoker",
-                Value = table > .1f ? $"{status} · table {table:F1} kg" : $"{status} · jets {flow.ManifoldPressure:F1} bar",
+                Value = table > .1f ? $"{status} · table {Readout.Mass(table)}" : $"{status} · jets {Readout.Pressure(flow.ManifoldPressure)}",
                 Level = flow.Jammed ? AdviceLevel.Act : firebox.StokerTableLoaded
                     ? AdviceLevel.Watch : (AdviceLevel?)null };
         }
@@ -732,7 +738,7 @@ namespace RealisticFiring
                         GUI.color = old;
                     }
                     kg.normal.textColor = glow > 0.72f ? OverlayArt.Ink : OverlayArt.Cream;
-                    GUI.Label(rect, c.ZoneCoal[i].ToString("F1"), kg);
+                    GUI.Label(rect, Readout.MassValue(c.ZoneCoal[i]).ToString("F1"), kg);
                     if (i == c.Thin && i != aimed)
                     {
                         var old = GUI.color;

@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 
 namespace RealisticFiring.Core
 {
@@ -297,11 +296,11 @@ namespace RealisticFiring.Core
         }
 
         /// <summary>Short crosshair hover status describing the stove's current state.</summary>
-        public string StatusText(bool lighterShortcutEnabled = false)
+        public string StatusText(bool lighterShortcutEnabled = false, DisplayUnits units = default)
         {
             var door = DoorOpen ? "door open" : "door shut";
-            var warmth = WarmthC.ToString("F0", CultureInfo.InvariantCulture) + " °C";
-            var wood = WoodKg.ToString("F1", CultureInfo.InvariantCulture) + " kg wood";
+            var warmth = units.Temperature(WarmthC);
+            var wood = units.Mass(WoodKg) + " wood";
 
             if (Flaming)
                 return $"Caboose stove: burning warmly · {warmth} ({wood}, {door})";

@@ -28,8 +28,7 @@ namespace RealisticFiring.Visuals
 
         /// <summary>The lever valves worked in place on <paramref name="livery"/>, or null.</summary>
         internal static Levers InPlaceFor(string livery) =>
-            LocomotiveProfiles.For(livery)?.Cab.WaterRegulatorInPlace
-            ?? (MakerFitRegistry.TryGetInPlaceWaterRegulators(livery, out var maker) ? maker : null);
+            MakerFitRegistry.TryGetInPlaceWaterRegulators(livery, out var maker) ? maker : null;
 
         private static bool TryCutFit(string livery, out (string Mesh, float RightTurn, float LeftTurn) fit)
         {
@@ -172,14 +171,19 @@ namespace RealisticFiring.Visuals
             var drawn = piece.gameObject.AddComponent<MeshRenderer>();
             drawn.sharedMaterials = cab.Filter.GetComponent<MeshRenderer>().sharedMaterials;
             (control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>()).renderers = new List<Renderer> { drawn };
-            var grip = piece.gameObject.AddComponent<BoxCollider>();
-            var scale = piece.lossyScale;
-            grip.center = mesh.bounds.center;
-            grip.size = new Vector3(
-                Mathf.Max(mesh.bounds.size.x, GripLeast / Mathf.Max(Mathf.Abs(scale.x), 1e-6f)),
-                Mathf.Max(mesh.bounds.size.y, GripLeast / Mathf.Max(Mathf.Abs(scale.y), 1e-6f)),
-                Mathf.Max(mesh.bounds.size.z, GripLeast / Mathf.Max(Mathf.Abs(scale.z), 1e-6f)));
-            spec.colliderGameObjects = new[] { piece.gameObject };
+            if (CompactCabFittings.EightF(cab.Livery))
+                CompactCabFittings.Water(frame, control, cabFrame, spec, pivot, side, layer);
+            else
+            {
+                var grip = piece.gameObject.AddComponent<BoxCollider>();
+                var scale = piece.lossyScale;
+                grip.center = mesh.bounds.center;
+                grip.size = new Vector3(
+                    Mathf.Max(mesh.bounds.size.x, GripLeast / Mathf.Max(Mathf.Abs(scale.x), 1e-6f)),
+                    Mathf.Max(mesh.bounds.size.y, GripLeast / Mathf.Max(Mathf.Abs(scale.y), 1e-6f)),
+                    Mathf.Max(mesh.bounds.size.z, GripLeast / Mathf.Max(Mathf.Abs(scale.z), 1e-6f)));
+                spec.colliderGameObjects = new[] { piece.gameObject };
+            }
             // Shut at the hinge's least: turned back by it, it sits as modeled.
             piece.RotateAround(pivot, control.TransformDirection(spec.jointAxis), -min);
             // A handle whose arc is physically bounded by cab geometry (below the
@@ -195,6 +199,41 @@ namespace RealisticFiring.Visuals
             var at = cabFrame.InverseTransformPoint(pivot);
             return $"'{valve.Id}' is the cab's own regulator on the {(side < 0f ? "left" : "right")}, {turning.Count} parts of '{cab.Filter.name}' " +
                    $"turning {turn:F0} degrees in {Steps} steps on the spindle at ({at.x:F2}, {at.y:F2}, {at.z:F2}) m";
+        }
+
+        // The 4F's loose wheel is a sibling of the native injector holders. Its origin is
+        // the spindle center. Keep the source in place for cab rebuilds and draw its
+        // actual mesh and materials on the rotary, without reading the locked mesh.
+        internal static bool BuildWheel(string name, TrainCar car, Transform interior, Transform root,
+            InteractablePortFeeder feeder, InjectorCircuit circuit, StokerJetControls.Valve valve)
+        {
+            var wheel = feeder.transform.parent?.parent?.Find(name);
+            if (wheel == null || wheel.GetComponent<MeshRenderer>() == null || wheel.GetComponent<MeshFilter>()?.sharedMesh == null
+                || !CopyRotary(car, interior, root, feeder.transform, valve, out var frame, out var control, out var spec, out var layer))
+                return false;
+
+            var cab = CabFrame.Of(car);
+            control.SetPositionAndRotation(wheel.position, cab.rotation);
+            spec.jointAxis = Vector3.down;
+            SetHinge(spec, 2f * HingeLimit); // StokerValveTravel gives water wheels their full two turns.
+            S282InjectorCab.StripHandGuides(control.gameObject);
+            var moving = Object.Instantiate(wheel.gameObject, control, true);
+            CopiedMaterials.Own(moving);
+            var drawn = moving.GetComponent<MeshRenderer>();
+            drawn.enabled = true;
+            (control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>()).renderers = new List<Renderer> { drawn };
+
+            // A shallow grip around the 90 mm rim, clear of the gland and the adjacent
+            // steam handle. Strip the hand guide that followed the donor steam crank.
+            var grip = new GameObject("water wheel grip") { layer = layer };
+            grip.transform.SetParent(control, false);
+            var scale = grip.transform.lossyScale;
+            grip.AddComponent<BoxCollider>().size = new Vector3(.10f / Mathf.Abs(scale.x), .028f / Mathf.Abs(scale.y), .10f / Mathf.Abs(scale.z));
+            spec.colliderGameObjects = new[] { grip };
+            if (!Wire(frame, control, circuit, valve))
+                return false;
+            frame.gameObject.AddComponent<S282InjectorLifetime>().Hide(wheel.gameObject);
+            return true;
         }
 
         // A lever valve worked where it stands: the copied rotary on the

@@ -8,6 +8,7 @@ using RealisticFiring.Diagnostics;
 using RealisticFiring.Sim;
 using RealisticStackEffects;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring
 {
@@ -41,6 +42,8 @@ namespace RealisticFiring
         private static FireController instance;
 
         private void Awake() => instance = this;
+
+        private void Start() => ShownUnits.Start();
 
         /// <summary>Shows a notice under the crosshair, and logs it.</summary>
         internal static void Announce(string text)
@@ -219,7 +222,7 @@ namespace RealisticFiring
 #if !PUBLIC_RELEASE
             Diagnostics.SlowStep.Mark("the S282's oil burner cab");
 #endif
-            try { Upgrades.S282LiveConversion.Tick(); }
+            try { Upgrades.StockLiveConversion.Tick(); }
             catch (System.Exception e) { Faults.Report("the S282's conversion where it stands", null, e); }
 #if !PUBLIC_RELEASE
             Diagnostics.SlowStep.Mark("the S282's conversion where it stands");
@@ -359,7 +362,7 @@ namespace RealisticFiring
             // The step, not its live figures, so a changing count does not
             // repeat it; lit with the lighter, the same step says so again.
             var reading = ReadOil(oil);
-            var advice = FiringAdvice.ForOil(reading);
+            var advice = FiringAdvice.ForOil(reading, Readout);
             var step = FireUpStep(reading, advice);
             if (step != null && step != lastFireUpStep)
                 Notify(advice.Text);
@@ -459,7 +462,7 @@ namespace RealisticFiring
             if (stop == HandPumpStop.None || pumpTold)
                 return;
             pumpTold = true;
-            Notify(HandPump.Notice(stop, Gauge(InjectorRig.HandPumpMaxPressure), ownTanks));
+            Notify(HandPump.Notice(stop, Gauge(InjectorRig.HandPumpMaxPressure), ownTanks, Readout));
         }
 
         private InjectorRig hoseRig;
@@ -497,7 +500,7 @@ namespace RealisticFiring
                 Notify(washed ? "Water hose: boiler washed out, filling it with fresh water" : "Water hose filling the boiler");
             else if (rig.HoseIn && rig.HoseOpening > 0f)
                 Notify(rig.BoilerPressure > InjectorRig.HoseMaxPressure
-                    ? $"Water hose stopped: the boiler has pressure; a hose fills only a cold boiler, under about {InjectorRig.HoseMaxGauge:F1} bar"
+                    ? $"Water hose stopped: the boiler has pressure; a hose fills only a cold boiler, under about {Readout.Pressure(InjectorRig.HoseMaxGauge)}"
                     : "Water hose stopped: the boiler is full to the top of the glass; shut the stand's valve");
         }
 
@@ -515,9 +518,9 @@ namespace RealisticFiring
                 return;
             wasSteaming = rig.Steaming;
             if (rig.Steaming)
-                Notify($"Direct steam: the plant's steam into the boiler, up to its {InjectorRig.PlantGauge:F1} bar; its water raises the glass");
+                Notify($"Direct steam: the plant's steam into the boiler, up to its {Readout.Pressure(InjectorRig.PlantGauge)}; its water raises the glass");
             else if (!rig.SteamFull && rig.HoseIn && rig.HoseSteam > 0f && rig.BoilerPressure >= InjectorRig.PlantPressure - 0.2f)
-                Notify($"Direct steam: the boiler stands at the plant's {InjectorRig.PlantGauge:F1} bar; light the fire, shut the valve, and take the hose off");
+                Notify($"Direct steam: the boiler stands at the plant's {Readout.Pressure(InjectorRig.PlantGauge)}; light the fire, shut the valve, and take the hose off");
         }
 
         private InjectorRig pumpedRig;
@@ -828,7 +831,8 @@ namespace RealisticFiring
                 return DescribeLever(circuit, pressure);
             // Its own steam valve: say where both valves sit and what to do next.
             var flow = circuit.Flow;
-            var valves = $"injector steam {InjectorValves.Position(circuit.SteamValve.Value)}, water {circuit.WaterValve.Value:P0}"
+            var valves = $"injector steam {InjectorValves.Position(circuit.SteamValve.Value)}"
+                         + (circuit.FixedWater ? ", fixed lifting" : $", water {circuit.WaterValve.Value:P0}")
                          + (circuit.TenderValveShut ? ", tender valve shut" : "");
             switch (flow.State)
             {
@@ -840,7 +844,7 @@ namespace RealisticFiring
                     if (flow.Overflow < WorkingSpill)
                         return working;
                     var least = circuit.Injector.Spec.LeastShare(pressure);
-                    return circuit.WaterValve.Value < least
+                    return circuit.WaterValve?.Value < least
                         ? $"{working}, spilling {flow.Overflow:F1} kg/s: open the water valve past {least:P0} to feed without waste"
                         : $"{working}, spilling {flow.Overflow:F1} kg/s: the boiler is full";
                 }
@@ -849,7 +853,7 @@ namespace RealisticFiring
                 case InjectorState.NoWater when circuit.TenderValveShut:
                     return $"{valves}: NO WATER, steam blowing at the overflow: open the tender water valve";
                 case InjectorState.NoWater:
-                    return circuit.WaterValve.Value <= InjectorSpec.OpenThreshold
+                    return circuit.WaterValve?.Value <= InjectorSpec.OpenThreshold
                         ? $"{valves}: NO WATER, steam blowing at the overflow: open the water valve first"
                         : $"{valves}: NO WATER (tender dry)";
                 default:

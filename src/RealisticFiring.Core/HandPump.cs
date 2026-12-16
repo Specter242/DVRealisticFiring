@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace RealisticFiring.Core
 {
     /// <summary>What stops the boiler hand pump from putting water in while its key is held.</summary>
@@ -72,7 +70,7 @@ namespace RealisticFiring.Core
         /// </summary>
         /// <param name="mostGauge">The most it pumps against, gauge bar.</param>
         /// <param name="ownTanks">A tank engine, carrying its own water.</param>
-        public static string Notice(HandPumpStop stop, float mostGauge, bool ownTanks = false)
+        public static string Notice(HandPumpStop stop, float mostGauge, bool ownTanks = false, DisplayUnits units = default)
         {
             switch (stop)
             {
@@ -83,7 +81,7 @@ namespace RealisticFiring.Core
                 case HandPumpStop.HoseFilling:
                     return "The shed's water hose is already filling the boiler";
                 case HandPumpStop.Pressure:
-                    return $"The hand pump cannot force water in above {Bar(mostGauge)} bar";
+                    return $"The hand pump cannot force water in above {units.Pressure(mostGauge, "F0")}";
                 case HandPumpStop.NoTender:
                     return "The hand pump has no water: couple the tender";
                 case HandPumpStop.NoWater:
@@ -97,7 +95,7 @@ namespace RealisticFiring.Core
 
         /// <summary>The Water page's row while it is worked: its rate, or what stops it.</summary>
         /// <param name="rate">Water it put in on the last tick, kg/s.</param>
-        public static string Row(HandPumpStop stop, float rate, float mostGauge)
+        public static string Row(HandPumpStop stop, float rate, float mostGauge, DisplayUnits units = default)
         {
             switch (stop)
             {
@@ -106,7 +104,7 @@ namespace RealisticFiring.Core
                 case HandPumpStop.HoseFilling:
                     return "hose filling";
                 case HandPumpStop.Pressure:
-                    return $"over {Bar(mostGauge)} bar";
+                    return $"over {units.Pressure(mostGauge, "F0")}";
                 case HandPumpStop.NoTender:
                     return "no tender";
                 case HandPumpStop.NoWater:
@@ -114,10 +112,8 @@ namespace RealisticFiring.Core
                 case HandPumpStop.BoilerFull:
                     return "boiler full";
                 default:
-                    return rate.ToString("F1", CultureInfo.CurrentCulture) + " kg/s";
+                    return units.Mass(rate) + "/s";
             }
         }
-
-        private static string Bar(float gauge) => gauge.ToString("F0", CultureInfo.CurrentCulture);
     }
 }

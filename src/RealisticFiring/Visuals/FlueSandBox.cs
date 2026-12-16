@@ -8,6 +8,7 @@ using LocoSim.Implementations;
 using LocoSim.Resources;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -143,7 +144,7 @@ namespace RealisticFiring.Visuals
             pose.SetParent(transform, false);
             pose.localPosition = center + new Vector3(0f, size.y * 0.3f, 0f);
             pose.localRotation = Quaternion.Euler(35f, 0f, 0f);
-            gameObject.AddComponent<HoverName>().Source = () => $"Flue sand: {Available:F0} kg (fill the sand scoop here, a quart at a time; throw it in through the peephole under a hard pull)";
+            gameObject.AddComponent<HoverName>().Source = () => $"Flue sand: {Readout.Mass(Available, "F0")} (fill the sand scoop here, a quart at a time; throw it in through the peephole under a hard pull)";
         }
 
         internal bool BindEngine(TrainCar engine)

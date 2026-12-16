@@ -40,8 +40,8 @@ namespace RealisticFiring.Sim
         public static bool IsSupported(TrainCar car) =>
             car != null && car.carLivery != null && !LeftStock.IsExcluded(car)
             && IsSupported(car.carLivery.id, car.carLivery.parentType != null ? car.carLivery.parentType.id : null)
-            // An S282 converted to oil burns no coal: none of coal firing's fittings go on it.
-            && !S282OilConversion.IsOil(car);
+            // An oil burner burns no coal: none of coal firing's fittings go on it.
+            && !OilBurnerFit.IsOilBurner(car);
 
         public static void Register(RealisticFirebox firebox)
         {

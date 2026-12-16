@@ -8,14 +8,14 @@ using UnityEngine;
 
 namespace RealisticFiring.Visuals
 {
-    /// <summary>Use the S282's real grips instead of helpers that reach across other controls.</summary>
+    /// <summary>Use stock real grips instead of oversized helpers that reach across other controls.</summary>
     internal sealed class S282InteractionAreas : MonoBehaviour
     {
         private readonly List<(Collider Collider, bool Enabled)> originals = new List<(Collider, bool)>();
 
         internal static void Attach(TrainCar car, Transform interior)
         {
-            if (car?.carLivery?.id != "LocoS282A" || interior == null) return;
+            if ((car?.carLivery?.id != "LocoS282A" && !Sim.StockOilConversion.IsOil(car)) || interior == null) return;
             var fitted = interior.GetComponent<S282InteractionAreas>();
             if (fitted == null) interior.gameObject.AddComponent<S282InteractionAreas>();
             else fitted.StartCoroutine(fitted.Start()); // A rebuilt manifold has new native areas.

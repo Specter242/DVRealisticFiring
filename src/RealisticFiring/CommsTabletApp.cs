@@ -27,6 +27,7 @@ namespace RealisticFiring
             internal Action<int> HideSlotsFrom;
             internal bool Held, Read;
             internal float RefreshAt;
+            internal (bool, bool) ReadUnits;
             internal int ReadPage = -1;
             internal TrainCar ReadCar;
         }
@@ -97,7 +98,7 @@ namespace RealisticFiring
             var car = TargetCar(v);
             if (v.Read && v.Panel.UpdateAim())
                 v.Invalidate();
-            if (v.Read && Time.unscaledTime < v.RefreshAt && v.ReadPage == page && v.ReadCar == car)
+            if (v.Read && Time.unscaledTime < v.RefreshAt && v.ReadPage == page && v.ReadCar == car && v.ReadUnits == ShownUnits.DisplayKey)
                 return;
             ReadNow(v, car);
             v.Invalidate();
@@ -143,6 +144,7 @@ namespace RealisticFiring
             v.Read = true;
             v.ReadPage = page;
             v.ReadCar = car;
+            v.ReadUnits = ShownUnits.DisplayKey;
             v.RefreshAt = Time.unscaledTime + 1f;
         }
 

@@ -29,6 +29,8 @@ namespace RealisticFiring.AdapterCheck
             (UpgradeId.S282OilBurner, "s282OilBurner", "OilBurnerFromHost"),
             (UpgradeId.S282TwoPersonCab, "s282TwoPerson", "TwoPersonCabFromHost"),
             (UpgradeId.S282SecondAirPump, "s282SecondAirPump", "SecondAirPumpFromHost"),
+            (UpgradeId.S060OilBurner, "s060OilBurner", "S060OilBurnerFromHost"),
+            (UpgradeId.Speedometer, "speedometer", "SpeedometerFromHost"),
         };
 
         internal static void Run(Action<bool, string> check)
@@ -49,7 +51,7 @@ namespace RealisticFiring.AdapterCheck
                 "OverFireJets declares BrickArch as its sole prerequisite");
 
             // Binary compatibility with pre-compiled RealisticFiring.Multiplayer.dll:
-            // all 9 host-override members must remain public static bool? FieldInfo
+            // all host-override members must remain public static bool? FieldInfo
             // members (never properties), and table-driven accessors must route directly
             // through those exact static fields.
             var fittingsType = typeof(Fittings);
@@ -63,18 +65,22 @@ namespace RealisticFiring.AdapterCheck
                     allHostFieldsValid = false;
             }
             check(allHostFieldsValid,
-                "all 9 Fittings *FromHost overrides are public static bool? fields (not properties) for binary compatibility");
+                "all Fittings *FromHost overrides are public static bool? fields (not properties) for binary compatibility");
 
             // Save record round-trip preserves exact keys and unknown future keys.
             var bought = new bool[Fittings.All.Count];
             bought[(int)UpgradeId.BrickArch] = true;
             bought[(int)UpgradeId.S282Booster] = true;
             bought[(int)UpgradeId.AutomaticFireDoor] = true;
+            bought[(int)UpgradeId.S060OilBurner] = true;
+            bought[(int)UpgradeId.Speedometer] = true;
             var json = new JObject { ["futureKey"] = true };
             var wrote = Fittings.WriteRecord(json, bought);
             check(wrote && json["brickArch"]?.Value<bool>() == true
                   && json["s282Booster"]?.Value<bool>() == true
                   && json["automaticFireDoor"]?.Value<bool>() == true
+                  && json["s060OilBurner"]?.Value<bool>() == true
+                  && json["speedometer"]?.Value<bool>() == true
                   && json["overFireJets"] == null
                   && json["futureKey"]?.Value<bool>() == true,
                 "Fittings.WriteRecord writes only bought keys and preserves unknown keys");
@@ -130,7 +136,21 @@ namespace RealisticFiring.AdapterCheck
                     "Always fitted converts every S282, in sandbox too");
                 settings.S282OilBurner = UpgradeRule.BuyInCareer;
 
-                // The S282's second air pump is an improvement: sandbox has it, a career once bought, Never fitted none.
+                var gaugeBought = new HashSet<UpgradeId> { UpgradeId.Speedometer };
+                check(Fittings.EvaluateFitted(UpgradeId.Speedometer, settings, () => false, noneBought.Contains)
+                      && !Fittings.EvaluateFitted(UpgradeId.Speedometer, settings, () => true, noneBought.Contains)
+                      && Fittings.EvaluateFitted(UpgradeId.Speedometer, settings, () => true, gaugeBought.Contains),
+                    "the cab speedometer comes in sandbox and is bought in a career");
+                settings.Speedometer = UpgradeRule.NeverFitted;
+                check(Fittings.CurrentRules(settings).Speedometer == Core.FittingRule.NeverFitted
+                      && !Fittings.EvaluateFitted(UpgradeId.Speedometer, settings, () => true, gaugeBought.Contains),
+                    "Never fitted hides a purchased speedometer");
+                settings.Speedometer = UpgradeRule.AlwaysFitted;
+                check(Fittings.CurrentRules(settings).Speedometer == Core.FittingRule.AlwaysFitted
+                      && Fittings.EvaluateFitted(UpgradeId.Speedometer, settings, () => true, noneBought.Contains),
+                    "Always fitted gives a career engine its stock speedometer");
+                settings.Speedometer = UpgradeRule.BuyInCareer;
+
                 var pumpBought = new HashSet<UpgradeId> { UpgradeId.S282SecondAirPump };
                 check(Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => false, noneBought.Contains)
                       && !Fittings.EvaluateFitted(UpgradeId.S282SecondAirPump, settings, () => true, noneBought.Contains)

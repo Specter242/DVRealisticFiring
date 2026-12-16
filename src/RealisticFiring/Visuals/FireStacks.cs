@@ -55,12 +55,12 @@ namespace RealisticFiring.Visuals
         }
 
         // The steam going up the stack, kg/s: the engine's exhaust, the
-        // blower's, and the air pump's, as the exhaust works them out.
+        // booster's, the blower's, and the air pump's, as the exhaust works them out.
         private static float StackSteam(SteamExhaust exhaust)
         {
             if (exhaust == null)
                 return 0f;
-            return Mathf.Max(0f, exhaust.exhaustFlow.Value) + Mathf.Max(0f, BlowerFit.BlowerSteam(exhaust)) + BlowerFit.PumpSteam(exhaust);
+            return Mathf.Max(0f, exhaust.exhaustFlow.Value) + BlowerFit.BoosterSteam(exhaust) + Mathf.Max(0f, BlowerFit.BlowerSteam(exhaust)) + BlowerFit.PumpSteam(exhaust);
         }
 
         // The stock total flow through the smokebox counts the stack's natural

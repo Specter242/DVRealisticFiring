@@ -113,8 +113,8 @@ namespace RealisticFiring.Visuals
         {
             // The interior where the car is, before anything is read from it (CabRay).
             CabRay.Settle(car);
-            // An S282 converted to oil has no grate to drop (S282OilCab).
-            if (car == null || interior == null || interior.Find(RootName) != null || S282OilCab.IsConverted(car) || !FireboxRegistry.TryGet(car, out var firebox))
+            // An oil burner has no grate to drop (S282OilCab).
+            if (car == null || interior == null || interior.Find(RootName) != null || OilBurnerFit.IsOilBurner(car) || !FireboxRegistry.TryGet(car, out var firebox))
                 return null;
             var controller = car.SimController;
             var flow = controller != null ? controller.SimulationFlow : null;
@@ -162,11 +162,37 @@ namespace RealisticFiring.Visuals
             }
 
             var offset = SeatFor(car);
+            if (CompactCabFittings.Fits(car.carLivery.id)
+                && CompactCabFittings.DropGrate(car, root.transform, cabPrefab, dump, offset, port, Notches, hover))
+            {
+                root.SetActive(true);
+                return $"drop grate in its deck bearing, {offset.x:F3} m across and {offset.z:F3} m along from '{dump.name}'";
+            }
             var spot = dump.position + car.transform.TransformVector(offset);
-            var onFloor = StokerCab.TryFindFloor(car, spot + car.transform.up * SearchAbove, out var floor);
-            if (!onFloor)
+            var onFloor = true;
+            Vector3 floor;
+            var stand = BoringCabFittings.TryGet(car.carLivery.id, "grate", out var boringPedestal);
+            if (stand && LocomotiveProfiles.For(car.carLivery.id).Cab.BoringDeckHeight is float deck)
+            {
+                var at = car.transform.InverseTransformPoint(spot);
+                floor = car.transform.TransformPoint(new Vector3(at.x, deck, at.z));
+            }
+            else if (!StokerCab.TryFindFloor(car, spot + car.transform.up * SearchAbove, out floor))
+            {
+                onFloor = false;
                 floor = spot + car.transform.up * FallbackRise;
+            }
 
+            var pedestal = car.carLivery.id == SantaFeBr95Fittings.Br95
+#if !PUBLIC_RELEASE
+                && !DevPlacements.ContainsKey(car.carLivery.id)
+#endif
+                ? SantaFeBr95Fittings.Get("grate95") : null;
+            if (pedestal != null)
+            {
+                floor = SantaFeBr95Fittings.Mount(car, root.transform, "grate95", pedestal, cabPrefab).position;
+                onFloor = true;
+            }
             var holder = StokerCab.BuildFloorLever(cabPrefab, root.transform, car, floor, RealisticFirebox.DropGrateControl.Id,
                 RealisticFirebox.DropGrateControl.PortId, port, Notches, hover);
             if (holder == null)
@@ -174,7 +200,25 @@ namespace RealisticFiring.Visuals
                 Object.Destroy(root);
                 return $"no cylinder cock lever in the {StokerCab.SourceLivery} cab to copy for the drop grate";
             }
-            if (sourceControl != null)
+            if (pedestal != null)
+            {
+                // The donor's cylinder-cock linkage projects below the wooden deck.
+                // The pedestal supplies its own pin through the moving handle.
+                foreach (var r in holder.GetComponentsInChildren<MeshRenderer>(true))
+                    if (r.name.StartsWith("s282_lever_cylinder_cock_part"))
+                        r.enabled = false;
+            }
+            if (stand)
+            {
+                // The crank hangs 109 mm below the pivot. Seat the entire copy
+                // (including its static interaction box) in the raised bearings.
+                var control = holder.Find(StokerCab.SourceLeverControl);
+                var facing = FiringFrame.Of(car).rotation;
+                holder.rotation = facing * Quaternion.Inverse(control.localRotation);
+                holder.position += floor + car.transform.up * BoringCabFittings.PivotHeight - control.position;
+                BoringCabFittings.Mount(boringPedestal, root.transform, floor, facing);
+            }
+            else if (sourceControl != null)
                 StokerCab.PlaceFloorLabel(holder, root.transform, sourceControl, sourceLabel, car, floor, "DROP GRATE");
             root.SetActive(true);
 

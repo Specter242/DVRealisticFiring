@@ -996,6 +996,9 @@ namespace RealisticFiring.Sim
 
         public override void SetSaveStateData(JObject savedData)
         {
+            // A pending oil conversion can also be reversed by loading the world.
+            if (RealisticOilFirebox.IsOilSave(savedData))
+                savedData = RealisticOilFirebox.ReturnToCoal(savedData);
             SmokeFees.Restore(savedData);
             Fees.Restore(savedData);
             var fireOn = savedData.GetBool(FireOnSaveKey) == true;

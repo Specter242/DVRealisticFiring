@@ -7,7 +7,11 @@ using UnityEngine;
 
 namespace RealisticFiring.Visuals
 {
- internal sealed class S282ManifoldModel
+    /// <summary>
+    /// Modeled stoker manifolds from tools/stoker-manifold. The static mesh carries
+    /// the valve bodies and plumbing. StokerCab.AttachModel seats the moving controls, plates and gauges.
+    /// </summary>
+    internal sealed class S282ManifoldModel
     {
         internal const string ModelFile = "S282StokerManifold.json";
         internal const string OnePersonModelFile = "S282StokerManifoldOnePerson.json";
@@ -27,6 +31,13 @@ namespace RealisticFiring.Visuals
 
         public float WheelScale { get; set; } = 1f;
         public Piece[] Meshes { get; set; }
+        public Piece[] FeedBracket { get; set; }
+        public Piece ReverseStand { get; set; }
+        public Piece ReverseLever { get; set; }
+        public float[] ReversePivot { get; set; }
+        public ValveAnchor FeedValve { get; set; }
+        public GaugeAnchor FeedGauge { get; set; }
+        internal bool IsNorthern => Place == "FEF-3" || Place == "S484-840A";
         public ValveAnchor[] Valves { get; set; }
         public GaugeAnchor[] Gauges { get; set; }
 
@@ -60,34 +71,40 @@ namespace RealisticFiring.Visuals
             public float Radius { get; set; }
         }
 
-        private static S282ManifoldModel loadedTwoPerson;
-        private static bool attemptedTwoPerson;
-        private static S282ManifoldModel loadedOnePerson;
-        private static bool attemptedOnePerson;
+        internal const string FefFile = "Fef3StokerManifold.json";
+        internal const string S484File = "S484StokerManifold.json";
+        internal const string Hudson = "S464-730";
+        internal const string HudsonFile = "HudsonStokerManifold.json";
+        private static readonly Dictionary<string, S282ManifoldModel> Models = new Dictionary<string, S282ManifoldModel>();
 
-        /// <summary>The two-person model from the mod's folder, read once; false when missing or unusable.</summary>
-        internal static bool TryLoad(out S282ManifoldModel model) => TryLoad(twoPerson: true, out model);
+        internal static string FileFor(string livery, bool twoPerson) =>
+            livery == "FEF-3" ? FefFile : livery == "S484-840A" ? S484File :
+            livery == Hudson ? HudsonFile : livery == Livery ? (twoPerson ? ModelFile : OnePersonModelFile) : null;
 
-        /// <summary>The S282's modeled stoker manifold for the two-person or one-person cab, read once.</summary>
-        internal static bool TryLoad(bool twoPerson, out S282ManifoldModel model)
+        internal static bool TryLoad(out S282ManifoldModel model) => TryLoad(Livery, true, out model);
+
+        // Cache failures too, so a missing optional model warns just once per file.
+        internal static bool TryLoad(string livery, bool twoPerson, out S282ManifoldModel model)
         {
-            ref var attempted = ref (twoPerson ? ref attemptedTwoPerson : ref attemptedOnePerson);
-            ref var loaded = ref (twoPerson ? ref loadedTwoPerson : ref loadedOnePerson);
-            if (!attempted)
+            model = null;
+            var file = FileFor(livery, twoPerson);
+            if (file == null)
+                return false;
+            if (!Models.TryGetValue(file, out model))
             {
-                attempted = true;
-                var file = twoPerson ? ModelFile : OnePersonModelFile;
-                var path = Path.Combine(Main.Mod.Path, file);
                 try
                 {
-                    loaded = LoadFromFile(path);
+                    var loaded = LoadFromFile(Path.Combine(Main.Mod.Path, file));
+                    if ((file == FefFile || file == S484File || loaded.IsNorthern) && loaded.Place != livery)
+                        throw new InvalidDataException("wrong cab");
+                    model = loaded;
                 }
                 catch (Exception e)
                 {
-                    Main.Mod.Logger.Warning($"S282 stoker manifold ({(twoPerson ? "two-person" : "one-person")}): the modeled one not used ({e.Message}); built from parts as before");
+                    Main.Mod.Logger.Warning($"{file} unavailable ({e.Message}), building the manifold from parts");
                 }
+                Models[file] = model;
             }
-            model = loaded;
             return model != null;
         }
 
@@ -111,7 +128,18 @@ namespace RealisticFiring.Visuals
                 throw new InvalidDataException("no seat");
             if (Meshes == null || !Meshes.Any(m => m.Lod == 0))
                 throw new InvalidDataException("no mesh");
-            foreach (var m in Meshes)
+            if (IsNorthern && (ReversePivot?.Length != 3 || ReverseStand == null || ReverseLever == null
+                || FeedGauge?.At?.Length != 3 || FeedValve?.At?.Length != 3 || FeedValve.Label?.Length != 3
+                || Gauges?.Length != 3 || !GaugeOrder.All(key => Gauges.Any(g => g.Reading == key))
+                || !Meshes.Any(m => m.Lod == 1) || Valves == null
+                || Valves.Count(v => v.Valve == "copy") != (Place == "FEF-3" ? 1 : 0)))
+                throw new InvalidDataException("incomplete Northern cab fittings");
+            if (Place == "hudson" && (ReverseStand == null || ReverseLever == null))
+                throw new InvalidDataException("missing Hudson reverse valve or handle");
+            if (Place == "hudson" && (FeedBracket == null || !FeedBracket.Any(m => m.Lod == 0) || !FeedBracket.Any(m => m.Lod == 1)))
+                throw new InvalidDataException("missing Hudson feedwater gauge bracket");
+            foreach (var m in Meshes.Concat(FeedBracket ?? Array.Empty<Piece>())
+                .Concat(new[] { ReverseStand, ReverseLever }.Where(piece => piece != null)))
             {
                 var n = m.Vertices?.Length ?? 0;
                 if (n == 0 || m.Normals?.Length != n || m.Uv?.Length != n || m.Triangles == null || m.Triangles.Length % 3 != 0
@@ -146,16 +174,17 @@ namespace RealisticFiring.Visuals
             return Quaternion.LookRotation(forward, Mathf.Abs(Vector3.Dot(forward, Vector3.up)) > 0.99f ? Vector3.forward : Vector3.up);
         }
 
-        private readonly Dictionary<int, Mesh> meshCache = new Dictionary<int, Mesh>();
+        private readonly Dictionary<Piece, Mesh> meshCache = new Dictionary<Piece, Mesh>();
 
-        internal Mesh Mesh(int lod)
+        internal Mesh Mesh(int lod) => Mesh(Meshes.FirstOrDefault(m => m.Lod == lod));
+
+        internal Mesh Mesh(Piece p)
         {
-            if (meshCache.TryGetValue(lod, out var cached) && cached != null)
-                return cached;
-            var p = Meshes.FirstOrDefault(m => m.Lod == lod);
             if (p == null)
                 return null;
-            var mesh = new Mesh { name = $"RealisticFiring S282 stoker manifold ({Place}) LOD{lod}" };
+            if (meshCache.TryGetValue(p, out var cached) && cached != null)
+                return cached;
+            var mesh = new Mesh { name = $"RealisticFiring {p.Name} ({Place}) LOD{p.Lod}" };
             if (p.Vertices.Length > 65000)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.vertices = p.Vertices.Select(V).ToArray();
@@ -164,7 +193,7 @@ namespace RealisticFiring.Visuals
             mesh.triangles = p.Triangles;
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();
-            meshCache[lod] = mesh;
+            meshCache[p] = mesh;
             return mesh;
         }
 

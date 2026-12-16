@@ -4,14 +4,13 @@ using LocoSim.Implementations;
 namespace RealisticFiring.Sim
 {
     /// <summary>
-    /// The oil feed of an S282 converted to oil (<see cref="S282OilConversion"/>):
+    /// The oil feed of a stock engine converted to oil (<see cref="StockOilConversion"/>):
     /// the ports and port references of the stoker a CCL oil burner fakes its
     /// feed with, so <see cref="OilFeed"/> runs it the same way. Its control
-    /// is the firing valve (<see cref="S282OilConversion.FiringValve"/>); with
-    /// no tender ports on the engine, the oil comes from the tender's coal
-    /// pile, which holds it (<see cref="S282OilConversion.TenderPile"/>).
+    /// is the firing valve (<see cref="StockOilConversion.FiringValve"/>); the
+    /// oil comes from the S060 bunker or the S282 tender's coal pile (<see cref="StockOilConversion.TenderPile"/>).
     /// </summary>
-    internal sealed class S282OilFeedDefinition : SimComponentDefinition
+    internal sealed class StockOilFeedDefinition : SimComponentDefinition
     {
         /// <summary>Tender units (litres of oil) per firebox kg.</summary>
         public float TenderPerFireboxKg = 1f;

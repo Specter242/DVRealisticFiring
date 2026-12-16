@@ -50,7 +50,7 @@ namespace RealisticFiring.Upgrades
             /// Bought or set fitted but not yet on <c>car</c> (null: the fleet) as it
             /// was built, or null: the oil conversion, which comes once the engine
             /// stands with nobody aboard, or at the next load
-            /// (<see cref="S282LiveConversion"/>). Says so in its standing.
+            /// (<see cref="StockLiveConversion"/>). Says so in its standing.
             /// </summary>
             public Func<TrainCar, string> PendingFor = _ => null;
 
@@ -209,6 +209,18 @@ namespace RealisticFiring.Upgrades
             BoughtLineForLoco = id => $"Bought. {id} has its over-fire jets now: open the JETS valve in its cab.",
         };
 
+        internal static readonly Upgrade Speedometer = new Upgrade
+        {
+            Id = UpgradeId.Speedometer,
+            Flag = UpgradeMask.Speedometer,
+            Name = "Speedometer",
+            Price = 5_000,
+            Page = "A cab gauge showing speed in km/h. One purchase fits every S282 and S060.",
+            PerLocoPage = "A cab gauge showing speed in km/h. Fitted to this locomotive only.",
+            BoughtLine = "Bought. Every S282 and S060 now has a speedometer.",
+            BoughtLineForLoco = id => $"Bought. {id} now has a speedometer.",
+        };
+
  public const double AutoFireDoorPrice = 10_000;
 
         internal static readonly Upgrade AutoFireDoor = new Upgrade
@@ -361,7 +373,7 @@ namespace RealisticFiring.Upgrades
 
         // Coal firing's upgrades on an S282 built or bought to burn oil (null: the fleet's S282s, for the stoker alone).
         private static string CoalOnly(TrainCar car) =>
-            car != null && (S282OilConversion.IsOil(car) || S282OilConversion.ConvertedNow(car))
+            car != null && (StockOilConversion.IsOil(car) || StockOilConversion.ConvertedNow(car))
                 ? $"Not on an oil burner: {car.ID} burns oil"
                 : null;
 
@@ -371,24 +383,26 @@ namespace RealisticFiring.Upgrades
             : null;
 
         // The conversion bought (or set fitted) and not yet built: the engine, or any S282 loaded.
-        // Each comes out where it stands once it is safe, or at the next load (S282LiveConversion).
-        private static string OilPending(TrainCar car)
+        // Each comes out where it stands once it is safe, or at the next load (StockLiveConversion).
+        private static string OilPending(TrainCar car, string livery)
         {
-            if (!Main.Session.S282OilBurner)
+            if (!StockOilConversion.Enabled(livery))
                 return null;
             if (car != null)
-                return S282OilConversion.Pending(car)
-                    ? (S282OilConversion.ConvertedNow(car) ? "Bought: " : "") + S282LiveConversion.KioskLine(car, S282OilConversion.ConvertedNow(car))
+                return StockOilConversion.Pending(car)
+                    ? (StockOilConversion.ConvertedNow(car) ? "Bought: " : "") + StockLiveConversion.KioskLine(car, StockOilConversion.ConvertedNow(car))
                     : null;
             var spawner = CarSpawner.Instance;
-            var pending = spawner != null && spawner.AllCars != null ? spawner.AllCars.Where(S282OilConversion.Pending).ToList() : new List<TrainCar>();
+            var pending = spawner != null && spawner.AllCars != null ? spawner.AllCars.Where(c => c != null && c.carLivery?.id == livery && StockOilConversion.Pending(c)).ToList() : new List<TrainCar>();
             if (pending.Count == 0)
                 return null;
-            var fuel = Fittings.OilBurner ? "oil" : "coal again";
-            var later = !S282LiveConversion.Works || Net.InSession;
-            return (Fittings.OilBurner ? "Bought: " : "") + (later
-                ? $"the S282s are in the shops, and come out burning {fuel} when the game next loads (save, then load it)."
-                : $"the S282s go into the shops as each stands with nobody aboard, and come out burning {fuel} ({pending.Count} still to go: "
+            var engines = livery == StockOilConversion.TankLivery ? "S060s" : "S282s";
+            var fitted = Fittings.Has(StockOilConversion.Flag(livery), null);
+            var fuel = fitted ? "oil" : "coal again";
+            var later = !StockLiveConversion.Works || Net.InSession;
+            return (fitted ? "Bought: " : "") + (later
+                ? $"the {engines} are in the shops, and come out burning {fuel} when the game next loads (save, then load it)."
+                : $"the {engines} go into the shops as each stands with nobody aboard, and come out burning {fuel} ({pending.Count} still to go: "
                   + string.Join(", ", pending.Take(4).Select(c => c.ID)) + (pending.Count > 4 ? ", ..." : "") + ").");
         }
 
@@ -412,7 +426,7 @@ namespace RealisticFiring.Upgrades
                 : Main.Settings != null && !Main.Settings.RealisticOilBurners ? "Needs the mod's realistic oil burners (the mod's menu, then a restart)."
                 : "Restart the game first: the mod's menu had it never fitted when the game started.",
             Missing = () => Main.Session.S282OilBurner ? null : "the game needs a restart after the mod's menu changed",
-            PendingFor = OilPending,
+            PendingFor = car => OilPending(car, StockOilConversion.Livery),
             BoughtLine = "Bought. The S282s go to the shops as each stands with nobody aboard, and come out burning oil where they stood (in a multiplayer session, at the next load).",
             BoughtLineForLoco = id => $"Bought. {id} goes to the shops once it stands with nobody aboard, and comes out burning oil where it stood (in a multiplayer session, at the next load).",
             Engines = "every S282",
@@ -421,9 +435,9 @@ namespace RealisticFiring.Upgrades
  public const double BackToCoalPrice = 10_000;
 
         // Why the page (an engine's, or the fleet's for a null car) doesn't sell Back to coal.
-        private static string BackToCoalNotOffered(TrainCar car, string id)
+        private static string BackToCoalNotOffered(Upgrade burner, string id)
         {
-            switch (OilBurner.Rule())
+            switch (burner.Rule())
             {
                 case UpgradeRule.AlwaysFitted: return "the mod's menu sets the oil burner always fitted";
                 case UpgradeRule.NeverFitted: return "the mod's menu sets the oil burner never fitted";
@@ -431,9 +445,9 @@ namespace RealisticFiring.Upgrades
             if (!Fittings.InCareer)
                 return "in sandbox an engine stays as it came";
             if (!Fittings.IsPerLocomotive)
-                return "the S282s have no oil burner bought for them all";
-            if (Fittings.IsBought(UpgradeId.S282OilBurner))
-                return "the oil burner was bought for every S282: Back to coal for them all is on the fleet-wide Upgrades screen (Career upgrade scope, in the mod's settings)";
+                return "no oil burner bought fleet-wide";
+            if (Fittings.IsBought(burner.Id))
+                return $"the oil burner was bought for {burner.Engines}: Back to coal for them all is on the fleet-wide Upgrades screen (Career upgrade scope, in the mod's settings)";
             return $"{id ?? "this engine"} has no oil burner bought for it";
         }
 
@@ -454,7 +468,7 @@ namespace RealisticFiring.Upgrades
                           "The oil burner's price is not refunded, and converting it to oil again costs the full price.",
             SessionBuilt = () => Main.Session.S282OilBurner,
             Waiting = () => Main.Session.S282OilBurner ? null : "Restart the game first: the mod's menu had the oil burner never fitted when the game started.",
-            NotOffered = BackToCoalNotOffered,
+            NotOffered = (_, id) => BackToCoalNotOffered(OilBurner, id),
             BoughtLine = "Bought. The S282s go to the shops as each stands with nobody aboard, and come out burning coal where they stood (in a multiplayer session, at the next load).",
             BoughtLineForLoco = id => $"Bought. {id} goes to the shops once it stands with nobody aboard, and comes out burning coal where it stood (in a multiplayer session, at the next load).",
             Engines = "every S282",
@@ -531,11 +545,47 @@ namespace RealisticFiring.Upgrades
             Engines = "every S282",
         };
 
-        internal static readonly Upgrade[] All = { Arch, Jets, AutoFireDoor, Snifting, DriftingValve, ByPass, Stoker, FeedPump, Booster, OilBurner, BackToCoal, TwoPersonCab, OnePersonCab, SecondAirPump };
+        internal static readonly Upgrade TankBurner = new Upgrade
+        {
+            Id = UpgradeId.S060OilBurner,
+            Flag = UpgradeMask.S060OilBurner,
+            Name = "S060 oil burner",
+            Price = 20_000,
+            Page = "Convert every S060 to burn oil. Fill the rear bunker at a fuel pump. Use the firing valve, atomizer and oil heater in the cab. " +
+                   "The grate, brick arch, jets and automatic fire door come out. Leave each engine standing empty for the change, or reload in multiplayer.",
+            PerLocoPage = "Convert this S060 to burn oil. Fill its rear bunker at a fuel pump. Use the firing valve, atomizer and oil heater in the cab. " +
+                          "The grate, brick arch, jets and automatic fire door come out. Leave it standing empty for the change, or reload in multiplayer.",
+            SessionBuilt = () => Main.Session.S060OilBurner,
+            Waiting = () => Main.Session.S060OilBurner ? null : "Enable realistic oil burners and restart the game.",
+            Missing = () => Main.Session.S060OilBurner ? null : "the realistic oil burner is disabled",
+            PendingFor = car => OilPending(car, StockOilConversion.TankLivery),
+            BoughtLine = "Bought. Leave each S060 standing empty for the oil conversion, or reload in multiplayer.",
+            BoughtLineForLoco = id => $"Bought. Leave {id} standing empty for the oil conversion, or reload in multiplayer.",
+            Engines = "every S060",
+        };
+
+        internal static readonly Upgrade TankCoal = new Upgrade
+        {
+            Id = UpgradeId.S060OilBurner,
+            Flag = UpgradeMask.S060OilBurner,
+            Reverts = true,
+            Name = "S060 back to coal",
+            Price = BackToCoalPrice,
+            Page = "Return every S060 to coal. Previous coal fittings go back on. The oil conversion is not refunded.",
+            PerLocoPage = "Return this S060 to coal. Previous coal fittings go back on. The oil conversion is not refunded.",
+            SessionBuilt = TankBurner.SessionBuilt,
+            Waiting = TankBurner.Waiting,
+            NotOffered = (_, id) => BackToCoalNotOffered(TankBurner, id),
+            BoughtLine = "Leave each S060 standing empty for its return to coal, or reload in multiplayer.",
+            BoughtLineForLoco = id => $"Leave {id} standing empty for its return to coal, or reload in multiplayer.",
+            Engines = "every S060",
+        };
+
+        internal static readonly Upgrade[] All = { Arch, Jets, AutoFireDoor, Snifting, DriftingValve, ByPass, Stoker, FeedPump, Booster, OilBurner, BackToCoal, TwoPersonCab, OnePersonCab, SecondAirPump, TankBurner, TankCoal, Speedometer };
 
         static UpgradesScreen()
         {
-            // Coal firing's upgrades go on an S060 still, so only the engine's own page leaves them off.
+            // A fleet can have both fuels. Hide coal fittings on the individual oil engine's page.
             Arch.NotFor = CoalOnly;
             Jets.NotFor = CoalOnly;
             AutoFireDoor.NotFor = CoalOnly;

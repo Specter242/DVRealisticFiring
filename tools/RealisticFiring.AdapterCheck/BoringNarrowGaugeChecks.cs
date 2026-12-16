@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using LocoSim.Definitions;
 using LocoSim.Implementations;
@@ -6,6 +7,7 @@ using LocoSim.Resources;
 using RealisticFiring.Core;
 using RealisticFiring.Shed;
 using RealisticFiring.Sim;
+using RealisticFiring.Visuals;
 
 namespace RealisticFiring.AdapterCheck
 {
@@ -36,8 +38,38 @@ namespace RealisticFiring.AdapterCheck
                          Diameter = 1.02f, Length = 3.77f, Lift = 11.5f, InjectorRate = 6f, Valve = 1f, Injector = 1.8f },
         };
 
+        private static void CheckFittings(Action<bool, string> check)
+        {
+            var root = new DirectoryInfo(AppContext.BaseDirectory);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, "fx", "models", BoringCabFittings.FileName)))
+                root = root.Parent;
+            check(root != null, "BorING's narrow gauge fittings file is present");
+            if (root == null)
+                return;
+            var model = S282CabFittingsModel.LoadFromFile(Path.Combine(root.FullName, "fx", "models", BoringCabFittings.FileName));
+            foreach (var engine in Engines)
+            {
+                var id = engine.Livery;
+                var cab = LocomotiveProfiles.For(id).Cab;
+                var side = FiringFrame.Reversed(id);
+                check(cab.BoringDeckHeight > 0 && cab.DropGrateOffset == DropGrateCab.SeatFor(id)
+                      && cab.AshpanPull.HasValue && cab.InjectorSteamSeat.HasValue
+                      && cab.InjectorSteamFixedSeat.HasValue != side && InjectorSteamCab.OnSide(id) == side,
+                    $"{id} has a measured deck, rod and steam pivot, with the side mount only on the cab-forward");
+                foreach (var key in new[] { "grate", id + "/steam", id + "/ash" })
+                    check(model.Fittings.TryGetValue(key, out var fit) && fit.Plate != null
+                          && fit.Meshes.Select(m => m.Lod).SequenceEqual(new[] { 0, 1 })
+                          && fit.Meshes.All(m => m.Name == key && m.Triangles.Length > 300),
+                        $"{id} {key} has both mesh levels and its plate");
+            }
+            check(LocomotiveProfiles.All.Where(p => p.Cab.BoringDeckHeight.HasValue)
+                      .Select(p => p.Id).OrderBy(id => id).SequenceEqual(Engines.Select(e => e.Livery).OrderBy(id => id)),
+                "Only BorING's four engines use these castings");
+        }
+
         internal static void Run(SimGameParams gameParams, Action<bool, string> check)
         {
+            CheckFittings(check);
             var liveries = Engines.Select(e => e.Livery).ToArray();
             check(liveries.All(FireboxRegistry.SupportedLiveries.Contains)
                   && new[] { "S260N-580B", "S040N-270 Aux Tender", "S440NCF-400B" }.All(l => !FireboxRegistry.SupportedLiveries.Contains(l))

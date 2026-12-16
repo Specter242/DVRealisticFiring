@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.35.0 (2026-12-16)
+
+- S060: an oil-burning conversion, bought at a career manager as the S282's is, with an oil bunker in place of the coal, and a firing valve, atomizer and oil heater in the cab.
+- S060 and S282: the cab speedometer is a career upgrade, sold at a career manager. Sandbox keeps it.
+- Custom steam engines: cab fittings brought up to the S282's, with stands, piping, gauges and controls fitted to each cab.
+- JK3: its own injector steam handles work fixed lifting injectors, with Off, Prime and Feed.
+- Fowler 4F: the right injector is worked by its water handwheel, and the left is a fixed lifting injector.
+- LMS 8F and Fowler 4F: the pressure gauges read 0 psi when cold.
+- The cab shop steam valve is gone; the shed stand supplies shop steam.
+- The automatic fireman fires and feeds for the booster's steam, and the booster's exhaust goes up the stack.
+- AI Engineer can work the injectors on engines without the fireman, such as with Realistic Coal Fireboxes off.
+- Fixed a flood of errors, and skipped boiler updates, after the game's loco HUD closed or moved to another engine.
+- Stack: the exhaust starts lower in short chimneys, so the plume leaves the stack.
+
 ## 1.34.0 (2026-12-12)
 
 - Cab valve handwheels (stoker, jets, feed pump, over-fire jets, drifting valve, blower, oil steam valves, injector water) take two to two and a half turns from shut to wide open, in 1 % steps.

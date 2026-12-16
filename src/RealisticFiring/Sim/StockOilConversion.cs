@@ -11,9 +11,17 @@ using UnityEngine;
 
 namespace RealisticFiring.Sim
 {
- internal static class S282OilConversion
+ internal static class StockOilConversion
     {
         internal const string Livery = "LocoS282A";
+        internal const string TankLivery = "LocoS060";
+
+        internal static UpgradeMask Flag(string id) => id == TankLivery ? UpgradeMask.S060OilBurner
+            : id == Livery ? UpgradeMask.S282OilBurner : UpgradeMask.None;
+
+        internal static bool Enabled(string id) => Main.Session != null &&
+            (id == TankLivery ? Main.Session.S060OilBurner : id == Livery && Main.Session.S282OilBurner);
+
         internal const string TenderLivery = "LocoS282B";
 
         /// <summary>The oil feed's sim component, standing where a CCL oil burner has its stoker.</summary>
@@ -59,28 +67,32 @@ namespace RealisticFiring.Sim
         }
 
         /// <summary>
-        /// Whether <paramref name="car"/> is an S282 built as an oil burner.
+        /// Whether <paramref name="car"/> is a stock locomotive built as an oil burner.
         /// Decided the first time it is asked, as the engine's sim is built,
         /// and kept for the engine's life.
         /// </summary>
         internal static bool IsOil(TrainCar car)
         {
-            if (car == null || car.carLivery == null || car.carLivery.id != Livery)
+            if (car == null || car.carLivery == null || Flag(car.carLivery.id) == UpgradeMask.None)
                 return false;
             if (Built.TryGetValue(car, out var known))
                 return known.Oil;
             var oil = false;
             try
             {
-                oil = BuiltOil(Upgrades.Fittings.CarGuidOf(car) ?? spawningGuid);
+                var id = car.carLivery.id;
+                var guid = Upgrades.Fittings.CarGuidOf(car) ?? spawningGuid;
+                // A guest needs the graph the host actually built, even while a purchase is pending.
+                oil = Enabled(id) && (Net.IsGuest && Upgrades.Fittings.HostBuiltOil(guid) is bool host
+                    ? host : Upgrades.Fittings.HasForGuid(Flag(id), guid));
             }
             catch (Exception e)
             {
-                Main.Mod?.Logger.LogException($"{car.name}: whether the S282 is converted to oil couldn't be read; built as coal", e);
+                Main.Mod?.Logger.LogException($"{car.name}: whether the locomotive is converted to oil couldn't be read; built as coal", e);
             }
             Built.Add(car, new Decision { Oil = oil });
             if (oil)
-                Main.Mod?.Logger.Log($"S282 {(spawningGuid != null ? spawningGuid : car.name)}: converted to oil, built as an oil burner");
+                Main.Mod?.Logger.Log($"{car.carLivery.id} {(spawningGuid != null ? spawningGuid : car.name)}: converted to oil, built as an oil burner");
             return oil;
         }
 
@@ -94,29 +106,11 @@ namespace RealisticFiring.Sim
             return true;
         }
 
-        // How the S282 with this GUID is to be built. A Multiplayer guest builds the host's engine as the host's is
-        // built: the host's ports are sent to it, and a conversion due on the host waits out the session.
-        private static bool BuiltOil(string guid) =>
-            // Only on a guest: a word left over from another session decides nothing.
-            Net.IsGuest && Upgrades.Fittings.HostBuiltOil(guid) is bool host
-                ? host && Main.Session != null && Main.Session.S282OilBurner
-                : Converted(guid);
-
-        // Whether the S282 with this GUID (null: one not from a save) is converted now.
-        private static bool Converted(string guid) =>
-            Main.Session != null && Main.Session.S282OilBurner && Upgrades.Fittings.HasForGuid(UpgradeMask.S282OilBurner, guid);
-
-        /// <summary>Whether <paramref name="car"/>, an S282, is converted now: bought, or its rule fits it.</summary>
         internal static bool ConvertedNow(TrainCar car) =>
-            car != null && car.carLivery != null && car.carLivery.id == Livery
-            && Main.Session != null && Main.Session.S282OilBurner && Upgrades.Fittings.HasOilBurner(car);
+            car != null && car.carLivery != null && Enabled(car.carLivery.id) && Upgrades.Fittings.HasOilBurner(car);
 
-        /// <summary>
-        /// Whether <paramref name="car"/>, an S282, is converted (or no longer)
-        /// since it was built: it comes out of the shops so when the game next loads.
-        /// </summary>
         internal static bool Pending(TrainCar car) =>
-            car != null && car.carLivery != null && car.carLivery.id == Livery && ConvertedNow(car) != IsOil(car);
+            car != null && car.carLivery != null && Flag(car.carLivery.id) != UpgradeMask.None && ConvertedNow(car) != IsOil(car);
 
         /// <summary>The engine coupled ahead of <paramref name="tender"/>, an S282 tender; null without one.</summary>
         internal static TrainCar EngineAhead(TrainCar tender)
@@ -136,10 +130,13 @@ namespace RealisticFiring.Sim
         internal static bool IsOilTender(TrainCar tender) =>
             tender != null && tender.carLivery != null && tender.carLivery.id == TenderLivery && IsOil(EngineAhead(tender));
 
+        internal static TrainCar FuelCarrier(TrainCar engine) =>
+            engine != null && engine.carLivery?.id == TankLivery ? engine : TenderBehind(engine);
+
         /// <summary>The oil the engine's feed draws: the tender's coal pile, which holds it, a litre a unit.</summary>
         internal static CoalPileSimController TenderPile(TrainCar engine)
         {
-            var tender = TenderBehind(engine);
+            var tender = FuelCarrier(engine);
             return tender != null && tender.SimController != null ? tender.SimController.coalPile : null;
         }
 
@@ -195,7 +192,7 @@ namespace RealisticFiring.Sim
                 if (!uniqueCar || carToSpawn == null)
                     return;
                 var livery = carToSpawn.GetComponentInChildren<TrainCar>(true)?.carLivery;
-                if (livery != null && livery.id == Livery && Deleted(__instance).TryGetValue(livery, out var state) && state != null)
+                if (livery != null && Flag(livery.id) != UpgradeMask.None && Deleted(__instance).TryGetValue(livery, out var state) && state != null)
                     spawningGuid = state.GetString("carGuid");
             }
 

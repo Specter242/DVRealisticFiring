@@ -445,6 +445,9 @@ namespace RealisticFiring.AdapterCheck
             var car = (TrainCar)FormatterServices.GetUninitializedObject(typeof(TrainCar));
             cachedPtr.SetValue(car, new IntPtr(1));
             car.carLivery = livery;
+            var sim = (DV.Simulation.Cars.SimController)FormatterServices.GetUninitializedObject(typeof(DV.Simulation.Cars.SimController));
+            cachedPtr.SetValue(sim, new IntPtr(1));
+            AccessTools.Field(typeof(TrainCar), "_simController").SetValue(car, (sim, true));
             return car;
         }
     }

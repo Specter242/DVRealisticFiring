@@ -43,17 +43,26 @@ trap 'rm -rf "${stage:?}"' EXIT
 mkdir "$stage/RealisticFiring"
 cp "$out/Info.json" "$out/RealisticFiring.dll" "$out/RealisticFiring.Core.dll" \
     "$bundle" "$manual" "$repo/LICENSE" "$stage/RealisticFiring/"
-cp "$repo/fx/models/S282Injector.json" "$repo/fx/models/S282OilTender.json" \
-    "$repo/fx/models/S282StokerManifold.json" "$repo/fx/models/S282StokerManifoldOnePerson.json" \
-    "$repo/fx/models/S282CabFittings.json" "$stage/RealisticFiring/"
+cp "$repo/fx/models/BoringCabFittings.json" "$repo/fx/models/Fef3StokerManifold.json" \
+    "$repo/fx/models/HudsonStokerManifold.json" "$repo/fx/models/QjCabFittings.json" \
+    "$repo/fx/models/S060OilBunker.json" "$repo/fx/models/S282CabFittings.json" \
+    "$repo/fx/models/S282Injector.json" "$repo/fx/models/S282OilTender.json" \
+    "$repo/fx/models/S282SecondAirPump.json" "$repo/fx/models/S282StokerManifold.json" \
+    "$repo/fx/models/S282StokerManifoldOnePerson.json" "$repo/fx/models/S484StokerManifold.json" \
+    "$repo/fx/models/SantaFeBr95Fittings.json" "$stage/RealisticFiring/"
 cp "$repo/README.md" "$repo/CHANGELOG.md" "$stage/RealisticFiring/"
 # The players' firing guide, one page that opens in any browser.
 python3 -I "$repo/scripts/build-guide.py" "$stage/RealisticFiring/FIRING-GUIDE.html" >/dev/null
 files=(RealisticFiring/Info.json RealisticFiring/RealisticFiring.dll
        RealisticFiring/RealisticFiring.Core.dll RealisticFiring/realisticfiring_fx RealisticFiring/realisticfiring_manual
-       RealisticFiring/LICENSE RealisticFiring/FIRING-GUIDE.html RealisticFiring/S282Injector.json
-       RealisticFiring/S282OilTender.json RealisticFiring/S282StokerManifold.json
-       RealisticFiring/S282StokerManifoldOnePerson.json RealisticFiring/S282CabFittings.json
+       RealisticFiring/LICENSE RealisticFiring/FIRING-GUIDE.html
+       RealisticFiring/BoringCabFittings.json RealisticFiring/Fef3StokerManifold.json
+       RealisticFiring/HudsonStokerManifold.json RealisticFiring/QjCabFittings.json
+       RealisticFiring/S060OilBunker.json RealisticFiring/S282CabFittings.json
+       RealisticFiring/S282Injector.json RealisticFiring/S282OilTender.json
+       RealisticFiring/S282SecondAirPump.json RealisticFiring/S282StokerManifold.json
+       RealisticFiring/S282StokerManifoldOnePerson.json RealisticFiring/S484StokerManifold.json
+       RealisticFiring/SantaFeBr95Fittings.json
        RealisticFiring/README.md RealisticFiring/CHANGELOG.md)
 # The overlay's typeface rides in the effects bundle; its license goes beside it.
 fonts="$repo/fx/RealisticFiringFX/Assets/RealisticFiring/Fonts"

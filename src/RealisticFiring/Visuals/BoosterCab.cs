@@ -115,12 +115,13 @@ namespace RealisticFiring.Visuals
 #else
             const bool devBoosterOverride = false;
 #endif
-            if (!devBoosterOverride && car.carLivery.id == S282CabFittingsModel.Livery
+            var hudson = car.carLivery.id == S282ManifoldModel.Hudson && pinned.HasValue;
+            if ((hudson || (!devBoosterOverride && car.carLivery.id == S282CabFittingsModel.Livery))
                 && S282CabFittingsModel.TryGet("booster", out var fitting) && fitting.Wheel != null && fitting.Latch != null && fitting.Gauge != null)
             {
                 var cab = CabFrame.Of(car);
-                frame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
-                fitting.AttachMeshes(root, frame, interior, "booster");
+                frame.SetPositionAndRotation(cab.TransformPoint(hudson ? pinned.Value : fitting.Origin), cab.rotation * fitting.Turn);
+                fitting.AttachMeshes(root, frame, hudson ? cabPrefab : interior, "booster");
 
                 var modeledLatch = PlaceLatch(sourceLatch, frame, latchPort, booster, S282ManifoldModel.V(fitting.Latch.At));
                 var wheelSeat = new GameObject("wheel seat").transform;
@@ -146,7 +147,7 @@ namespace RealisticFiring.Visuals
                     }
                 }
 
-                var modeledGauge = StokerGauges.BuildOne(frame, cabPrefab, S282ManifoldModel.V(fitting.Gauge.At), "BOOSTER\nbar", 25f, 5f, () => booster.Flow.InletPressure);
+                var modeledGauge = StokerGauges.BuildOne(frame, cabPrefab, S282ManifoldModel.V(fitting.Gauge.At), PressureDial.Booster, () => booster.Flow.InletPressure);
                 root.SetActive(true);
                 modeledGauge.WriteScales();
                 BoosterSounds.Attach(car, booster, frame);
@@ -198,7 +199,7 @@ namespace RealisticFiring.Visuals
             if (StokerCab.PlaceLabel(sourceControl, sourceLabel, idle, frame, new Vector3(IdleAt.x, IdleAt.y - LabelDrop, Wall - PlateOnWall), "IDLING VALVE"))
                 labels++;
             var plates = BringPlatesOut(car, frame);
-            var gauge = StokerGauges.BuildOne(frame, cabPrefab, GaugeAt, "BOOSTER\nbar", 25f, 5f, () => booster.Flow.InletPressure);
+            var gauge = StokerGauges.BuildOne(frame, cabPrefab, GaugeAt, PressureDial.Booster, () => booster.Flow.InletPressure);
 
             root.SetActive(true);
             gauge.WriteScales();
@@ -359,7 +360,7 @@ namespace RealisticFiring.Visuals
             }
             feeder.portId = BoosterFit.Latch.PortId;
             control.gameObject.AddComponent<SimControlBinder>().Bind(feeder, port);
-            control.gameObject.AddComponent<HoverName>().Source = () => $"{BoosterFit.Latch.Label}: {booster.IdleReason ?? Describe(booster.Flow, port.Value > 0.5f)}";
+            control.gameObject.AddComponent<HoverName>().Source = () => $"{BoosterFit.Latch.Label}: {booster.IdleReason ?? Describe(booster.Flow, port.Value > 0.5f)} · {ShownUnits.Readout.Pressure(booster.Flow.InletPressure)}";
             return control;
         }
 

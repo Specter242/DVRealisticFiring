@@ -13,6 +13,7 @@ namespace RealisticFiring.Visuals
     /// </summary>
     internal sealed class S282OilTenderData
     {
+        internal const string TankInterior = "LocoS060_Interior";
         internal const string Livery = "LocoS282B";
         internal static readonly string[] Materials = { "LocoS282B_Body", "LocoS282A_Interior", "LocoS282A_Gauges" };
 
@@ -202,10 +203,10 @@ namespace RealisticFiring.Visuals
             public float RotationX { get; set; }
         }
 
-        internal void Validate()
+        internal void Validate(bool tankEngine = false)
         {
-            if (Version != 1 || Credit == null || !Credit.StartsWith("S282 oil tender", StringComparison.Ordinal))
-                throw new InvalidDataException("Not the supported S282 oil tender model");
+            if (Version != 1 || Credit == null || !Credit.StartsWith(tankEngine ? "S060 oil bunker" : "S282 oil tender", StringComparison.Ordinal))
+                throw new InvalidDataException("Not the expected oil tank model");
             if (Tank == null || !(Tank.Front > Tank.SlopeStart && Tank.SlopeStart > Tank.Rear && Tank.HalfWidth > 0.5f && Tank.HalfWidth < 1.6f
                                   && Tank.Top > Tank.Bottom && Tank.Top < 4.5f))
                 throw new InvalidDataException("Invalid oil tank shape");
@@ -214,7 +215,7 @@ namespace RealisticFiring.Visuals
             var vertices = 0;
             foreach (var p in Meshes)
             {
-                if (p == null || string.IsNullOrEmpty(p.Name) || !Materials.Contains(p.Material) || p.Lod < 0 || p.Lod > 3)
+                if (p == null || string.IsNullOrEmpty(p.Name) || !(tankEngine && p.Material == "LocoS060_Body" || Materials.Contains(p.Material)) || p.Lod < 0 || p.Lod > 3)
                     throw new InvalidDataException("Unknown oil tender piece, material, or LOD");
                 var n = p.Vertices?.Length ?? 0;
                 if (n == 0 || n > 20000 || p.Normals?.Length != n || p.Uv?.Length != n
@@ -232,7 +233,8 @@ namespace RealisticFiring.Visuals
                 throw new InvalidDataException("The oil tender is incomplete or unexpectedly large");
             foreach (var p in Cab ?? new Piece[0])
             {
-                if (p == null || string.IsNullOrEmpty(p.Name) || !(Materials.Contains(p.Material) || p.Material == Firebrick) || p.Lod < 0 || p.Lod > 1)
+                if (p == null || string.IsNullOrEmpty(p.Name) || !(Materials.Contains(p.Material) || p.Material == Firebrick
+                    || tankEngine && p.Material == TankInterior) || p.Lod < 0 || p.Lod > 1)
                     throw new InvalidDataException("Unknown oil burner cab piece, material, or LOD");
                 var n = p.Vertices?.Length ?? 0;
                 if (n == 0 || n > 20000 || p.Normals?.Length != n || p.Uv?.Length != n

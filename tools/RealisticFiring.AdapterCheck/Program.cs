@@ -293,6 +293,7 @@ namespace RealisticFiring.AdapterCheck
             CheckPatchEachClass();
             ContainmentChecks.Run(Check);
             CheckCarPoolGuard();
+            CheckHudStaleGaugeGuard();
             var after = false;
             var contained = true;
             try
@@ -341,6 +342,8 @@ namespace RealisticFiring.AdapterCheck
             Check(AccessTools.Field(typeof(DV.Interaction.AGrabHandler), Visuals.FiringValvePassThrough.PassThroughField)?.FieldType
                   == typeof(DV.Interaction.AGrabHandler.InteractionPassThroughDelegate),
                 "a control's pass-through is wrappable, so the oil burner's valves can be reached past the firing valve");
+            ImperialChecks.CheckDialTextureUpload(Check);
+            ImperialChecks.CheckSteamPressureGaugeFix(Check);
             // Optional installed mods, by file name: Multiplayer's and Skin Manager's assemblies.
             foreach (var path in args.Where(File.Exists))
             {
@@ -350,6 +353,8 @@ namespace RealisticFiring.AdapterCheck
                     CheckSkinManagerFireIron(path);
                 else if (Path.GetFileName(path) == SeasonsMod.AssemblyName + ".dll")
                     CheckDvSeasons(path);
+                else if (Path.GetFileName(path) == ImperialLink.AssemblyName + ".dll")
+                    ImperialChecks.Run(path, Check);
                 else if (Path.GetFileName(path) == CommsTabletLink.HostAssembly + ".dll")
                     CommsTabletChecks.CheckWithHost(path, Check);
             }
@@ -2703,19 +2708,19 @@ namespace RealisticFiring.AdapterCheck
             var before = string.Join(";", setup.Components.Select(Describe));
             var rig = Rig(setup);
             Check(rig != null && rig.Circuits.Count == 2 && rig.Circuits.All(c => c.Injector.Spec.MaxDelivery == 2.5f)
+                  && rig.Circuits.All(c => c.FixedWater && c.OwnLeverIsSteam && c.Added == null && c.WaterValve == null && c.WaterInput == 1f && c.Injector.Spec.Lifting)
                   && rig.MaxDelivery == 5f && before == string.Join(";", setup.Components.Select(Describe)),
-                "JK3 has two 2.5 kg/s injectors without changing any stock ports or defaults");
-            setup.Right.controlExtIn.Value = 0.1f;
+                "JK3 has two 2.5 kg/s fixed lifting injectors on its native steam handles without changing stock ports or defaults");
+            setup.Right.controlExtIn.Value = InjectorSpec.SteamPrime;
             setup.Left.controlExtIn.Value = 1f;
             Tick(rig, 2f);
-            // Once it sings, opened past its least so it feeds clean.
-            setup.Right.controlExtIn.Value = 0.6f;
+            // Once it sings, move to Feed so it delivers full flow.
+            setup.Right.controlExtIn.Value = 1f;
             Tick(rig, 0.5f);
             Check(rig.Circuits[0].Flow.State == InjectorState.Working && rig.Circuits[1].Flow.State == InjectorState.Broken
                   && rig.Circuits[0].Flow.OverflowSteam == 0f && rig.Circuits[1].Flow.OverflowSteam > 0f
                   && rig.Circuits[1].Flow.InjectorTemperature > rig.Circuits[0].Flow.InjectorTemperature + 30f,
-                "priming one JK3 valve does not prime the other; jet failure, heat, and overflow stay independent");
-            setup.Right.controlExtIn.Value = 1f;
+                "priming one JK3 steam handle does not prime the other; jet failure, heat, and overflow stay independent");
             rig.Simulate(0.02f);
             Check(Math.Abs(rig.Flow.WaterIn - 2.5f) < 0.001f && setup.Boiler.injectorFlowNormalizedReadOut.Value == 0.5f,
                 "one working JK3 injector delivers half capacity and only its valve contributes to the boiler readout");
@@ -2727,15 +2732,15 @@ namespace RealisticFiring.AdapterCheck
             Check(rig.Circuits[0].Flow.State == InjectorState.Off && rig.Circuits[1].Flow.State == InjectorState.Broken,
                 "shutting one JK3 injector does not reset the other injector's broken jet");
             var description = FireController.Describe(rig);
-            Check(description.Contains("right injector off") && description.Contains("left injector BROKEN"),
-                "the overlay describes the JK3 injectors separately");
+            Check(description.Contains("right injector steam Off, fixed lifting: off") && description.Contains("left injector steam Feed, fixed lifting: BROKEN"),
+                "the overlay describes the JK3 fixed lifting injectors separately");
             Check(setup.Right.GetSaveStateData().Value<float>("val") == 0f
                   && setup.Left.GetSaveStateData().Value<float>("val") == 1f,
                 "JK3's two controls keep their independent stock save keys");
 
             var both = Jk3InjectorSetup(gameParams);
             var bothRig = Rig(both);
-            both.Right.controlExtIn.Value = both.Left.controlExtIn.Value = 0.1f;
+            both.Right.controlExtIn.Value = both.Left.controlExtIn.Value = InjectorSpec.SteamPrime;
             Tick(bothRig, 2f);
             both.Right.controlExtIn.Value = both.Left.controlExtIn.Value = 1f;
             var mass = bothRig.BoilerVessel.mass;
@@ -5351,6 +5356,39 @@ namespace RealisticFiring.AdapterCheck
             catch (Exception e)
             {
                 Check(false, $"the load-hang guard's finalizers install ({e.GetType().Name}: {e.Message})");
+            }
+            finally
+            {
+                harmony.UnpatchAll(harmony.Id);
+            }
+        }
+
+        // The game's HUD keeps a gauge handler from a cab it no longer shows
+        // (#365): with its controls cleared, the handler is skipped, not thrown.
+        private static void CheckHudStaleGaugeGuard()
+        {
+            var harmony = new HarmonyLib.Harmony("RealisticFiring.AdapterCheck.HudGauges");
+            try
+            {
+                harmony.CreateClassProcessor(typeof(RealisticFiring.Patches.HudStaleGaugeGuard)).Patch();
+                var fire = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "FireTemperatureUpdated");
+                var brake = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "MainResMeterUpdated");
+                var handbrake = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "HandbrakeVisualUpdated");
+                var patched = HarmonyLib.Harmony.GetAllPatchedMethods().Count(m => m.DeclaringType == typeof(DV.HUD.LocoHUDProvider));
+                Check(patched >= 100 && new[] { fire, brake, handbrake }.All(m => HarmonyLib.Harmony.GetPatchInfo(m)?.Prefixes.Count == 1),
+                    $"the stale HUD gauge guard covers the HUD's gauge and control handlers ({patched} patched)");
+                var hud = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(DV.HUD.LocoHUDProvider));
+                var quiet = true;
+                foreach (var m in new[] { fire, brake, handbrake })
+                {
+                    try { m.Invoke(hud, new object[] { 1f }); }
+                    catch (Exception) { quiet = false; }
+                }
+                Check(quiet, "a gauge update reaching the HUD with no controls is skipped, not thrown (#365)");
+            }
+            catch (Exception e)
+            {
+                Check(false, $"the stale HUD gauge guard installs ({e.GetType().Name}: {e.Message})");
             }
             finally
             {

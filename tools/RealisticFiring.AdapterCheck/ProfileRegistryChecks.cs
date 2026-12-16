@@ -159,14 +159,39 @@ namespace RealisticFiring.AdapterCheck
                   && ShedConnections.HasWaterConnection("UnlistedLoco"),
                 "FireholeOpening, AshpanLever, and ShedConnections read seats and exclusions from LocomotiveProfiles");
 
+            var jk = LocomotiveProfiles.For("Jk3A");
+            check(CompactCabFittings.Fits("Jk3A") && jk.Cab.AshpanNoHanger
+                  && jk.Cab.AshpanPull == new Vector3(-.86f, 1.01f, -.87f)
+                  && jk.Injector.FixedLifting && jk.Injector.Lifting && jk.Injector.HasSteamValves
+                  && jk.Cab.InjectorSteamSeat == null
+                  && DropGrateCab.SeatFor("Jk3A") == new Vector3(-.192f, 0f, -.369f)
+                  && !InjectorValves.OwnLeverIsSteam("Jk3A") && !DriftingFittings.CanHaveValve("Jk3A"),
+                "JK3 uses its native backhead levers as fixed lifting steam valves (keeping legacy save IDs) and keeps the bare ashpan pull");
+            foreach (var id in new[] { "em_lms_8f_loc_black", "em_lms_8f_loc_grey" })
+            {
+                var cab = LocomotiveProfiles.For(id).Cab;
+                check(CompactCabFittings.EightF(id) && cab.AshpanNoHanger
+                      && cab.AshpanPull == new Vector3(-1f, 1.42f, -2.39f)
+                      && DropGrateCab.SeatFor(id) == new Vector3(-.341f, 0f, -.274f)
+                      && cab.WaterRegulatorMesh == ("CAB.113", 354f, 150f)
+                      && InjectorValves.OwnLeverIsSteam(id) && !DriftingFittings.CanHaveValve(id),
+                    id + " keeps the native steam handles, under-seat regulators and inboard drop grate");
+            }
+            check(LocomotiveProfiles.ListedLiveries.Count(CompactCabFittings.Fits) == 5
+                  && CompactCabFittings.GrateTravel == 18f,
+                "Only JK3 and the 8F and 4F liveries use the measured compact drop-grate sweep");
+
             check(DropGrateCab.SeatFor("S440NCF-400A") == new Vector3(0f, 0f, 0.3f)
                   && FeedPumpCab.SpotFor("LocoS282A").ValveInCar == new Vector3(-0.46f, 2.9f, 0.06f)
                   && InjectorSteamCab.OnSide("S440NCF-400A") && !InjectorSteamCab.OnSide("LocoS282A")
                   && CabWaterRegulators.CutFromMesh("em_lms_8f_loc_black")
-                  && CabWaterRegulators.InPlaceFor("em_fowler_4f_44422") != null
+                  && LocomotiveProfiles.For("em_fowler_4f_44422").Cab.RightWaterWheel?.Name == "Valve (OOU)"
+                  && FeedPumpCab.SpotFor("S464-730").ValveInCar == new Vector3(-1.1638f, 3.217f, 0.0438f)
+                  && FeedPumpCab.SpotFor("S464-730").Gauge == new Vector2(0.12f, 0f)
+                  && StokerCab.LeverMoveFor("S464-730") == Vector3.zero
                   && StokerCab.PlacementFor("S464-730").Turn == 8f
                   && StokerCab.LeverMoveFor("LocoS282A") == new Vector3(0f, 0f, -0.3f)
-                  && QjStokerCab.StokerSeatFor(QjStokerCab.Livery) == new Vector3(0.12f, 0.17f, 0.06f)
+                  && QjStokerCab.StokerSeatFor(QjStokerCab.Livery) == new Vector3(0.12f, 0.17f, 0.012f)
                   && PlainFireboxWalls.Tones.ContainsKey("S2102-720") && PlainFireboxWalls.Tones.Count == 1,
                 "cab visual placements and PlainFireboxWalls.Tones read consistently from LocomotiveProfiles");
 
@@ -175,12 +200,13 @@ namespace RealisticFiring.AdapterCheck
                   && LocomotiveProfiles.For("LocoS282A").Cab.DriftingValveSeat.HasValue
                   && LocomotiveProfiles.For("LocoS060").Cab.DriftingValveOwnHandle
                   && LocomotiveProfiles.For("LocoS282A").Cab.BoosterCarSeat == new Vector3(1.45f, 1.60f, -0.24f)
+                  && LocomotiveProfiles.For("S464-730").Cab.BoosterCarSeat == new Vector3(1.54728f, 2.16595f, -0.4162f)
                   && LocomotiveProfiles.For("S464-730").Cab.BoosterPlacement == new Vector3(-26f, 15f, 0f)
                   && LocomotiveProfiles.For("LocoS282A").Cab.BrickArch.HasValue
                   && LocomotiveProfiles.For("LocoS060").Cab.BrickArch.HasValue
                   && LocomotiveProfiles.For("LocoS060").Cab.FireboxLightGain == 1.6f
                   && LocomotiveProfiles.For("A.T.&S.F. 2901-A").Cab.OilBurnerLooseWheels != null
-                  && LocomotiveProfiles.For("A.T.&S.F. 2901-A").Cab.OilBurnerLooseWheels.Count == 3,
+                  && LocomotiveProfiles.For("A.T.&S.F. 2901-A").Cab.OilBurnerLooseWheels.Count == 2,
                 "Jets, DriftingValve, Booster, BrickArch, FireboxLightGain, and OilBurner cab metadata live in LocomotiveProfiles");
         }
     }

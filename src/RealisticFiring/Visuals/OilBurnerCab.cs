@@ -9,6 +9,7 @@ using LocoSim.Implementations;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -55,8 +56,8 @@ namespace RealisticFiring.Visuals
             foreach (var firebox in RealisticOilFirebox.All)
             {
                 var car = firebox.Car;
-                // An S282 converted to oil has its own burner's controls, drawn with its cab (S282OilCab).
-                if (S282OilConversion.IsOil(car))
+                // A stock engine converted to oil has its own burner's controls, drawn with its cab (S282OilCab).
+                if (StockOilConversion.IsOil(car))
                     continue;
                 // The tender's external controls can reload independently of
                 // the cab, or arrive later after coupling. Always retry them.
@@ -64,6 +65,7 @@ namespace RealisticFiring.Visuals
                 var interior = car != null && car.loadedInterior != null ? car.loadedInterior.transform : null;
                 if (interior == null || interior.Find(RootName) != null)
                     continue;
+                CoalCabControls.Disable(interior);
                 var result = Attach(car, firebox, interior);
                 if (result != null)
                     Main.Mod.Logger.Log($"{car.ID}: {result}");
@@ -75,7 +77,6 @@ namespace RealisticFiring.Visuals
             var flow = car.SimController != null ? car.SimController.SimulationFlow : null;
             if (flow == null || !flow.TryGetPort(OilBurnerFit.Atomizer.PortId, out var atomizerPort) || !flow.TryGetPort(OilBurnerFit.Heater.PortId, out var heaterPort))
                 return "oil burner: no atomizer or heater control in the sim graph";
-            flow.TryGetPort(OilBurnerFit.ShopSteam.PortId, out var shopSteamPort, canBeNullOrEmpty: true);
             if (!Globals.G.Types.TryGetLivery(StokerCab.SourceLivery, out var livery) || livery.interiorPrefab == null)
                 return $"oil burner: no {StokerCab.SourceLivery} cab to take the valves from";
             var cabPrefab = livery.interiorPrefab.transform;
@@ -126,9 +127,11 @@ namespace RealisticFiring.Visuals
                 (OilBurnerFit.Atomizer, atomizerPort, "ATOMIZER", () => AtomizerHover(firebox)),
                 (OilBurnerFit.Heater, heaterPort, "OIL HEATER", () => HeaterHover(firebox)),
             };
-            if (shopSteamPort != null)
-                valves.Add((OilBurnerFit.ShopSteam, shopSteamPort, "SHOP STEAM", () => ShopSteamHover(firebox)));
             var loose = cabProfile?.OilBurnerLooseWheels;
+            var header = car.carLivery.id == SantaFeBr95Fittings.SantaFe && loose != null
+                ? SantaFeBr95Fittings.Get("oil2901") : null;
+            var manifold = header?.Plates?.Length == 2
+                ? SantaFeBr95Fittings.Mount(car, root.transform, "oil2901", header, cabPrefab) : null;
             var inRow = 0;
             var placed = new List<Transform>();
             foreach (var (valve, port, plate, hover) in valves)
@@ -136,7 +139,9 @@ namespace RealisticFiring.Visuals
                 Transform control = null;
                 if (loose != null && loose.TryGetValue(valve.Id, out var wheelName))
                 {
-                    control = PlaceOnLoose(car, interior, root.transform, sourceValve, sourceControl, sourceLabel, valve, port, plate, wheelName);
+                    control = PlaceOnLoose(car, interior, root.transform, sourceValve, sourceControl, manifold == null ? sourceLabel : null, valve, port, plate, wheelName);
+                    if (control != null && manifold != null)
+                        SantaFeBr95Fittings.Label(manifold, cabPrefab, header.Plates.FirstOrDefault(p => p.Text == plate));
                     if (control != null)
                         notes.Add($"{plate.ToLowerInvariant()} in place of the cab's '{wheelName}'");
                 }
@@ -203,22 +208,19 @@ namespace RealisticFiring.Visuals
             {
                 var scale = sphere.transform.lossyScale;
                 var world = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-                if (world > 0f && sphere.radius * world < wheelLook.Diameter / 2f)
+                // These meshes include the whole spindle. Center both targets on the
+                // turning rim, 47 mm aft of the bounds center.
+                if (world > 0f && car.carLivery.id == SantaFeBr95Fittings.SantaFe)
+                {
+                    sphere.center = sphere.transform.InverseTransformPoint(center - intoBackhead * .047f);
+                    sphere.radius = .064f / world;
+                }
+                else if (world > 0f && sphere.radius * world < wheelLook.Diameter / 2f)
                     sphere.radius = wheelLook.Diameter / 2f / world;
             }
             loose.GetComponent<MeshRenderer>().enabled = false;
             StokerCab.PlaceLabel(sourceControl, sourceLabel, control, spot, new Vector3(0f, -LabelDrop - 0.03f, 0f), plate);
             return control;
-        }
-
-        private static string ShopSteamHover(RealisticOilFirebox firebox)
-        {
-            if (firebox.HouseLine > 0f)
-                return $"Shop steam: the roundhouse's blower line in at the smoke arch, {(RealisticOilFirebox.SteamLinePressure - 1f) * firebox.SteamLineOpening:F1} bar" +
-                       (firebox.Model.OnSteamLine ? " to the blower, atomizer, and heater" : " (the boiler's own steam is stronger)");
-            return firebox.StandReaches
-                ? "Shop steam: plug the stand's blower line into the fitting on the smokebox and open the stand's valve"
-                : "Shop steam: it comes by a roundhouse or engine shed stand's blower line on the smokebox; tow a dead engine to one";
         }
 
         // Shovel targets into the firebox where the cab's own coal targets are
@@ -307,21 +309,21 @@ namespace RealisticFiring.Visuals
             var fire = firebox.Model;
             return $"Firing valve: {(firebox.Feed != null ? firebox.Feed.FiringValve : 0f):P0}" +
                    (firebox.Stop.In ? $", stop at {firebox.Stop.At:P0}" : "") +
-                   $", oil {fire.FeedRate:F2} kg/s" + (fire.FireOn ? "" : " (fire out)");
+                   $", oil {Readout.Mass(fire.FeedRate, "F2")}/s" + (fire.FireOn ? "" : " (fire out)");
         }
 
         internal static string AtomizerHover(RealisticOilFirebox firebox)
         {
             var fire = firebox.Model;
             var state = fire.FeedRate <= 0f ? "" : fire.Atomizing < 0.8f ? ", too little: it smokes" : fire.Drumming > 0f ? ", too much: it drums" : "";
-            return $"Atomizer: {firebox.AtomizerValve * 100f:0.#} %{state}";
+            return $"Atomizer: {firebox.AtomizerValve * 100f:0.#} %{state} · {Readout.Pressure(GaugeNeedle.AtomizerGaugeBar(firebox))}";
         }
 
         internal static string HeaterHover(RealisticOilFirebox firebox)
         {
             var oil = firebox.Model.OilTemperature;
             var state = oil < OilFire.WarmOil - 5f ? "cold" : oil > OilFire.HotOil ? "too hot" : "warm";
-            return $"Oil heater: {firebox.HeaterValve:P0}, oil {oil:F0} °C ({oil * 9f / 5f + 32f:F0} °F, {state})";
+            return $"Oil heater: {firebox.HeaterValve:P0}, oil {Readout.Temperature(oil)} ({state})";
         }
     }
 

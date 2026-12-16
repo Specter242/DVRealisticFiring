@@ -73,12 +73,14 @@ namespace RealisticFiring.Sim
             }
 
             var ports = controls.Length > 1 ? components.SelectMany(c => c.GetAllPorts()).ToList() : null;
+            var fixedAll = profile?.Injector.FixedLifting == true;
+            var fixedLeft = !fixedAll && controls.Length == 2 && profile?.Injector.FixedLiftingLeft == true;
             var circuits = controls.Select((port, i) =>
             {
                 var spec = new InjectorSpec(maxRate / controls.Length, rated)
                 {
                     LeastScale = (profile?.Injector.OneLeverForTwo == true || MakerFitRegistry.IsOneLeverForTwo(livery)) ? OneOfTwoLeast : 1f,
-                    Lifting = InjectorValves.Lifting(livery),
+                    Lifting = fixedAll || (fixedLeft && i == 1) || InjectorValves.Lifting(livery),
                 };
                 if (profile?.Injector.CrackOpening is float crack
                     && boiler.id == "boiler" && controls.Length == 1 && port.id == "injector.EXT_IN")
@@ -90,13 +92,19 @@ namespace RealisticFiring.Sim
                     ports?.SingleOrDefault(p => p.id == $"injectorParticles.INJECTOR_{(i == 0 ? "R" : "L")}_PARTICLES_CLAMP"));
             })
                 .ToList().AsReadOnly();
-            // Each injector's own steam valve, where the engine has them: the stock lever is then its water valve.
+            // Bind each injector independently. On British cabs the native handle supplies steam.
             var steamValves = 0;
             if (components != null && InjectorValves.Fits(livery))
             {
                 var all = components.SelectMany(c => c.GetAllPorts()).ToList();
                 for (var i = 0; i < circuits.Count; i++)
                 {
+                    // Keep legacy added valve IDs in the graph for old saves, but never read them or give them cab targets.
+                    if (fixedAll || (fixedLeft && i == 1))
+                    {
+                        circuits[i].OwnLeverIsSteam = true;
+                        continue;
+                    }
                     circuits[i].Added = all.FirstOrDefault(p => p.id == InjectorValves.For(i, livery).PortId);
                     if (circuits[i].Added == null)
                         continue;
@@ -116,8 +124,15 @@ namespace RealisticFiring.Sim
                    string.Join(" and ", controls.Select(p => $"'{p.id}'")) +
                    $": {maxRate / controls.Length:F1} kg/s{(controls.Length > 1 ? " each" : "")} at {rated:F1} bar" +
                    (resized ? $" (a period size; the game's is {stockRate:F1})" : "") +
-                   $", picks up from {InjectorSpec.DefaultStartPressure:F1} bar" +
-                   (steamValves > 0 ? $"; {(InjectorValves.Lifting(livery) ? "lifting" : "non-lifting")}, its own steam valve{(steamValves > 1 ? "s" : "")}, the lever its water valve" : "");
+                   $", picks up from {InjectorSpec.DefaultStartPressure:F1} bar";
+            if (fixedAll)
+                note += "; fixed lifting on their native steam handles";
+            else if (fixedLeft)
+                note += circuits[0].WaterValve != null
+                    ? "; right non-lifting with adjustable water, left fixed lifting on steam alone"
+                    : "; right non-lifting, left lifting";
+            else if (steamValves > 0)
+                note += $"; {(InjectorValves.Lifting(livery) ? "lifting" : "non-lifting")}, its own steam valve{(steamValves > 1 ? "s" : "")}, the lever its water valve";
             return true;
         }
 

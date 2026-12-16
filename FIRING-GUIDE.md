@@ -140,9 +140,10 @@ Use a shed or service location; tow a dead engine there if needed.
   thin fire, fired light and often.
 - **JK3:** a small, long, level 70 kg box with a modest pull to the front.
   Fresh rounds smoke readily: fire small amounts often and keep the front
-  covered. Two lifting injectors, each with its own water valve and steam
-  lever: the priming steam lifts the water. Each delivers up to 2.5 kg/s at
-  rated pressure, enough for the boiler alone; 5 kg/s together.
+  covered. Two fixed lifting injectors worked on their backhead steam
+  levers alone (Off, Prime, Feed): the priming steam lifts the water. Each
+  delivers up to 2.5 kg/s at rated pressure, enough for the boiler alone;
+  5 kg/s together.
 - **LMS 8F:** a narrow Belpaire box, sloping at the front and level at the
   back, with a brick arch. Fire thin and often, a few shovelfuls at a time,
   and keep the back corners filled; a heap under the door chokes it. Two
@@ -336,8 +337,17 @@ they're fitted. The booster is the engineer's.
 
 ## Stoker (S282 once bought, NYC Hudson, 844, S484-840, QJ)
 
-- **Start** with steam up: floor lever at Forward, open the stoker engine
-  valve, and set the feed to hold the coal steady.
+- **Start** with steam up. Set the stoker lever to Forward, open the stoker
+  engine valve, and set the feed to hold the coal steady.
+- **Hudson** — the bent handle on the fireman’s left wall moves down for
+  Forward, to the middle for Neutral, and up for Reverse. The other engines
+  have a floor lever. On the Hudson manifold, the back jets flank the fine-coal
+  valve above the two front jets.
+- **844 and S484-840** — push the floor lever forward to run, center it
+  for Neutral or pull it back to reverse. On the 844, the STOKER wheel
+  below the jets and the low wheel beside the blower work the same valve.
+  On the S484-840, use the wheel above the jets on the right. On both,
+  MASTER is between the front jets and FINES is between the back jets.
 - **Jets:** start at master 1.4 bar, front 1.2, back 0.8, fines 0.7. Turn
   the front and fines down as the engine works harder; the draft carries
   coal forward anyway. The back draws hardest and the stoker can't reach it
@@ -389,7 +399,7 @@ they're fitted. The booster is the engineer's.
   short.
 - **Don't stoke standing.** With no draft it banks the fire and smokes. Shut
   the stoker and the master jet when you stop.
-- **Jammed** (coal stops, gauge pegs): floor lever to Reverse for a few
+- **Jammed** (coal stops, gauge pegs): stoker lever to Reverse for a few
   seconds, then Forward.
 
 ## Oil (Santa Fe 2901)
@@ -437,9 +447,10 @@ they're fitted. The booster is the engineer's.
   handwheel, or the injector water lever), then the steam lever to Prime; when the overflow quiets, steam to
   Feed. Opened to Feed too soon, the jet breaks. A hot injector won't take:
   hold it at Prime to cool it. Stopping, steam Off, then shut the water.
-- **S282 and JK3 lifting injectors:** water does not run from the overflow
-  with steam Off, even with the water valve open. Prime lifts it from the
-  tender; wait for it to take hold before selecting Feed.
+- **S282, JK3, and 4F left lifting injectors:** water does not run from the overflow
+  with steam Off. Prime lifts it from the tender; wait for it to take hold
+  before selecting Feed. On the JK3 and the 4F's left injector, there is no
+  separate water valve — work them on the steam lever alone.
 - **Feed steadily** with the water valve: it turns down only to about two
   fifths open (a little more at full pressure); below that it wastes a
   trickle of water at the overflow. Run it continuously, set to what the

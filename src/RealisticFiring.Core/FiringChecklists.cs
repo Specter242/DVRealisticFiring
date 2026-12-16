@@ -102,6 +102,7 @@ namespace RealisticFiring.Core
         // Injectors & water
         public string InjectorName;
         public bool HasSeparateSteamValve;
+        public bool FixedWater;
         public bool HasTenderWaterValve;
         public bool TenderWaterValveOpen;
         public float InjectorWaterValve;
@@ -156,6 +157,7 @@ namespace RealisticFiring.Core
     {
         public string Name;
         public bool HasSeparateSteamValve;
+        public bool FixedWater;
         public bool HasTenderWaterValve;
         public bool TenderWaterValveOpen;
         public float WaterValve;
@@ -296,6 +298,7 @@ namespace RealisticFiring.Core
             var c = circuits[index];
             snapshot.InjectorName = c.Name ?? "";
             snapshot.HasSeparateSteamValve = c.HasSeparateSteamValve;
+            snapshot.FixedWater = c.FixedWater;
             snapshot.HasTenderWaterValve = c.HasTenderWaterValve;
             snapshot.TenderWaterValveOpen = !c.HasTenderWaterValve || c.TenderWaterValveOpen;
             snapshot.InjectorWaterValve = c.WaterValve;
@@ -373,7 +376,7 @@ namespace RealisticFiring.Core
         /// Evaluates <paramref name="selected"/> (or auto-selects when null or
         /// not applicable to this engine) against <paramref name="state"/>.
         /// </summary>
-        public static Checklist Evaluate(ChecklistSnapshot state, ChecklistId? selected = null)
+        public static Checklist Evaluate(ChecklistSnapshot state, ChecklistId? selected = null, DisplayUnits units = default)
         {
             var applicable = Applicable(state);
             var isApplicable = false;
@@ -397,16 +400,16 @@ namespace RealisticFiring.Core
                     steps = EvaluateCoalColdStart(state);
                     break;
                 case ChecklistId.OilColdStart:
-                    steps = EvaluateOilColdStart(state);
+                    steps = EvaluateOilColdStart(state, units);
                     break;
                 case ChecklistId.InjectorsAndWater:
-                    steps = EvaluateInjectorsAndWater(state);
+                    steps = EvaluateInjectorsAndWater(state, units);
                     break;
                 case ChecklistId.CleaningClinkerAndAsh:
                     steps = EvaluateCleaning(state);
                     break;
                 case ChecklistId.StokerSetup:
-                    steps = EvaluateStoker(state);
+                    steps = EvaluateStoker(state, units);
                     break;
                 case ChecklistId.DriftingAndLayover:
                     steps = EvaluateDrifting(state);
@@ -466,14 +469,14 @@ namespace RealisticFiring.Core
             });
         }
 
-        private static IReadOnlyList<ChecklistStep> EvaluateOilColdStart(ChecklistSnapshot s)
+        private static IReadOnlyList<ChecklistStep> EvaluateOilColdStart(ChecklistSnapshot s, DisplayUnits units)
         {
             // Unify directly with the 2901's FiringAdvice.Steps(OilReading).
             var oil = s.Oil;
             if (oil.GlassLevel <= 0f && s.GlassLevel > 0f)
                 oil.GlassLevel = s.GlassLevel;
             var waterOk = s.GlassLevel >= FiringAdvice.LowGlass;
-            var oilSteps = FiringAdvice.Steps(oil);
+            var oilSteps = FiringAdvice.Steps(oil, units);
             var started = !s.FireOn && !FiringAdvice.IsCold(oil);
 
             var raw = new List<(string title, string how, bool done)>(oilSteps.Count + 1)
@@ -491,7 +494,7 @@ namespace RealisticFiring.Core
             return BuildSteps(raw);
         }
 
-        private static IReadOnlyList<ChecklistStep> EvaluateInjectorsAndWater(ChecklistSnapshot s)
+        private static IReadOnlyList<ChecklistStep> EvaluateInjectorsAndWater(ChecklistSnapshot s, DisplayUnits units)
         {
             var working = s.InjectorWorking || s.InjectorState == InjectorState.Working;
             var broken = s.InjectorState == InjectorState.Broken;
@@ -508,13 +511,14 @@ namespace RealisticFiring.Core
 
             var items = new List<(string title, string how, bool done)>
             {
-                ("Pressure ≥ 2.5 bar", $"boiler needs at least {InjectorMinGaugeBar:F1} bar gauge (now {s.BoilerGaugeBar:F1} bar)", pressureOk),
+                ($"Pressure ≥ {units.Pressure(InjectorMinGaugeBar)}", $"boiler needs at least {units.Pressure(InjectorMinGaugeBar)} gauge (now {units.Pressure(s.BoilerGaugeBar)})", pressureOk),
             };
             if (s.HasTenderWaterValve)
                 items.Add(("Tender valve open", $"open the {side}tender water valve on the tender front", s.TenderWaterValveOpen));
-            items.Add(("Water valve open",
-                s.HasSeparateSteamValve ? $"open {side}INJ WATER (at least ~40% to feed steadily)" : $"crack the {side}injector lever to let water in",
-                waterOpen));
+            if (!s.FixedWater)
+                items.Add(("Water valve open",
+                    s.HasSeparateSteamValve ? $"open {side}INJ WATER (at least ~40% to feed steadily)" : $"crack the {side}injector lever to let water in",
+                    waterOpen));
             if (broken)
             {
                 items.Add((
@@ -573,7 +577,7 @@ namespace RealisticFiring.Core
             });
         }
 
-        private static IReadOnlyList<ChecklistStep> EvaluateStoker(ChecklistSnapshot s)
+        private static IReadOnlyList<ChecklistStep> EvaluateStoker(ChecklistSnapshot s, DisplayUnits units)
         {
             var pressureUp = s.BoilerGaugeBar >= StokerMinGaugeBar;
             var forward = s.StokerForward && !s.StokerJammed;
@@ -584,10 +588,10 @@ namespace RealisticFiring.Core
 
             return BuildSteps(new[]
             {
-                ("Steam pressure up", $"at least {StokerMinGaugeBar:F0} bar gauge to turn the stoker (now {s.BoilerGaugeBar:F1} bar)", pressureUp),
+                ("Steam pressure up", $"at least {units.Pressure(StokerMinGaugeBar, "F0")} gauge to turn the stoker (now {units.Pressure(s.BoilerGaugeBar)})", pressureUp),
                 ("Floor lever Forward", s.StokerJammed ? "stoker jammed: throw floor lever to Reverse to clear, then Forward" : "set the stoker floor lever to Forward", forward),
-                ("Master jet set", $"open MASTER jet (~1.4 bar; now {s.StokerMasterBar:F1} bar)", masterSet),
-                ("Front/Back/Fines jets set", $"start near 1.2 front, 0.8 back, 0.7 fines (now {s.StokerFrontBar:F1}/{s.StokerBackBar:F1}/{s.StokerFinesBar:F1} bar)", jetsSet),
+                ("Master jet set", $"open MASTER jet (~{units.Pressure(1.4f)}; now {units.Pressure(s.StokerMasterBar)})", masterSet),
+                ("Front/Back/Fines jets set", $"start near {units.PressureValue(1.2f):F1} front, {units.PressureValue(0.8f):F1} back, {units.PressureValue(0.7f):F1} fines (now {units.PressureValue(s.StokerFrontBar):F1}/{units.PressureValue(s.StokerBackBar):F1}/{units.Pressure(s.StokerFinesBar)})", jetsSet),
                 ("Stoker engine feeding", s.StokerJammed ? "clear jam first, then open STOKER valve to hold fire steady" : "open STOKER steam valve to hold the bed steady while working", feeding),
                 ("Hand-fire back corners", "keep the back corners and under the door filled by shovel", backCorners),
             });

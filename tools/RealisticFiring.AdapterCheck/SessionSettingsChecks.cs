@@ -85,7 +85,7 @@ namespace RealisticFiring.AdapterCheck
                     return ms.ToArray();
                 }
             }
-            var badSessionBit = !Deserialize(Raw((ushort)(1 << 14), 0, 6f, 1)).Valid;
+            var badSessionBit = !Deserialize(Raw((ushort)(1 << 15), 0, 6f, 1)).Valid;
             var badLiveBit = !Deserialize(Raw(0, (byte)(1 << 4), 6f, 1)).Valid;
             var badNaN = !Deserialize(Raw(0, 0, float.NaN, 1)).Valid;
             var badInf = !Deserialize(Raw(0, 0, float.PositiveInfinity, 1)).Valid;
@@ -124,6 +124,7 @@ namespace RealisticFiring.AdapterCheck
                     S282FeedPump = Upgrades.UpgradeRule.NeverFitted,
                     S282Booster = Upgrades.UpgradeRule.NeverFitted,
                     S282OilBurner = Upgrades.UpgradeRule.NeverFitted,
+                    S060OilBurner = Upgrades.UpgradeRule.NeverFitted,
                     UnlistedLocomotives = false,
                     RealisticCylinders = false,
                     CabooseStove = false,
@@ -157,6 +158,7 @@ namespace RealisticFiring.AdapterCheck
                     && Main.Session.S282FeedPump
                     && Main.Session.S282Booster
                     && Main.Session.S282OilBurner
+                    && Main.Session.S060OilBurner
                     && Main.Session.FitBoosters
                     && Main.Session.FitFeedPumps
                     && Main.Session.RealisticOilBurners

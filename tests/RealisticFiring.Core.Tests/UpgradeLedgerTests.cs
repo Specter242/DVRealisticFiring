@@ -17,6 +17,41 @@ public class UpgradeLedgerTests
     private const string LocoC = "33333333-3333-3333-3333-333333333333";
 
     [Fact]
+    public void TankEngineConversionIsIndependentAndReversible()
+    {
+        const UpgradeMask tank = UpgradeMask.S060OilBurner;
+        Assert.Contains((tank, "s060OilBurner"), UpgradeKeys.All);
+        Assert.True(UpgradeKeys.Allows("LocoS060", tank));
+        Assert.False(UpgradeKeys.Allows("LocoS282A", tank));
+        var ledger = new UpgradeLedger();
+        Assert.False(ledger.IsFitted(tank, UpgradeRulesSet.Default, UpgradeScope.FleetWide, false, LocoA));
+        Assert.True(ledger.Buy(tank | UpgradeMask.BrickArch, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsFitted(tank, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, true, LocoA));
+        Assert.False(ledger.IsFitted(tank, UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, true, LocoB));
+        Assert.True(ledger.Revert(tank, UpgradeScope.PerLocomotive, LocoA));
+        Assert.Equal(UpgradeMask.BrickArch, ledger.Resolve(UpgradeRulesSet.Default, UpgradeScope.PerLocomotive, true, LocoA));
+    }
+
+    [Fact]
+    public void SpeedometerFitsBothStockEnginesAndFollowsPurchaseScope()
+    {
+        const UpgradeMask gauge = UpgradeMask.Speedometer;
+        Assert.Contains((gauge, "speedometer"), UpgradeKeys.All);
+        Assert.True(UpgradeKeys.Allows("LocoS060", gauge));
+        Assert.True(UpgradeKeys.Allows("LocoS282A", gauge));
+        Assert.False(UpgradeKeys.Allows("LocoS282B", gauge));
+        var ledger = new UpgradeLedger();
+        var rules = UpgradeRulesSet.Default;
+        Assert.True(ledger.IsFitted(gauge, rules, UpgradeScope.FleetWide, inCareer: false, LocoA));
+        Assert.False(ledger.IsFitted(gauge, rules, UpgradeScope.FleetWide, inCareer: true, LocoA));
+        Assert.True(ledger.Buy(gauge, UpgradeScope.PerLocomotive, LocoA));
+        Assert.True(ledger.IsFitted(gauge, rules, UpgradeScope.PerLocomotive, inCareer: true, LocoA));
+        Assert.False(ledger.IsFitted(gauge, rules, UpgradeScope.PerLocomotive, inCareer: true, LocoB));
+        Assert.True(ledger.Buy(gauge, UpgradeScope.FleetWide, LocoA));
+        Assert.True(ledger.IsFitted(gauge, rules, UpgradeScope.FleetWide, inCareer: true, LocoB));
+    }
+
+    [Fact]
     public void FreshCareerHasNothingFittedInEitherScopeAndSandboxHasEverything()
     {
         var ledger = new UpgradeLedger();
@@ -104,7 +139,7 @@ public class UpgradeLedgerTests
             FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer,
             FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, FittingRule.BuyInCareer, s282OilBurner: FittingRule.AlwaysFitted);
         Assert.True(ledger.IsFitted(UpgradeMask.S282OilBurner, always, UpgradeScope.FleetWide, inCareer: false, LocoB));
-        Assert.Equal(UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab, UpgradeKeys.Alternatives);
+        Assert.Equal(UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab | UpgradeMask.S060OilBurner, UpgradeKeys.Alternatives);
         Assert.True(UpgradeKeys.Allows("LocoS282A", UpgradeMask.S282OilBurner));
         Assert.False(UpgradeKeys.Allows("LocoS060", UpgradeMask.S282OilBurner));
     }
@@ -399,11 +434,11 @@ public class UpgradeLedgerTests
     [Fact]
     public void LiveryEligibilityAndUpgradeCountsMatchStockEngines()
     {
-        Assert.Equal(UpgradeMask.All, UpgradeKeys.AllowedForLivery("LocoS282A"));
-        Assert.Equal(12, UpgradeKeys.Count(UpgradeKeys.AllowedForLivery("LocoS282A")));
+        Assert.Equal(UpgradeMask.All & ~UpgradeMask.S060OilBurner, UpgradeKeys.AllowedForLivery("LocoS282A"));
+        Assert.Equal(13, UpgradeKeys.Count(UpgradeKeys.AllowedForLivery("LocoS282A")));
 
         var s060 = UpgradeKeys.AllowedForLivery("LocoS060");
-        Assert.Equal(6, UpgradeKeys.Count(s060));
+        Assert.Equal(8, UpgradeKeys.Count(s060));
         Assert.True((s060 & UpgradeMask.BrickArch) != 0);
         Assert.True((s060 & UpgradeMask.OverFireJets) != 0);
         Assert.True((s060 & UpgradeMask.AutomaticFireDoor) != 0);

@@ -124,16 +124,20 @@ namespace RealisticFiring.Visuals
             // The brick arch, where the engine has one (BrickArch): where its
             // bricks are in the box, and how the flames go under and round them.
             archFitted = Arch != null && Arch.Fitted;
+            archLine = archBend = archFlow = Vector4.zero;
             if (archFitted && BrickArch.ArchShown > 0.5f)
             {
-                material.SetVector(ArchLineId, Arch.Line);
+                archLine = Arch.Line;
+                material.SetVector(ArchLineId, archLine);
                 material.SetVector(ArchFlameId, new Vector4(Mathf.Clamp(BrickArch.ArchLayer, 0.05f, 0.95f), BrickArch.ArchBack, BrickArch.ArchOver, Arch.LipAlongBed));
-                material.SetVector(ArchBendId, new Vector4(Mathf.Max(1f, BrickArch.ArchBend), BrickArch.ArchDrag, BrickArch.ArchTurn, BrickArch.ArchRoll));
+                archBend = new Vector4(Mathf.Max(1f, BrickArch.ArchBend), BrickArch.ArchDrag, BrickArch.ArchTurn, BrickArch.ArchRoll);
+                material.SetVector(ArchBendId, archBend);
 #if PUBLIC_RELEASE
-                material.SetVector(ArchFlowId, new Vector4(BrickArch.ArchBlur, 0f, Mathf.Clamp(BrickArch.ArchSqueeze, 0.05f, 1f), Mathf.Max(0f, BrickArch.ArchCarry)));
+                archFlow = new Vector4(BrickArch.ArchBlur, 0f, Mathf.Clamp(BrickArch.ArchSqueeze, 0.05f, 1f), Mathf.Max(0f, BrickArch.ArchCarry));
 #else
-                material.SetVector(ArchFlowId, new Vector4(BrickArch.ArchBlur, FireboxTestBed.Enabled ? BrickArch.ArchAlone : 0f, Mathf.Clamp(BrickArch.ArchSqueeze, 0.05f, 1f), Mathf.Max(0f, BrickArch.ArchCarry)));
+                archFlow = new Vector4(BrickArch.ArchBlur, FireboxTestBed.Enabled ? BrickArch.ArchAlone : 0f, Mathf.Clamp(BrickArch.ArchSqueeze, 0.05f, 1f), Mathf.Max(0f, BrickArch.ArchCarry));
 #endif
+                material.SetVector(ArchFlowId, archFlow);
             }
             else
                 material.SetVector(ArchFlameId, Vector4.zero);

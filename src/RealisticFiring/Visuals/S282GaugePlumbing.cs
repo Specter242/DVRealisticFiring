@@ -37,7 +37,11 @@ namespace RealisticFiring.Visuals
         private Quaternion turn;
 
         /// <summary>The mesh <paramref name="mesh"/> was warped from, or itself when it is not a warped copy.</summary>
-        internal static Mesh Unwarped(Mesh mesh) => mesh != null && sources.TryGetValue(mesh, out var from) ? from : mesh;
+        internal static Mesh Unwarped(Mesh mesh)
+        {
+            mesh = SpeedometerCab.Original(mesh);
+            return mesh != null && sources.TryGetValue(mesh, out var from) ? from : mesh;
+        }
 
         /// <summary>
         /// Carries the plumbing with the gauge moved from <paramref name="stockPivot"/> to <paramref name="movedTo"/>,
@@ -64,7 +68,7 @@ namespace RealisticFiring.Visuals
         /// <summary>Warps the cab mesh again if something else (the injector's cut) replaced it; call while fitted.</summary>
         internal void Keep()
         {
-            if (filter == null || filter.sharedMesh == warped)
+            if (filter == null || SpeedometerCab.Original(filter.sharedMesh) == warped)
                 return;
             var note = Warp();
             if (note != null)
@@ -74,7 +78,7 @@ namespace RealisticFiring.Visuals
         /// <summary>Puts the cab's own mesh back, if it is still this copy.</summary>
         internal void PutBack()
         {
-            if (filter != null && warped != null && filter.sharedMesh == warped)
+            if (filter != null && warped != null && SpeedometerCab.Original(filter.sharedMesh) == warped)
                 filter.sharedMesh = source;
             Forget();
         }
@@ -93,7 +97,7 @@ namespace RealisticFiring.Visuals
         // A null on success, or why the plumbing was left.
         private string Warp()
         {
-            var current = filter.sharedMesh;
+            var current = SpeedometerCab.Original(filter.sharedMesh);
             var readable = current.isReadable ? current : Readable(current);
             if (readable == null)
                 return "gauge plumbing left: the cab mesh can't be read";

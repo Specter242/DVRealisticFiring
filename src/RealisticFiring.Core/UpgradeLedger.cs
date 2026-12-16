@@ -48,8 +48,10 @@ namespace RealisticFiring.Core
         S282OilBurner = 1 << 9,
         S282TwoPersonCab = 1 << 10,
         S282SecondAirPump = 1 << 11,
+        S060OilBurner = 1 << 12,
+        Speedometer = 1 << 13,
         All = BrickArch | OverFireJets | AutomaticFireDoor | SniftingValves | DriftingValve | ByPassValves | S282Stoker | S282FeedPump | S282Booster
-              | S282OilBurner | S282TwoPersonCab | S282SecondAirPump,
+              | S282OilBurner | S282TwoPersonCab | S282SecondAirPump | S060OilBurner | Speedometer,
     }
 
     /// <summary>Canonical save keys and livery eligibility for career upgrades.</summary>
@@ -65,8 +67,10 @@ namespace RealisticFiring.Core
         public const string ByPassValves = "byPassValves";
         public const string AutomaticFireDoor = "automaticFireDoor";
         public const string S282OilBurner = "s282OilBurner";
+        public const string S060OilBurner = "s060OilBurner";
         public const string S282TwoPersonCab = "s282TwoPerson";
         public const string S282SecondAirPump = "s282SecondAirPump";
+        public const string Speedometer = "speedometer";
         public const string Locomotives = "locomotives";
 
         public static readonly (UpgradeMask Flag, string Key)[] All =
@@ -81,8 +85,10 @@ namespace RealisticFiring.Core
             (UpgradeMask.ByPassValves, ByPassValves),
             (UpgradeMask.AutomaticFireDoor, AutomaticFireDoor),
             (UpgradeMask.S282OilBurner, S282OilBurner),
+            (UpgradeMask.S060OilBurner, S060OilBurner),
             (UpgradeMask.S282TwoPersonCab, S282TwoPersonCab),
             (UpgradeMask.S282SecondAirPump, S282SecondAirPump),
+            (UpgradeMask.Speedometer, Speedometer),
         };
 
         /// <summary>
@@ -92,7 +98,7 @@ namespace RealisticFiring.Core
         /// bought, in sandbox too, so an engine keeps the way it came unless the
         /// rule is Always fitted, and each can be taken back.
         /// </summary>
-        public const UpgradeMask Alternatives = UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab;
+        public const UpgradeMask Alternatives = UpgradeMask.S060OilBurner | UpgradeMask.S282OilBurner | UpgradeMask.S282TwoPersonCab;
 
         /// <summary>
         /// Coal firing's upgrades, which an engine converted to oil does without
@@ -104,15 +110,15 @@ namespace RealisticFiring.Core
         /// <summary>Upgrades shared by both the stock S282 and S060.</summary>
         public const UpgradeMask StockSteamShared =
             UpgradeMask.BrickArch | UpgradeMask.OverFireJets | UpgradeMask.AutomaticFireDoor
-            | UpgradeMask.SniftingValves | UpgradeMask.DriftingValve | UpgradeMask.ByPassValves;
+            | UpgradeMask.SniftingValves | UpgradeMask.DriftingValve | UpgradeMask.ByPassValves | UpgradeMask.Speedometer;
 
         /// <summary>Upgrades that can be fitted to <paramref name="liveryId"/>.</summary>
         public static UpgradeMask AllowedForLivery(string liveryId)
         {
             if (liveryId == "LocoS282A")
-                return UpgradeMask.All;
+                return UpgradeMask.All & ~UpgradeMask.S060OilBurner;
             if (liveryId == "LocoS060")
-                return StockSteamShared;
+                return StockSteamShared | UpgradeMask.S060OilBurner;
             return UpgradeMask.None;
         }
 
@@ -157,7 +163,9 @@ namespace RealisticFiring.Core
             FittingRule s282Booster,
             FittingRule s282OilBurner = FittingRule.BuyInCareer,
             FittingRule s282TwoPersonCab = FittingRule.BuyInCareer,
-            FittingRule s282SecondAirPump = FittingRule.BuyInCareer)
+            FittingRule s282SecondAirPump = FittingRule.BuyInCareer,
+            FittingRule s060OilBurner = FittingRule.BuyInCareer,
+            FittingRule speedometer = FittingRule.BuyInCareer)
         {
             BrickArch = brickArch;
             OverFireJets = overFireJets;
@@ -169,8 +177,10 @@ namespace RealisticFiring.Core
             S282FeedPump = s282FeedPump;
             S282Booster = s282Booster;
             S282OilBurner = s282OilBurner;
+            S060OilBurner = s060OilBurner;
             S282TwoPersonCab = s282TwoPersonCab;
             S282SecondAirPump = s282SecondAirPump;
+            Speedometer = speedometer;
         }
 
         public FittingRule BrickArch { get; }
@@ -183,8 +193,10 @@ namespace RealisticFiring.Core
         public FittingRule S282FeedPump { get; }
         public FittingRule S282Booster { get; }
         public FittingRule S282OilBurner { get; }
+        public FittingRule S060OilBurner { get; }
         public FittingRule S282TwoPersonCab { get; }
         public FittingRule S282SecondAirPump { get; }
+        public FittingRule Speedometer { get; }
 
         public FittingRule RuleFor(UpgradeMask upgrade)
         {
@@ -200,8 +212,10 @@ namespace RealisticFiring.Core
                 case UpgradeMask.S282FeedPump: return S282FeedPump;
                 case UpgradeMask.S282Booster: return S282Booster;
                 case UpgradeMask.S282OilBurner: return S282OilBurner;
+                case UpgradeMask.S060OilBurner: return S060OilBurner;
                 case UpgradeMask.S282TwoPersonCab: return S282TwoPersonCab;
                 case UpgradeMask.S282SecondAirPump: return S282SecondAirPump;
+                case UpgradeMask.Speedometer: return Speedometer;
                 default: return FittingRule.BuyInCareer;
             }
         }
@@ -427,7 +441,7 @@ namespace RealisticFiring.Core
         /// <summary>
         /// Whether its sim was built as an oil burner, which a conversion bought
         /// or taken back since doesn't change until it is rebuilt; null for one
-        /// that isn't an S282, or isn't built now.
+        /// that has no conversion, or isn't built now.
         /// </summary>
         public bool? BuiltOil { get; }
 

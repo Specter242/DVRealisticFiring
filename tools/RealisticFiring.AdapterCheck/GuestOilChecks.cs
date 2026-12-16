@@ -24,7 +24,7 @@ namespace RealisticFiring.AdapterCheck
                 var pressure = new Port("boiler", new PortDefinition(PortType.READONLY_OUT, PortValueType.PRESSURE, "PRESSURE"), 1f);
                 RealisticOilFirebox Build()
                 {
-                    var oil = new RealisticOilFirebox(new FireboxDefinition { ID = "firebox" }, null);
+                    var oil = new RealisticOilFirebox(new FireboxDefinition { ID = "firebox", maxCoalCapacity = 60f, burnTime = 180f }, null);
                     oil.SetGameParams(gameParams);
                     foreach (var reference in oil.GetAllPortReferences())
                         reference.SetPortReference(reference.id.EndsWith("BOILER_PRESSURE") ? pressure
@@ -46,6 +46,8 @@ namespace RealisticFiring.AdapterCheck
 
                 var host = Build();
                 var guest = Build();
+                check(Math.Abs(guest.Model.MaxFeed - 1.15f * 60f / 180f) < 1e-5f,
+                    "the S060 oil burner scales maximum feed to its own stock firebox on both peers");
                 Net.ClientCheck = () => true;
                 var steps = AccessTools.Method(typeof(Api), "ReadOil");
                 Dictionary<string, object> Burner()
@@ -70,8 +72,8 @@ namespace RealisticFiring.AdapterCheck
                 check(guest.Model.OnSteamLine && Math.Abs(guest.SteamLineOpening - 0.5f) < 1e-4f && Done(0)
                       && (bool)burner["onShedSteam"] && Math.Abs((float)burner["steamLinePct"] - 50f) < 1e-2f,
                     $"a guest's lighting steps tick shop steam with the stand's line in and its valve open (line {guest.SteamLineOpening:P0})");
-                check(Visuals.S282OilCab.AtomizerGaugeBar(guest) > 0f,
-                    $"a guest's atomizer gauge shows the stand's steam ({Visuals.S282OilCab.AtomizerGaugeBar(guest):F1} bar)");
+                check(Visuals.GaugeNeedle.AtomizerGaugeBar(guest) > 0f,
+                    $"a guest's atomizer gauge shows the stand's steam ({Visuals.GaugeNeedle.AtomizerGaugeBar(guest):F1} bar)");
 
                 // The oil's temperature is the host's, and no tick of the guest's own takes it or the steam away.
                 host.Model.Restore(false, OilFire.ColdBrick, 61f, 0f);

@@ -9,6 +9,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Items;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Visuals
 {
@@ -316,7 +317,7 @@ namespace RealisticFiring.Visuals
             if (host == null || host.GetComponent<HoverName>() != null)
                 return;
             host.AddComponent<HoverName>().Source = () =>
-                rig != null && rig.FeatureEnabled ? rig.Model.StatusText(LighterRule.LightsCoal) : null;
+                rig != null && rig.FeatureEnabled ? rig.Model.StatusText(LighterRule.LightsCoal, Readout) : null;
         }
 
         /// <summary>

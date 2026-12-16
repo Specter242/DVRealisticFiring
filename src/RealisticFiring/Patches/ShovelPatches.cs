@@ -6,6 +6,7 @@ using HarmonyLib;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Patches
 {
@@ -351,7 +352,7 @@ namespace RealisticFiring.Patches
                 || controller.SpaceForCoal() >= (float)LoadedField.GetValue(shovel) - Slack || Time.unscaledTime - lastSaid < SayAgain)
                 return;
             lastSaid = Time.unscaledTime;
-            FireController.Announce($"The firebox is full ({controller.FireboxContents:F0} of {controller.FireboxCapacity:F0} kg): let the fire burn down before firing more");
+            FireController.Announce($"The firebox is full ({Readout.MassValue(controller.FireboxContents):F0} of {Readout.Mass(controller.FireboxCapacity, "F0")}): let the fire burn down before firing more");
         }
     }
 

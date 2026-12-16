@@ -172,14 +172,14 @@ namespace RealisticFiring.Sim
                 ? rig.Circuits[0].Feed
                 : InjectorRig.FiremanControl(boiler, car?.carLivery?.id, flow.OrderedSimComps), LeverPace);
             // Its own steam valve, where it has one: the feed hand then works its water valve.
-            var steamValve = rig != null && rig.Circuits.Count > 0 ? rig.Circuits[0].SteamValve : null;
+            var steamValve = rig != null && rig.Circuits.Count > 0 && !rig.Circuits[0].FixedWater ? rig.Circuits[0].SteamValve : null;
             injectorSteam = steamValve != null ? new FiremanHand("injector steam", Control(steamValve), DoorPace) : null;
             // The other side's, on an engine with two: his backup when the first,
             // wide open, cannot hold the glass (tracker #244).
             secondInjector = rig != null && rig.Circuits.Count > 1
                 ? new FiremanHand("second injector", Control(rig.Circuits[1].Feed), LeverPace)
                 : null;
-            var secondSteamValve = rig != null && rig.Circuits.Count > 1 ? rig.Circuits[1].SteamValve : null;
+            var secondSteamValve = rig != null && rig.Circuits.Count > 1 && !rig.Circuits[1].FixedWater ? rig.Circuits[1].SteamValve : null;
             secondInjectorSteam = secondSteamValve != null ? new FiremanHand("second injector steam", Control(secondSteamValve), DoorPace) : null;
             // The valve port is there with the pump built, bought or not (an upgrade's), so his hand is ready once it is.
             pump = rig != null && rig.PumpValvePort != null ? new FiremanHand("feed pump", Control(rig.PumpValvePort), ValvePace) : null;
@@ -550,7 +550,8 @@ namespace RealisticFiring.Sim
             var level = water != null ? water.GlassLevel : boiler.waterLevelReadOut.Value;
 
             // What he can perceive of the engine: the exhaust's beats against
-            // its rated steam (he knows his engine), and the engineer's
+            // its rated steam (he knows his engine), the booster's among them
+            // (its exhaust leaves by the stack, #351), and the engineer's
             // throttle and reverser. Never the steam it draws.
             var exhaust = 0f;
             var rated = 0f;
@@ -565,6 +566,12 @@ namespace RealisticFiring.Sim
             }
             var work = rated > 0f ? Mathf.Max(0f, exhaust) / rated : 0f;
             var road = ReadRoad(work, rated, Car.GetForwardSpeed());
+            // In gear, he hears the booster's beats with the engine's; idling
+            // or blowing its cocks, it is steam like an auxiliary's.
+            var booster = RealisticBooster.TryGet(Car, out var fittedBooster) && fittedBooster.Fitted ? fittedBooster : null;
+            var boosterBeats = booster != null && booster.Model.InGear ? Booster.StackSteam(booster.Flow, booster.Model.Spec) : 0f;
+            if (rated > 0f)
+                work += boosterBeats / rated;
             var (tilt, tiltHigh, tiltLow) = GlassTilts(glass);
 
             var brakes = Car.brakeSystem;
@@ -600,6 +607,7 @@ namespace RealisticFiring.Sim
                 Standing = standing,
                 StartupMultiplier = Firebox != null ? Firebox.StartupMultiplier : 1f,
                 AuxiliarySteam = AuxiliarySteam(),
+                BoosterSteam = booster != null ? Mathf.Max(0f, booster.Flow.SteamUsed - boosterBeats) : 0f,
                 Glass = glass.Read(level),
                 Crown = glass.Crown,
                 GlassTilt = tilt,
@@ -609,11 +617,13 @@ namespace RealisticFiring.Sim
                 TenderCoal = OilFirebox != null ? OilFirebox.Feed != null ? OilFirebox.Feed.TenderFuel : 0f : TenderCoal(),
                 Injector = injectorState,
                 InjectorLever = injector.Port != null ? injector.Port.Value : 0f,
+                InjectorFixedWater = jet != null && rig.Circuits[0].FixedWater,
                 InjectorSteamValve = injectorSteam != null && injectorSteam.Port != null,
                 InjectorSteam = injectorSteam != null && injectorSteam.Port != null ? injectorSteam.Port.Value : 0f,
                 HasSecondInjector = secondJet != null,
                 SecondInjector = secondJet != null ? secondJet.State : InjectorState.Off,
                 SecondInjectorLever = secondJet != null ? secondInjector.Port.Value : 0f,
+                SecondInjectorFixedWater = secondJet != null && rig.Circuits[1].FixedWater,
                 SecondInjectorSteamValve = secondJet != null && secondInjectorSteam != null && secondInjectorSteam.Port != null,
                 SecondInjectorSteam = secondJet != null && secondInjectorSteam != null && secondInjectorSteam.Port != null ? secondInjectorSteam.Port.Value : 0f,
                 InjectorCrack = jet != null ? jet.Spec.CrackOpening : 0.2f,

@@ -248,6 +248,24 @@ namespace RealisticFiring.Core.Tests
         }
 
         [Fact]
+        public void FixedLifterSkipsWaterAndStillNeedsFeedAfterPickup()
+        {
+            var s = new ChecklistSnapshot { BoilerGaugeBar = 10f, GlassLevel = .6f };
+            var left = new InjectorCircuitSnapshot
+            {
+                Name = "left", HasSeparateSteamValve = true, FixedWater = true,
+                State = InjectorState.Working, SteamValve = InjectorSpec.SteamPrime,
+            };
+            FiringChecklists.ApplyInjectorCircuit(ref s, new[] { new InjectorCircuitSnapshot(), left });
+            var steps = FiringChecklists.Evaluate(s, ChecklistId.InjectorsAndWater);
+            Assert.DoesNotContain(steps.Steps, step => step.Title == "Water valve open");
+            Assert.Equal("Steam to Feed", steps.Steps[steps.CurrentIndex].Title);
+            left.SteamValve = 1f;
+            FiringChecklists.ApplyInjectorCircuit(ref s, new[] { left });
+            Assert.True(FiringChecklists.Evaluate(s, ChecklistId.InjectorsAndWater).AllDone);
+        }
+
+        [Fact]
         public void InjectorsAndWaterTracksPressureTenderWaterPrimeFeedAndGlass()
         {
             var s = new ChecklistSnapshot

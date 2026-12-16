@@ -10,9 +10,6 @@ namespace RealisticFiring.Visuals
 {
  internal static class EngineSteam
     {
-        // A booster's exhaust at its hardest takes this much steam, kg/s.
-        private const float BoosterFullSteam = 0.5f;
-
         // The trailing truck from the cab's standing point, m in the car's
         // frame: forward of it and at the frame's height, out to each side.
         private const float TruckAhead = 1.2f;
@@ -56,10 +53,7 @@ namespace RealisticFiring.Visuals
                     at + new Vector3(side * TruckOut, 0f, 0f), new Vector3(side, -0.15f, 0f),
                     () => booster.Flow.CocksOpen && booster.Flow.SteamUsed > 0.01f ? 0.5f : 0f);
             }
-            add("booster exhaust", VentKind.BoosterExhaust,
-                at + new Vector3(-TruckOut, 0.3f, -0.6f), new Vector3(-0.5f, 1f, -0.2f),
-                () => booster.Flow.State == BoosterState.CutOut ? 0f : Mathf.Clamp01(booster.Flow.SteamUsed / BoosterFullSteam));
-            Main.Mod.Logger.Log($"{car.ID}: booster steam drawn with the engine's: two cocks and an exhaust at the trailing truck");
+            Main.Mod.Logger.Log($"{car.ID}: booster steam drawn with the engine's: two cocks at the trailing truck; its exhaust leaves by the stack");
         }
     }
 }

@@ -65,8 +65,44 @@ public sealed class AssetLifetimeRunner : MonoBehaviour
         Debug.Log("ASSET CHECK PASS: " + message);
     }
 
+    private static void CheckOilCab()
+    {
+        var cab = new GameObject("S060 cab").transform;
+        GameObject Part(string path)
+        {
+            var at = cab;
+            foreach (var name in path.Split('/'))
+            {
+                var child = at.Find(name);
+                if (child == null)
+                {
+                    child = new GameObject(name).transform;
+                    child.SetParent(at, false);
+                }
+                at = child;
+            }
+            at.gameObject.AddComponent<MeshRenderer>();
+            at.gameObject.AddComponent<BoxCollider>();
+            return at.gameObject;
+        }
+        var keep = Part("Center/Brake");
+        var removed = new[] { "Center/CoalDump/C_CoalDump/model", "Center/CoalDump/IA_CoalDump",
+            "LocoS060_Interior_Labels/CoalDump/Label", "Center/FireboxDoor/C_FireboxHandle/model",
+            "Center/FireboxDoor/FireboxDoorAnimated/s060_mech_firebox_01", "Center/FireboxDoor/IA_FireboxHandle",
+            "Center/Firebox/C_FireboxHandle", "Center/Firebox/FireboxDoor_animated", "Center/Firebox/IA_FireboxHandle" }
+            .Select(Part).ToArray();
+        foreach (var part in removed.Where(p => p.name.StartsWith("IA_")))
+            part.SetActive(false);
+        CoalCabControls.Disable(cab);
+        Require(removed.All(p => !p.GetComponent<Renderer>().enabled && !p.GetComponent<Collider>().enabled)
+                && keep.GetComponent<Renderer>().enabled && keep.GetComponent<Collider>().enabled,
+            "oil cabs disable the shaker, label, doors, linkage and inactive grips while leaving the brake alone");
+        Object.Destroy(cab.gameObject);
+    }
+
     private static IEnumerator Check()
     {
+        CheckOilCab();
         var args = Environment.GetCommandLineArgs();
         var bundlePath = args[Array.IndexOf(args, "-fxBundle") + 1];
         RealisticFiring.Main.Mod.Path = Path.GetDirectoryName(bundlePath);

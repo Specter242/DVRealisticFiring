@@ -26,7 +26,7 @@ namespace RealisticFiring.AdapterCheck
     {
         private static readonly string[] Chimney = { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "RealisticSmoke", "CustomSmokeEffects", "EngineSteam" };
 
-        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner", "S282TwoPersonCab", "S282SecondAirPump" };
+        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner", "S060OilBurner", "S282TwoPersonCab", "S282SecondAirPump", "Speedometer" };
 
         private static readonly string[] HostControlled = new[]
         {
@@ -42,7 +42,7 @@ namespace RealisticFiring.AdapterCheck
         // The window's tabs (its Controls split into On screen and Keys, and local sub-sections kept headed when host overrides hide host-controlled rows) and their rows, in order.
         private static readonly (string Heading, string[] Fields)[] Layout =
         {
-            ("Display", new[] { "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
+            ("Display", new[] { "Units", "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
             ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency" }),
             ("Shovel & grate", new[] { "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
             ("Boiler", new[] { "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
@@ -113,7 +113,7 @@ namespace RealisticFiring.AdapterCheck
             check(heatDraw.Label == "Heat shimmer", $"Heat shimmer applies live without a restart label ('{heatDraw.Label}')");
             check(UpgradeRules.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.Type == DrawType.ToggleGroup))
                   && drawn.Any(d => d.Field.Name == "UpgradeScope" && d.Draw.Type == DrawType.ToggleGroup),
-                "the upgrade scope and ten upgrade rules are on it, as choices");
+                "the upgrade scope and the upgrade rules are on it, as choices");
             check(SettingsMenu.Pages.SequenceEqual(new[] { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" }),
                 "the settings window separates career upgrades into their own UPGRADES tab");
             check(OneTime.All(name => typeof(Settings).GetField(name)?.GetCustomAttributes(typeof(XmlIgnoreAttribute), false).Length == 1),

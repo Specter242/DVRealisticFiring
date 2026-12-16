@@ -12,6 +12,26 @@ namespace RealisticFiring
         /// <summary>Whether <paramref name="loco"/> has this mod's fireman (a coal or oil engine it fires).</summary>
         public static bool Has(TrainCar loco) => FiremanRig.TryGet(loco, out _);
 
+        /// <summary>
+        /// Whether <paramref name="loco"/> has a realistic injector here that
+        /// no fireman of this mod works (Realistic Coal Fireboxes off), so a
+        /// caller should feed it through <see cref="WorkInjector"/> rather
+        /// than move one lever: on a two-valve injector the water valve alone
+        /// never feeds (tracker #333). False on a multiplayer guest.
+        /// </summary>
+        public static bool HasInjectorOnly(TrainCar loco) => InjectorDriver.Available(loco);
+
+        /// <summary>
+        /// Works the engine's first injector one step: call it every tick
+        /// with 0 to stop it, or above 0 to feed, the value being the water
+        /// valve wanted once it sings (1 for full feed). It starts and stops
+        /// the injector in order, water then steam to start, steam then
+        /// water to stop, and yields to a player who moves its controls.
+        /// False where <see cref="HasInjectorOnly"/> is false: the caller
+        /// works its own lever then.
+        /// </summary>
+        public static bool WorkInjector(TrainCar loco, float feed) => InjectorDriver.Work(loco, feed);
+
         /// <summary>His mode: "Off", "KeepAlive", "Shunting", or "Road"; null if the loco has no fireman.</summary>
         public static string ModeOf(TrainCar loco) =>
             FiremanRig.TryGet(loco, out var rig) ? FiremanOrders.ModeOf(rig).ToString() : null;

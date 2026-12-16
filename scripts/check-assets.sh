@@ -31,7 +31,14 @@ check() {
     fx="$(realpath "$4")"
     project="$(mktemp -d /tmp/rf-asset-check-XXXXXX)"
     mkdir -p "$project/Assets" "$project/Packages" "$project/ProjectSettings" "$(dirname "$log")"
-    cp "$repo/fx/RealisticFiringFX/Packages/manifest.json" "$project/Packages/manifest.json"
+    # The oil cab check also exercises disabled grab colliders. Only the
+    # temporary check project needs Unity physics.
+    python3 -I - "$repo/fx/RealisticFiringFX/Packages/manifest.json" "$project/Packages/manifest.json" <<'PYTHON'
+import json, pathlib, sys
+manifest = json.loads(pathlib.Path(sys.argv[1]).read_text())
+manifest["dependencies"]["com.unity.modules.physics"] = "1.0.0"
+pathlib.Path(sys.argv[2]).write_text(json.dumps(manifest))
+PYTHON
     cp "$repo/fx/RealisticFiringFX/ProjectSettings/ProjectVersion.txt" "$project/ProjectSettings/ProjectVersion.txt"
     cp "$loader" "$source" "$project/Assets/"
     if [[ $# -gt 5 ]]; then cp "${@:6}" "$project/Assets/"; fi
@@ -48,7 +55,7 @@ check() {
 
 if [[ "$manual_only" == 0 ]]; then
 check "$repo/src/RealisticFiring/Visuals/PlumeAssets.cs" "$repo/tools/RealisticFiring.AssetCheck/AssetLifetimeCheck.cs" \
-    AssetLifetimeCheck.Run "$bundle" "$repo/fx/build/asset-check.log"
+    AssetLifetimeCheck.Run "$bundle" "$repo/fx/build/asset-check.log" "$repo/src/RealisticFiring/Visuals/CoalCabControls.cs"
 if [[ -f "$stack" ]]; then
     [[ "$(basename "$stack")" == realisticstackeffects_fx ]] || { echo "Expected a realisticstackeffects_fx bundle" >&2; exit 1; }
     check "$repo/src/RealisticStackEffects/StackAssets.cs" "$repo/tools/RealisticStackEffects.AssetCheck/StackAssetsCheck.cs" \

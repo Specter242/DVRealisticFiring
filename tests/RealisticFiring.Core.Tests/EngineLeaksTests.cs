@@ -11,7 +11,7 @@ public class EngineLeaksTests
 {
     private const float Dt = 0.02f;
 
-    private static AirPumpLeaks Run(AirPumpLeaks pump, float seconds, float gauge, bool open, float rate, Action<AirPumpLeaks> each = null)
+    private static AirPumpLeaks Run(AirPumpLeaks pump, float seconds, float gauge, bool open, float rate, Action<AirPumpLeaks>? each = null)
     {
         for (var t = 0f; t < seconds; t += Dt)
         {

@@ -7,7 +7,7 @@ using RealisticFiring.Visuals;
 namespace RealisticFiring.Patches
 {
     /// <summary>
-    /// An S282 tender carrying oil (<see cref="S282OilTender.IsConverted"/>)
+    /// An S060 bunker or S282 tender carrying oil (<see cref="S282OilTender.IsConverted"/>)
     /// is refilled at a pit stop's fuel pump, as the 2901's oil is: the game's
     /// pit stop lists its coal container, which holds the oil, a litre a unit,
     /// as Fuel, and a refill of fuel fills it. Its record is redone when the

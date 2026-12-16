@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using RealisticFiring.Core;
 using RealisticFiring.Visuals;
 
 namespace RealisticFiring.AdapterCheck
@@ -11,6 +12,43 @@ namespace RealisticFiring.AdapterCheck
         internal static void Run(Action<bool, string> check)
         {
             var path = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../../../../fx/models/S282OilTender.json"));
+            var bunker = Newtonsoft.Json.JsonConvert.DeserializeObject<S282OilTenderData>(
+                File.ReadAllText(Path.Combine(Path.GetDirectoryName(path), S282OilTender.BunkerFile)));
+            bunker.Validate(tankEngine: true);
+            check(Enumerable.Range(0, 4).All(l => bunker.Meshes.Any(p => p.Lod == l && p.Name == "bunker tank" && p.Material == "LocoS060_Body"))
+                && bunker.Fillers.Select(f => f.Side).OrderBy(s => s).SequenceEqual(new[] { -1, 1 })
+                && bunker.TenderGauges.Length == 1, "the S060 bunker has four painted levels of detail, two service points and a level dial");
+            check(new[] { "Center/CoalDump", "LocoS060_Interior_Labels/CoalDump", "Center/FireboxDoor" }.All(bunker.CabHide.Contains),
+                "the S060 removes the entire shaker and door assemblies and shaker plate, including their inactive grabs");
+            check(new[] { "firing stand", "gauge bracket", "valve flanges", "steam header", "sand locker", "door plate", "atomizer case" }
+                    .All(n => Enumerable.Range(0, 2).All(l => bunker.Cab.Any(p => p.Lod == l && p.Name == n)))
+                && S282OilTenderData.MovingPieces.Concat(new[] { "firepan", "burner", "door liner", "peephole lining" })
+                    .All(n => bunker.Cab.Count(p => p.Name == n) == 1)
+                && bunker.CabClones.Length == 2 && bunker.CabLabels.Length == 4 && bunker.CabGauges.Length == 1 && bunker.SandBox != null,
+                "both S060 cab levels retain the same working controls, firepan and scoop station");
+            check(bunker.Cab.Where(p => p.Name == "steam header").All(p => p.Material == S282OilTenderData.TankInterior)
+                && bunker.CabClones.All(c => c.At[2] > -2.04f && c.At[2] < -1.904f)
+                && bunker.CabGauges.Single().Pivot[2] > -2f,
+                "the S060 oil valves and dial stay against the backhead and its steam lines wear the cab's own brass");
+            var atomizer = bunker.CabGauges.Single();
+            var faces = bunker.Cab.Where(p => p.Material == "LocoS282A_Gauges").ToArray();
+            check(atomizer.Needle == S282OilTenderData.AtomizerNeedle
+                && atomizer.Reads.SequenceEqual(new[] { 0f, PressureDial.Atomizer.Metric.FullScaleBar })
+                && faces.All(p => p.Name == "atomizer dial")
+                && faces.Select(p => p.Lod).OrderBy(l => l).SequenceEqual(new[] { 0, 1 }),
+                "the S060's shared atomizer needle and both donor-atlas faces match the switchable pressure dial");
+            var share = Sim.LocomotiveProfiles.For("LocoS060").OilPeepholeAreaShare;
+            check(share.HasValue && Math.Abs(share.Value - Math.Pow(bunker.Peephole.Radius / 0.263, 2)) < 1e-5,
+                "the S060's air opening matches its modeled peephole and round firehole");
+            var export = Environment.GetEnvironmentVariable("RF_S060_SCOOP");
+            if (!string.IsNullOrEmpty(export))
+            {
+                var scoop = Items.SandScoopMesh.Geometry();
+                File.WriteAllText(export, Newtonsoft.Json.JsonConvert.SerializeObject(new
+                {
+                    vertices = scoop.Vertices.Select(v => new[] { v.x, v.y, v.z }), triangles = scoop.Triangles
+                }));
+            }
             S282OilTenderData data = null;
             string failure = null;
             try
@@ -54,7 +92,7 @@ namespace RealisticFiring.AdapterCheck
             check(data.CabClones.All(c => !string.IsNullOrEmpty(c.Holder) && !string.IsNullOrEmpty(c.Control))
                   && ports.Contains(RealisticFiring.Sim.OilBurnerFit.Atomizer.PortId) && ports.Contains(RealisticFiring.Sim.OilBurnerFit.Heater.PortId),
                 "the atomizer's and heater's wheels are working copies of the cab's own valves, on the burner's ports");
-            var litres = RealisticFiring.Sim.S282OilConversion.LitresPerFireboxKg;
+            var litres = RealisticFiring.Sim.StockOilConversion.LitresPerFireboxKg;
             check(litres > 0.7f && litres < 0.85f,
                 $"a firebox kg (the stock coal's heat) takes {litres:F2} L of fuel oil from the tender");
         }

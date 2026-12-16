@@ -1,12 +1,14 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using Newtonsoft.Json.Linq;
+using RealisticFiring.Sim;
 using RealisticFiring.Upgrades;
 
 namespace RealisticFiring.AdapterCheck
 {
     /// <summary>
-    /// The S282's conversion built where it stands (S282LiveConversion): the
+    /// The stock engines' conversion built where it stands (StockLiveConversion): the
     /// game's members it rebuilds the engine with are there, and the stock
     /// save keys it relies on are the game's.
     /// </summary>
@@ -14,7 +16,7 @@ namespace RealisticFiring.AdapterCheck
     {
         internal static void Run(Action<bool, string> check)
         {
-            var game = typeof(S282LiveConversion).GetNestedType("Game", BindingFlags.NonPublic);
+            var game = typeof(StockLiveConversion).GetNestedType("Game", BindingFlags.NonPublic);
             var unbound = game != null ? GameMembers.Unbound(new[] { game }) : null;
             check(game != null && unbound.Count == 0,
                 "the live conversion finds the car pool switch, the deleted unique cars, the car's destroyed event, the game's car loading and connection restoring, and the last loco's setter"
@@ -31,6 +33,21 @@ namespace RealisticFiring.AdapterCheck
                 .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()).ToList();
             check(new[] { "carGuid", "id", "unique", "bog1TrackChildInd", "bog2TrackChildInd", "couplerStateF", "couplerStateR", "simCarState" }.All(keys.Contains),
                 "the game's car save still keys its GUID, ID, unique flag, bogies' tracks, couplers, and sim state as the live conversion reads them");
+
+            // The S060 carries its own fuel in the saved sim. Clear the fire only.
+            var saved = JObject.Parse(@"{'carGuid':'s060', 'couplerStateF':{'coupled':true}, 'simCarState':
+                {'sim':{'coalContainer':{'amount':321.25}, 'firebox':{'fireOn':true, 'coalMass':0.1, 'rfBrick':800,
+                'rfOilTemp':70, 'rfVapor':0.3, 'rfOwnedEngineFee':7, 'coalEnvDmg':11}, 'boiler':{'pressure':8}}}}");
+            var expected = (JObject)saved.DeepClone();
+            var cold = new JObject { [RealisticFirebox.CoalMassSaveKey] = 0f, [OwnedEngineDebt.SaveKey] = 7,
+                [RealisticFirebox.CoalEnvDamageSaveKey] = 11 };
+            expected["simCarState"]["sim"]["firebox"] = cold;
+            var oil = (JObject)saved["simCarState"]["sim"]["firebox"];
+            check(RealisticOilFirebox.IsOilSave(oil) && !RealisticOilFirebox.IsOilSave(cold)
+                  && JToken.DeepEquals(RealisticOilFirebox.ReturnToCoal(oil), cold),
+                "reloading a pending return to coal discards pooled oil and vapor while retaining fees");
+            StockLiveConversion.PutFireOut("firebox", saved);
+            check(JToken.DeepEquals(expected, saved), "returning an S060 to coal clears only the fire, preserving bunker, boiler, debts, GUID and coupler state");
 
             var pooling = typeof(CarSpawner).GetField("useCarPooling", BindingFlags.NonPublic | BindingFlags.Instance);
             check(pooling != null && pooling.FieldType == typeof(bool),

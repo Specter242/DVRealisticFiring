@@ -5,6 +5,7 @@ using LocoSim.Implementations;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
+using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring
 {
@@ -90,7 +91,7 @@ namespace RealisticFiring
                 InjectorRig.TryGetTended(coal.Car, out var rig);
                 BoilerWaterRig.TryGet(coal.Car, out var water);
                 snapshot = Snapshot(coal, null, rig, water, coal.Car);
-                checklist = FiringChecklists.Evaluate(snapshot, selected);
+                checklist = FiringChecklists.Evaluate(snapshot, selected, Readout);
                 return true;
             }
             if (RealisticOilFirebox.TryGetTended(car, out var oil))
@@ -98,7 +99,7 @@ namespace RealisticFiring
                 InjectorRig.TryGetTended(oil.Car, out var rig);
                 BoilerWaterRig.TryGet(oil.Car, out var water);
                 snapshot = Snapshot(null, oil, rig, water, oil.Car);
-                checklist = FiringChecklists.Evaluate(snapshot, selected);
+                checklist = FiringChecklists.Evaluate(snapshot, selected, Readout);
                 return true;
             }
             return false;
@@ -107,7 +108,7 @@ namespace RealisticFiring
         internal static Checklist EvaluateParts(RealisticFirebox coal, RealisticOilFirebox oil, InjectorRig rig, BoilerWaterRig water, TrainCar car, ChecklistId? selected = null)
         {
             var snapshot = Snapshot(coal, oil, rig, water, car);
-            return FiringChecklists.Evaluate(snapshot, selected);
+            return FiringChecklists.Evaluate(snapshot, selected, Readout);
         }
 
         internal static ChecklistSnapshot Snapshot(RealisticFirebox coal, RealisticOilFirebox oil, InjectorRig rig, BoilerWaterRig water, TrainCar car)
@@ -167,7 +168,8 @@ namespace RealisticFiring
                         HasSeparateSteamValve = hasSeparate,
                         HasTenderWaterValve = c.TenderValve != null,
                         TenderWaterValveOpen = !c.TenderValveShut,
-                        WaterValve = hasSeparate ? c.WaterValve.Value : c.Control.Value,
+                        FixedWater = c.FixedWater,
+                        WaterValve = c.WaterValve?.Value ?? (c.FixedWater ? 0f : c.Control.Value),
                         SteamValve = hasSeparate ? c.SteamValve.Value : 0f,
                         CrackOpening = c.Injector != null ? c.Injector.Spec.CrackOpening : InjectorSpec.DefaultCrackOpening,
                         State = c.Flow.State,

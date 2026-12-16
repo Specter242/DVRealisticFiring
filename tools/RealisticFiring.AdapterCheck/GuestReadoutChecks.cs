@@ -58,6 +58,12 @@ namespace RealisticFiring.AdapterCheck
                       && Near((float)read["pressureBar"], 9.2f) && Near((float)read["waterC"], 181f) && !(bool)read["heating"],
                     $"on a guest the F6 and tablet BOILER gauge reads the host's gauge pressure ('{working.Text}') and so does the readings API");
 
+                Main.Settings.Units = Core.UnitMode.Imperial;
+                var psi = Shown();
+                check(psi.Text == "133.4 psi" && Near(psi.Value, working.Value) && Near((float)Read()["pressureBar"], 9.2f),
+                    "switching F6 and the tablet in place keeps gauge fill and the API in native units");
+                Main.Settings.Units = Core.UnitMode.Auto;
+
                 // The host's boiler heating from cold: the gauge at nothing, its water at 60 °C.
                 boiler.pressureReadOut.Value = 1.01f;
                 boiler.temperatureReadOut.Value = 60f;
@@ -65,6 +71,12 @@ namespace RealisticFiring.AdapterCheck
                 read = Read();
                 check(water.BelowBoilingNow && heating.Text == "water 60 °C" && (bool)read["heating"] && Near((float)read["waterC"], 60f),
                     $"on a guest a boiler heating from cold shows the host's water temperature ('{heating.Text}')");
+
+                Main.Settings.Units = Core.UnitMode.Imperial;
+                check(Shown().Text == "water 140 °F" && Near((float)Read()["waterC"], 60f),
+                    "cold boiler shows Fahrenheit and preserves API Celsius");
+                Main.Settings.Units = Core.UnitMode.Metric;
+                check(Shown().Text == heating.Text, "Metric restores the same reading on the loaded rig");
 
                 // Joined, before the host's first ports: no gauge below nothing.
                 boiler.pressureReadOut.Value = 0f;

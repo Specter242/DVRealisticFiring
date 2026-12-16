@@ -37,6 +37,7 @@ namespace RealisticFiring.Items
         private System.Action<int, Rect, bool> setButton;
         private string dialKey;
         private float refreshAt;
+        private (bool, bool) readUnits;
         private int readPage = -1;
         private TrainCar readCar;
 
@@ -85,8 +86,9 @@ namespace RealisticFiring.Items
             // A mounted tablet never follows the player into a different engine.
             var car = TargetCar();
             if (panel.UpdateAim()) dirty = true;
-            if (Time.unscaledTime < refreshAt && readPage == state.Page && car == readCar)
+            if (Time.unscaledTime < refreshAt && readPage == state.Page && car == readCar && readUnits == ShownUnits.DisplayKey)
                 return;
+            readUnits = ShownUnits.DisplayKey;
             refreshAt = Time.unscaledTime + 1f;
             readPage = state.Page;
             readCar = car;

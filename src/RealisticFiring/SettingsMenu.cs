@@ -10,6 +10,9 @@ namespace RealisticFiring
     internal sealed class SettingsMenu
     {
         internal static readonly string[] Pages = { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" };
+#if !PUBLIC_RELEASE
+        private static readonly string[] UnitChoices = Enum.GetNames(typeof(Core.UnitMode));
+#endif
         private static readonly string[] Quality = { "High", "Low" };
         private static readonly string[] UpgradeScopeChoices = { "Fleet-wide", "Per locomotive" };
         private static readonly string[] UpgradeChoices = { "Buy in career", "Always fitted", "Never fitted" };
@@ -95,6 +98,12 @@ namespace RealisticFiring
                 s.ApplyStandard();
             GUI.enabled = prevDifficulty;
             End();
+
+#if !PUBLIC_RELEASE
+            Begin("INSTRUMENTS", "Cab gauges, hover text and the Firing app.");
+            s.Units = Choice("Units", s.Units, UnitChoices, Settings.UnitsHelp);
+            End();
+#endif
 
             Begin("FIREBOX", "Balance the detail inside the firebox against performance.");
             s.ShowZonedCoalBed = Toggle("Detailed firebox", s.ShowZonedCoalBed,
@@ -369,6 +378,9 @@ namespace RealisticFiring
                 "The S282 converted to burn oil: an oil tank in the tender's coal space and an oil burner fired from the cab, in place of the coal fire and the stoker. " +
                 "Buy it in a career at a career manager's Upgrades screen; in sandbox, Always fitted converts every S282. " +
                 "Each S282 is rebuilt where it stands once it stands with nobody aboard (in a multiplayer session, when the game next loads). Changing to or from Never fitted takes a restart.");
+            s.S060OilBurner = Choice("S060 oil burner", s.S060OilBurner, UpgradeChoices,
+                "Convert the rear bunker to an oil tank and fit a burner in the firebox. Buy the conversion in Upgrades. " +
+                "In sandbox, Always fitted converts every S060. Leave the engine standing empty for the switch, or reload in multiplayer.");
             s.S282TwoPersonCab = Choice("S282 two-person cab", s.S282TwoPersonCab, UpgradeChoices,
                 "The S282's cab laid out for a fireman and an engineer: the stoker's manifold, gauges and reverse lever on the fireman's side, " +
                 "the boiler pressure gauge in the middle where both read it. Buy it in a career at a career manager's Upgrades screen; " +
@@ -376,6 +388,8 @@ namespace RealisticFiring
             s.S282SecondAirPump = Choice("S282 second air pump", s.S282SecondAirPump, UpgradeChoices,
                 "A second 9½-in. Westinghouse air pump for the S282: twice the air for the brakes, the main reservoir filled in half the time, for twice the pump's steam. " +
                 "Buy it in a career at a career manager's Upgrades screen; sandbox has it unless set to Never fitted. It comes and goes at once.");
+            s.Speedometer = Choice("Speedometer", s.Speedometer, UpgradeChoices,
+                "The stock S282 and S060 cab gauge. Buy it at a career manager's Upgrades screen. Sandbox includes it. The HUD and portable gauges are unchanged.");
             End();
         }
 

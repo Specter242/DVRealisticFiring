@@ -92,6 +92,11 @@ namespace RealisticFiring.Visuals
 
         // Whether the arch was fitted when the constants were last set.
         private bool archFitted;
+        // The arch's line, bend and flow as SetConstants gave them to the
+        // material, zero where it gave none: the grid takes them from here,
+        // since reading back a value the material's own shader does not
+        // declare makes Unity warn (#365).
+        private Vector4 archLine, archBend, archFlow;
 
         /// <summary>How hard a zone's flames burn in the volume this frame, 0 to 1.</summary>
         public float ZoneStrength(GrateZone zone) => strength[(int)zone];

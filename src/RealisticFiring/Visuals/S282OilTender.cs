@@ -9,22 +9,39 @@ using Object = UnityEngine.Object;
 
 namespace RealisticFiring.Visuals
 {
- internal static class S282OilTender
+ internal sealed class S282OilTender
     {
-        internal const string ModelFile = "S282OilTender.json";
+        // One cache per drawing. Only the tender follows changes of coupling.
+        private static readonly S282OilTender Tender = new S282OilTender(false);
+        private static readonly S282OilTender Bunker = new S282OilTender(true);
+        internal const string BunkerFile = "S060OilBunker.json";
+        private readonly bool tankEngine;
+        private readonly string ModelFile, BodyPath, CoalPath, ShovelPilePath;
+
+        private S282OilTender(bool tankEngine)
+        {
+            this.tankEngine = tankEngine;
+            ModelFile = tankEngine ? BunkerFile : "S282OilTender.json";
+            BodyPath = tankEngine ? "LocoS060_Body/Static" : "LocoS282B_Body";
+            CoalPath = tankEngine ? "Indicators/I_CoalStorage" : "Coal&Water/I_TenderCoal";
+            ShovelPilePath = tankEngine ? "Interactables/Coal/coal pile trigger" : "Coal&Water/coal pile trigger";
+            if (tankEngine)
+            {
+                MaterialSource.Clear();
+                MaterialSource.Add("LocoS060_Body", "body/s060_body");
+            }
+        }
+
         internal const string RootName = "[RealisticFiring oil tank]";
         internal const string CollidersName = "[RealisticFiring oil tank colliders]";
         internal const string FillersName = "[RealisticFiring oil fillers]";
 
         private const string CapLivery = "LocoDE2";
         private const string CapPath = "[fuel tank cap]";
-        private const string BodyPath = "LocoS282B_Body";
-        private const string CoalPath = "Coal&Water/I_TenderCoal";
-        private const string ShovelPilePath = "Coal&Water/coal pile trigger";
 
         // The tender body's renderers whose current material each added piece
         // wears; the gauge face comes from the S282 cab's own gauges.
-        private static readonly Dictionary<string, string> MaterialSource = new Dictionary<string, string>
+        private readonly Dictionary<string, string> MaterialSource = new Dictionary<string, string>
         {
             { "LocoS282B_Body", "LOD0/s282_tender" },
             { "LocoS282A_Interior", "LOD0/s282_tender_cab" },
@@ -33,9 +50,9 @@ namespace RealisticFiring.Visuals
         private const string GaugeSourceLivery = "LocoS282A";
         private const string GaugeSourcePath = "Static/Gauges";
 
-        private static S282OilTenderData data;
-        private static bool attempted;
-        private static Mesh[][] meshes;
+        private S282OilTenderData data;
+        private bool attempted;
+        private Mesh[][] meshes;
         private static float nextCheck;
 
         // Each S282 tender as last dressed: oil (true) or coal, plus its last logged notes.
@@ -51,23 +68,25 @@ namespace RealisticFiring.Visuals
         }
 
         /// <summary>
-        /// Whether <paramref name="car"/> is an S282 tender carrying oil: coupled
+        /// Whether <paramref name="car"/> carries oil in an S060 bunker or an S282 tender coupled
         /// behind an S282 built to burn oil, or standing uncoupled as it last was.
         /// </summary>
         internal static bool IsConverted(TrainCar car)
         {
+            if (car != null && car.carLivery?.id == StockOilConversion.TankLivery)
+                return StockOilConversion.IsOil(car);
             if (car == null || car.carLivery == null || car.carLivery.id != S282OilTenderData.Livery || !Main.Session.S282OilBurner)
                 return false;
-            var engine = S282OilConversion.EngineAhead(car);
+            var engine = StockOilConversion.EngineAhead(car);
             if (engine != null)
-                return S282OilConversion.IsOil(engine);
+                return StockOilConversion.IsOil(engine);
             return Dressed.TryGetValue(car, out var dressing) && dressing.Oil;
         }
 
-        /// <summary>Dresses every loaded S282 tender as its engine burns: the tank fitted or taken off, the coal hidden or shown.</summary>
+        /// <summary>Dresses each S282 tender and S060 bunker as its engine burns: the tank fitted or taken off, the coal hidden or shown.</summary>
         internal static void EnsureFitted()
         {
-            if (!Main.Session.S282OilBurner || Time.unscaledTime < nextCheck)
+            if ((!Main.Session.S282OilBurner && !Main.Session.S060OilBurner) || Time.unscaledTime < nextCheck)
                 return;
             nextCheck = Time.unscaledTime + 1f;
             var spawner = CarSpawner.Instance;
@@ -77,7 +96,11 @@ namespace RealisticFiring.Visuals
                 Dressed.Remove(stale);
             foreach (var car in spawner.AllCars)
             {
-                if (car == null || car.carLivery == null || car.carLivery.id != S282OilTenderData.Livery)
+                if (car == null || car.carLivery == null)
+                    continue;
+                var model = car.carLivery.id == StockOilConversion.TankLivery ? Bunker
+                    : car.carLivery.id == S282OilTenderData.Livery ? Tender : null;
+                if (model == null)
                     continue;
                 if (!Dressed.TryGetValue(car, out var dressing))
                 {
@@ -87,7 +110,7 @@ namespace RealisticFiring.Visuals
                 var oil = IsConverted(car);
                 var was = dressing.Oil;
                 // Never dressed and burning coal: nothing to do.
-                if (!oil && !was && car.transform.Find(BodyPath)?.Find(RootName) == null)
+                if (!oil && !was && car.transform.Find(model.BodyPath)?.Find(RootName) == null)
                     continue;
                 dressing.Oil = oil;
                 if (oil != was)
@@ -95,13 +118,13 @@ namespace RealisticFiring.Visuals
                     dressing.BodyNote = dressing.OutsideNote = dressing.DummyOutsideNote = dressing.FillersNote = null;
                     Patches.OilTenderPitStopPatch.Refit(car);
                 }
-                var note = oil ? Fit(car, dressing) : Undress(car);
+                var note = oil ? model.Fit(car, dressing) : model.Undress(car);
                 if (note != null)
                     Main.Mod.Logger.Log($"{car.ID}: {note}");
             }
         }
 
-        private static string Fit(TrainCar car, Dressing dressing)
+        private string Fit(TrainCar car, Dressing dressing)
         {
             if (!Load())
                 return null;
@@ -146,7 +169,7 @@ namespace RealisticFiring.Visuals
         }
 
         // The fuel station's hose sockets: the stock diesels' fuel tank caps on the fillers, one each side.
-        private static string FitFillers(TrainCar car)
+        private string FitFillers(TrainCar car)
         {
             var fillers = car.transform.Find(FillersName);
             if (fillers != null)
@@ -190,7 +213,7 @@ namespace RealisticFiring.Visuals
         }
 
         // Behind a coal engine: the tank off, the coal heap, its colliders, and the shovel's pile back.
-        private static string Undress(TrainCar car)
+        private string Undress(TrainCar car)
         {
             var notes = new List<string>();
             var fillers = car.transform.Find(FillersName);
@@ -235,9 +258,13 @@ namespace RealisticFiring.Visuals
         }
 
         /// <summary>The loaded model, or null (missing or invalid; logged once).</summary>
-        internal static S282OilTenderData Data => Load() ? data : null;
+        internal static S282OilTenderData For(TrainCar car)
+        {
+            var model = car.carLivery.id == StockOilConversion.TankLivery ? Bunker : Tender;
+            return model.Load() ? model.data : null;
+        }
 
-        private static bool Load()
+        private bool Load()
         {
             if (attempted)
                 return data != null;
@@ -249,7 +276,7 @@ namespace RealisticFiring.Visuals
                 if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
                 var loaded = JsonConvert.DeserializeObject<S282OilTenderData>(File.ReadAllText(path));
                 if (loaded == null) throw new InvalidDataException("Empty oil tender model");
-                loaded.Validate();
+                loaded.Validate(tankEngine);
                 data = loaded;
                 meshes = new Mesh[4][];
                 for (var lod = 0; lod < 4; lod++)
@@ -258,14 +285,14 @@ namespace RealisticFiring.Visuals
             }
             catch (Exception e)
             {
-                Main.Mod.Logger.Warning("S282 tender left with its coal: " + e.Message);
+                Main.Mod.Logger.Warning(ModelFile + " could not be loaded: " + e.Message);
                 return false;
             }
         }
 
         internal static Mesh Create(S282OilTenderData.Piece p)
         {
-            var mesh = new Mesh { name = $"S282 oil tender {p.Name} LOD{p.Lod}" };
+            var mesh = new Mesh { name = $"Oil conversion {p.Name} LOD{p.Lod}" };
             mesh.vertices = p.Vertices.Select(v => new Vector3(v[0], v[1], v[2])).ToArray();
             mesh.normals = p.Normals.Select(v => new Vector3(v[0], v[1], v[2])).ToArray();
             mesh.uv = p.Uv.Select(v => new Vector2(v[0], v[1])).ToArray();
@@ -279,13 +306,15 @@ namespace RealisticFiring.Visuals
         }
 
         // The tank on the body, its pieces joined to the body's LOD levels.
-        private static string FitBody(TrainCar car, Transform body)
+        private string FitBody(TrainCar car, Transform body)
         {
             var lodGroup = body.GetComponent<LODGroup>();
             var materials = MaterialSource.ToDictionary(kv => kv.Key, kv => body.Find(kv.Value)?.GetComponent<MeshRenderer>());
             if (materials.Values.Any(r => r == null || r.sharedMaterial == null))
                 return "oil tank: the tender body's renderers changed; left with its coal";
-            var gauge = GaugeRenderer();
+            var gauge = CabRenderer(GaugeSourcePath);
+            if (tankEngine)
+                materials["LocoS282A_Interior"] = CabRenderer(S282OilCab.InteriorMaterialPath);
             var root = new GameObject(RootName).transform;
             root.SetParent(body, false);
             var lods = lodGroup != null ? lodGroup.GetLODs() : null;
@@ -332,7 +361,7 @@ namespace RealisticFiring.Visuals
                 if (hand != null)
                     GaugeNeedle.Fit(hand, g, () => OilLevel(car));
             }
-            return $"oil tank fitted in the tender's coal space ({added} pieces over {(lods != null ? lods.Length : 1)} LODs)";
+            return $"oil tank fitted in the coal space ({added} pieces over {(lods != null ? lods.Length : 1)} LODs)";
         }
 
         // How full the tender's oil is, 0 to 1: its coal container's, which holds the oil.
@@ -345,15 +374,15 @@ namespace RealisticFiring.Visuals
         }
 
         // The S282 cab's gauges, for the oil level dial's face; null without them (the dial's face is left out).
-        private static MeshRenderer GaugeRenderer()
+        private static MeshRenderer CabRenderer(string path)
         {
             if (!DV.Globals.G.Types.TryGetLivery(GaugeSourceLivery, out var livery) || livery.interiorPrefab == null)
                 return null;
-            return livery.interiorPrefab.transform.Find(GaugeSourcePath)?.GetComponent<MeshRenderer>();
+            return livery.interiorPrefab.transform.Find(path)?.GetComponent<MeshRenderer>();
         }
 
         // A repaint swaps the body's materials: the tank follows.
-        private static void SyncMaterials(Transform body, Transform root)
+        private void SyncMaterials(Transform body, Transform root)
         {
             foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
             {
@@ -368,7 +397,7 @@ namespace RealisticFiring.Visuals
 
         // The outside parts: the coal heap hidden, its colliders off, the
         // shovel's pile gone, and the tank's own colliders where the coal's were.
-        private static string DressOutside(Transform outside)
+        private string DressOutside(Transform outside)
         {
             var coal = outside.Find(CoalPath);
             if (coal == null)
@@ -387,7 +416,7 @@ namespace RealisticFiring.Visuals
             foreach (var collider in coal.GetComponentsInChildren<Collider>(true))
             {
                 if (collider.name.Contains("walkable") && walkLayer < 0) walkLayer = collider.gameObject.layer;
-                if (collider.name.Contains("item_collider") && itemLayer < 0) itemLayer = collider.gameObject.layer;
+                if ((collider.name.Contains("item_collider") || collider.name.Contains("collider_items")) && itemLayer < 0) itemLayer = collider.gameObject.layer;
                 if (collider.enabled)
                     hidden.Colliders.Add(collider);
                 collider.enabled = false;

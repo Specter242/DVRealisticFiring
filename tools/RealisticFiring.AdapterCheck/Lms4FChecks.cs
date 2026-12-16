@@ -5,6 +5,7 @@ using LocoSim.Implementations;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using RealisticFiring.Visuals;
+using UnityEngine;
 
 namespace RealisticFiring.AdapterCheck
 {
@@ -54,14 +55,24 @@ namespace RealisticFiring.AdapterCheck
                 "the LMS 4F keeps its maker's level pile: its grate's slope is not found");
 
             foreach (var livery in Liveries)
+            {
                 CheckInjectors(gameParams, check, livery);
+                var cab = LocomotiveProfiles.For(livery).Cab;
+                check(CompactCabFittings.Fits(livery) && CompactCabFittings.Fowler(livery)
+                      && !CompactCabFittings.EightF(livery) && !DriftingFittings.CanHaveValve(livery)
+                      && CompactCabFittings.Deck(livery) == 1.6611f
+                      && DropGrateCab.SeatFor(livery) == new Vector3(-.18f, 0f, -.366f)
+                      && cab.AshpanNoHanger && CompactCabFittings.SideFrame(livery) == -.6519f
+                      && cab.AshpanPull == new Vector3(-.92f, .79f, -3.465f),
+                    livery + " has the compact grate bearing and guided side pull, with no manual drifting valve");
+            }
 
-            var levers = Liveries.Select(CabWaterRegulators.InPlaceFor).ToList();
-            check(levers.All(l => l != null && l.Left.x == -l.Right.x && l.Left.z == l.Right.z && l.Left.x < -1f && l.Left.z < -3.6f
-                                  && l.Reach >= 0.115f && l.Turn == 150f)
-                  && Liveries.All(l => !CabWaterRegulators.CutFromMesh(l))
-                  && CabWaterRegulators.CutFromMesh("em_lms_8f_loc_black") && CabWaterRegulators.InPlaceFor("em_lms_8f_loc_black") == null,
-                "the LMS 4F's own injector water valves, at the cab's back corners, are worked in place, not added levers; the 8F's are still cut and turned");
+            check(Liveries.All(l => LocomotiveProfiles.For(l).Cab.RightWaterWheel == ("Valve (OOU)", new Vector3(.68725f, 2.810f, -3.0095f))
+                                    && CabWaterRegulators.InPlaceFor(l) == null && !CabWaterRegulators.CutFromMesh(l)
+                                    && InjectorValves.Count(l) == 2 && InjectorValves.For(0, l).Id == "rfInjectorWater"
+                                    && InjectorValves.For(1, l).Id == "rfInjectorWater2")
+                  && CabWaterRegulators.CutFromMesh("em_lms_8f_loc_black"),
+                "the 4F uses the loose right wheel and retains both saved water IDs, while the 8F keeps its cut regulators");
 
             var steamPaths = Liveries.Select(l => EngineSteamPath.TryFit(l, 400, 3, out var spec) ? spec : null).ToList();
             check(steamPaths.All(s => s != null && s.Regulator == RegulatorLocation.BeforeSuperheater
@@ -70,7 +81,7 @@ namespace RealisticFiring.AdapterCheck
         }
 
         // As the 8F's: the fireman's right first, the cab's own handles the
-        // steam valves and the added regulators the water.
+        // steam valves and only the right water regulator adjustable.
         private static void CheckInjectors(SimGameParams gameParams, Action<bool, string> check, string livery)
         {
             var setup = Program.Lms8FInjectorSetup(gameParams, boilerDefinition: Boiler(), tenderWater: 30000f);
@@ -84,9 +95,10 @@ namespace RealisticFiring.AdapterCheck
             InjectorRig.TryGet(setup.Boiler, out var rig);
             check(made && rig != null && rig.Circuits.Count == 2
                   && rig.Circuits[0].Control.id == "injector2.EXT_IN" && rig.Circuits[1].Control.id == "injector1.EXT_IN"
-                  && rig.Circuits.All(c => Math.Abs(c.Injector.Spec.MaxDelivery - 2.7f) < 1e-4f && !c.Injector.Spec.Lifting
+                  && !rig.Circuits[0].Injector.Spec.Lifting && rig.Circuits[1].Injector.Spec.Lifting
+                  && rig.Circuits.All(c => Math.Abs(c.Injector.Spec.MaxDelivery - 2.7f) < 1e-4f
                                           && Math.Abs(c.Injector.Spec.RatedPressure - 13.3f) < 1e-4f),
-                $"{livery}: two non-lifting injectors of 2.7 kg/s each at its 13.3 bar, the fireman's right first ({note})");
+                $"{livery}: right non-lifter and left lifter of 2.7 kg/s each at its 13.3 bar, the fireman's right first ({note})");
 
             var fitted = Program.Lms8FInjectorSetup(gameParams, boilerDefinition: Boiler(), tenderWater: 30000f);
             var waterRight = new ExternalControl(new ExternalControlDefinition { ID = InjectorValves.Water.Id, saveState = true });
@@ -101,20 +113,48 @@ namespace RealisticFiring.AdapterCheck
                     swapped.Simulate(0.02f);
                 return right.Flow;
             }
-            var opened = false;
-            if (right != null && right.OwnLeverIsSteam && right.SteamValve == steamLever && right.WaterValve == waterRight.controlExtIn
-                && swapped.Circuits[1].OwnLeverIsSteam && swapped.Circuits[1].WaterValve == waterLeft.controlExtIn)
-            {
-                swapped.EndResume();
-                waterRight.controlExtIn.Value = 0.6f;
-                var gravity = Step(1f);
-                steamLever.Value = InjectorSpec.SteamPrime;
-                Step(2f);
-                steamLever.Value = 1f;
-                var feeding = Step(3f);
-                opened = gravity.State == InjectorState.Off && gravity.Overflow > 0f && feeding.State == InjectorState.Working && feeding.WaterIn > 0f;
-            }
-            check(opened, $"{livery}: its own handle is the steam valve and its water regulator the water: water runs at the overflow, then it primes and feeds at 12.5 bar");
+            var left = swapped?.Circuits[1];
+            var leftSteam = fitted.Components.OfType<ExternalControl>().Single(c => c.id == "injector1").controlExtIn;
+            check(right != null && right.OwnLeverIsSteam && !right.FixedWater && right.SteamValve == steamLever
+                  && right.WaterValve == waterRight.controlExtIn && right.Feed == right.WaterValve
+                  && left != null && left.FixedWater && left.SteamValve == leftSteam && left.WaterValve == null
+                  && left.Feed == leftSteam && left.Added == null && left.WaterInput == 1f,
+                $"{livery}: both native steam handles, only the right water wheel, left saved port disconnected");
+            swapped.EndResume();
+            waterLeft.controlExtIn.Value = 1f;
+            waterRight.controlExtIn.Value = 0.6f;
+            var gravity = Step(1f);
+            check(gravity.State == InjectorState.Off && gravity.Overflow > 0f && left.Flow.TenderDraw == 0f
+                  && InjectorSteamCab.WaterHover(right).StartsWith("Right injector water")
+                  && InjectorSteamCab.SteamHover(left, "Left injector steam").Contains("Off"),
+                $"{livery}: gravity overflow only on the right, with independent hover readouts");
+
+            waterLeft.controlExtIn.Value = 0f;
+            leftSteam.Value = InjectorSpec.SteamPrime;
+            Step(0.5f);
+            var primed = left.Flow.State == InjectorState.Priming;
+            Step(2f);
+            leftSteam.Value = 1f;
+            Step(2f);
+            check(primed && left.Flow.State == InjectorState.Working && left.Flow.WaterIn > 0f
+                  && right.Flow.WaterIn == 0f && InjectorSteamCab.SteamHover(left, "Left injector steam").Contains("fixed lifting"),
+                $"{livery}: left primes and feeds on its steam handle alone with the legacy water port shut");
+
+            steamLever.Value = InjectorSpec.SteamPrime;
+            Step(2f);
+            steamLever.Value = 1f;
+            var feeding = Step(2f);
+            check(feeding.State == InjectorState.Working && feeding.WaterIn > 0f && left.Flow.WaterIn > 0f
+                  && InjectorSteamCab.SteamHover(right, "Right injector steam").Contains("water valve"),
+                $"{livery}: both injectors feed independently at 12.5 bar");
+            waterRight.controlExtIn.Value = 0f;
+            Step(.2f);
+            check(right.Flow.State == InjectorState.NoWater && right.Flow.WaterIn == 0f && left.Flow.WaterIn > 0f,
+                $"{livery}: shutting the working wheel cuts only the right injector");
+            leftSteam.Value = 0f;
+            Step(.2f);
+            check(left.Flow.State == InjectorState.Off && left.Flow.TenderDraw == 0f,
+                $"{livery}: shutting left steam also shuts off its lift");
         }
     }
 }
