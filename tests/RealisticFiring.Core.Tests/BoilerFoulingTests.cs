@@ -17,7 +17,7 @@ public class BoilerFoulingTests
     {
         fouling ??= new BoilerFouling();
         for (var t = 0f; t < hours * 3600f; t += Dt)
-            fouling.Step(Dt, new BoilerFoulingInputs { Soot = soot, GasFlow = flow });
+            fouling.Step(Dt, new BoilerFoulingInputs { BurningCoal = true, Soot = soot, GasFlow = flow });
         return fouling.SootLoss;
     }
 
@@ -52,6 +52,40 @@ public class BoilerFoulingTests
 
     // Hours of steady boiling on the S282's surface (16 m² a m³ of its 16,978 L).
     private const float S282Surface = 271.6f;
+
+    [Fact]
+    public void Six_hours_on_a_clean_coal_fire_show_both_losses_on_the_S282()
+    {
+        const int ticksPerHour = 50 * 3600;
+        const float dt = 1f / 50;
+        var fouling = new BoilerFouling();
+        var water = new BoilerWater(FeedWaterQuality.Average, 11400f) { Pace = BoilerWater.DefaultPace };
+        var inputs = new BoilerFoulingInputs
+        {
+            BurningCoal = true, Soot = 0f, GasFlow = 0.5f,
+            Boiled = 2f * dt, FeedSolids = water.ScalingConcentration, HeatingSurface = S282Surface,
+        };
+        for (var tick = 0; tick < 6 * ticksPerHour; tick++)
+            fouling.Step(dt, inputs);
+
+        Assert.InRange(fouling.SootLoss, 0.0036f, 0.004f);
+        Assert.InRange(BoilerFouling.ScaleLossOf(fouling.ScaleMass, S282Surface), 0.013f, 0.014f);
+        Assert.True(fouling.Loss(S282Surface) < 0.02f);
+    }
+
+    [Fact]
+    public void Clean_coal_deposits_need_both_coal_and_flow_and_scour_under_hard_work()
+    {
+        var fouling = new BoilerFouling();
+        fouling.Step(60f, new BoilerFoulingInputs { GasFlow = 0.5f });
+        fouling.Step(60f, new BoilerFoulingInputs { BurningCoal = true });
+        Assert.Equal(0f, fouling.SootLoss);
+        Assert.InRange(SootAfter(3f, 0f, 0.1f, fouling), 0.001f, 0.0013f);
+        Assert.InRange(SootAfter(3f, 0f, 0.5f, fouling), 0.003f, 0.004f);
+        Assert.InRange(SootAfter(3f, 0f, 1f, fouling), 0.002f, 0.0021f);
+        fouling.Clean(1f);
+        Assert.Equal(0f, fouling.SootLoss);
+    }
 
     private static void Boil(BoilerFouling fouling, FeedWaterQuality quality, float pace, float steam, float hours) =>
         fouling.Step(1f, new BoilerFoulingInputs

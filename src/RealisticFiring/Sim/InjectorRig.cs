@@ -149,8 +149,33 @@ namespace RealisticFiring.Sim
         /// <summary>The water fed in the last step, kg: injectors, pump, hose, and hand pump.</summary>
         public float FedLastStep => fedMass;
 
+        /// <summary>Water the injectors and feed pump take from the tender now, fed and spilled, kg/s: not a stand's hose.</summary>
+        public float TenderDraw => Flow.TenderDraw + PumpFlow.TenderDraw;
+
+        /// <summary>What the tender gives up, L, for a kg into <paramref name="boiler"/>: the game's own multiplier and its difficulty's.</summary>
+        internal static float TenderPerKg(Boiler boiler)
+        {
+            var multiplier = WaterConsumptionMultiplier(boiler) > 0f ? WaterConsumptionMultiplier(boiler) : 1f;
+            var gameParams = GameParams(boiler);
+            return multiplier * (gameParams != null ? gameParams.ResourceConsumptionModifier : 1f);
+        }
+
+        /// <summary>What <paramref name="boiler"/>'s stock injector feeds now, kg/s, on an engine without a rig.</summary>
+        internal static float StockFeed(Boiler boiler) => boiler.injectorFlowNormalizedReadOut.Value * MaxInjectorRate(boiler);
+
         /// <summary>The temperature it went in at, °C.</summary>
         public float FeedTemperatureLastStep => fedMass > 0f ? fedHeat / fedMass : TenderWaterTemperature;
+
+        /// <summary>Nothing flowing: the engine is in a shed crew's charge (<see cref="BoilerWaterRig.Quiet"/>).</summary>
+        internal void Quiet()
+        {
+            Flow = default;
+            foreach (var circuit in Circuits)
+                circuit.Flow = default;
+            PumpFlow = default;
+            FillRate = SteamRate = SteamedLastStep = 0f;
+            HoseFilling = Steaming = false;
+        }
 
         /// <summary>As if the engine had stood long past finding its saved levers: a lever opened now is a fresh start.</summary>
         internal void EndResume()

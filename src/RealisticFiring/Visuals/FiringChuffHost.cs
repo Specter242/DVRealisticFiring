@@ -11,7 +11,6 @@ namespace RealisticFiring.Visuals
 {
  internal sealed class FiringChuffHost : IChuffHost
     {
-        private const string SantaFe2901 = "A.T.&S.F. 2901-A";
 
         public static void Install()
         {
@@ -27,7 +26,8 @@ namespace RealisticFiring.Visuals
         public bool Takes(TrainCar car, ReciprocatingSteamEngine engine) => EngineCylinders.Works(engine);
 
         public bool Voices(string livery) =>
-            livery != null && !LeftStock.IsExcluded(livery, null) && (FireboxRegistry.IsSupported(livery) || livery == SantaFe2901);
+            livery != null && !LeftStock.IsExcluded(livery, null)
+            && (FireboxRegistry.IsSupported(livery) || LocomotiveProfiles.For(livery)?.OilFirebox == true);
 
         // The prototype's cylinders where the profile has them; the steam and working pressure of the mod's profile.
         public ChuffEngine Figures(string livery)

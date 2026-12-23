@@ -136,6 +136,13 @@ namespace RealisticFiring.Sim
         private float lastSpeed;
         private float lastWork;
 
+        // The road read for a player firing by hand, only while his advice is
+        // looked at: until this long after the last look, in s.
+        private const float LookedAtFor = 5f;
+        private readonly RoadAdvisor advisor = new RoadAdvisor();
+        private float lookedAt = float.NegativeInfinity;
+        private bool advising;
+
         // What he did since his last line in the log while the player was
         // not aboard: to find why he stops firing with the player in
         // another loco (whydidimake, Discord, 2026-10-16).
@@ -284,6 +291,9 @@ namespace RealisticFiring.Sim
         /// <summary>On a multiplayer guest: the controls the host's fireman leaves to a player for now.</summary>
         internal void MirrorHeld(IReadOnlyList<(string Name, float Left)> held) => mirroredHeld = held;
 
+        /// <summary>Whether his orders and call are known here: a game following the loco has them from its simulator's first word on.</summary>
+        internal bool OrdersKnown => mirroredHeld != null || !Net.Follows(Car);
+
         /// <summary>
         /// Gives a coal-fired loco its fireman. Returns a line for the log,
         /// or null when the loco has no boiler.
@@ -370,6 +380,13 @@ namespace RealisticFiring.Sim
             secondResumeUntil = secondOn ? clock + InjectorRig.ResumeSeconds : 0f;
         }
 
+        internal void AfterWatch()
+        {
+            Fireman.AfterWatch();
+            foreach (var hand in AllHands)
+                hand.Release();
+        }
+
         /// <summary>Sets his mode, giving every control back to him.</summary>
         public void SetMode(FiremanMode mode)
         {
@@ -397,8 +414,15 @@ namespace RealisticFiring.Sim
         {
             clock += dt;
             lastTick = dt;
-            if (Fireman.Mode == FiremanMode.Off || !(dt > 0f))
+            if (!(dt > 0f))
                 return;
+            if (Fireman.Mode == FiremanMode.Off)
+            {
+                Fireman.StandBy(dt);
+                AdviseOnRoad();
+                return;
+            }
+            advising = false;
             var readings = Read();
             var actions = CoalFireman != null
                 ? CoalFireman.Step(dt, Firebox.Model, readings)
@@ -553,18 +577,14 @@ namespace RealisticFiring.Sim
             // its rated steam (he knows his engine), the booster's among them
             // (its exhaust leaves by the stack, #351), and the engineer's
             // throttle and reverser. Never the steam it draws.
-            var exhaust = 0f;
-            var rated = 0f;
+            var work = HearEngines(out var rated);
             var throttle = 0f;
             var reverser = 0f;
             foreach (var engine in engines)
             {
-                exhaust += engine.exhaustFlowReadOut.Value;
-                rated += engine.maxFlowReadOut.Value;
                 throttle = Mathf.Max(throttle, engine.throttleControl.Value);
                 reverser = Mathf.Max(reverser, Mathf.Abs(engine.reverserControl.Value));
             }
-            var work = rated > 0f ? Mathf.Max(0f, exhaust) / rated : 0f;
             var road = ReadRoad(work, rated, Car.GetForwardSpeed());
             // In gear, he hears the booster's beats with the engine's; idling
             // or blowing its cocks, it is steam like an auxiliary's.
@@ -662,6 +682,19 @@ namespace RealisticFiring.Sim
             };
         }
 
+        // The exhaust's beats against the engines' rated steam, kg/s.
+        private float HearEngines(out float rated)
+        {
+            var exhaust = 0f;
+            rated = 0f;
+            foreach (var engine in engines)
+            {
+                exhaust += engine.exhaustFlowReadOut.Value;
+                rated += engine.maxFlowReadOut.Value;
+            }
+            return rated > 0f ? Mathf.Max(0f, exhaust) / rated : 0f;
+        }
+
         // The steam the auxiliaries take from the boiler now, kg/s: the air
         // pumps (he hears them pound), the dynamo, and the blower as he has it
         // open, only what the boiler gives it (not a shed's blower line).
@@ -701,6 +734,37 @@ namespace RealisticFiring.Sim
             return Road.Forward ? (now, On(climb), On(descent)) : (now, On(-descent), On(-climb));
         }
 
+        /// <summary>
+        /// What the road ahead asks of a player firing by hand, or null: with
+        /// the fireman working it is his to see to, and a game that only
+        /// follows the loco (a multiplayer guest's) does not hear the engine
+        /// work, so says nothing.
+        /// </summary>
+        public Advice? RoadAdvice(DisplayUnits units)
+        {
+            if (Fireman.Mode != FiremanMode.Off || Net.Follows(Car))
+                return null;
+            lookedAt = clock;
+            return advising ? advisor.Say(units) : null;
+        }
+
+        // With the fireman off and his player looking, the road read as he
+        // reads it and as often.
+        private void AdviseOnRoad()
+        {
+            if (clock - lookedAt > LookedAtFor)
+            {
+                advising = false;
+                return;
+            }
+            if (!advising)
+            {
+                advising = true;
+                advisor.Reset();
+            }
+            ReadRoad(HearEngines(out var rated), rated, Car.GetForwardSpeed());
+        }
+
         // The road ahead: every few seconds while moving, its grades, turned
         // into the work they will take by what he has learned of his engine.
         private RoadView ReadRoad(float work, float rated, float speed)
@@ -714,7 +778,10 @@ namespace RealisticFiring.Sim
             roadClock = 0f;
             var v = Mathf.Abs(speed);
             if (v < RoadFromSpeed)
+            {
+                advisor.Reset();
                 return Road = default(RoadView);
+            }
 
             var fireLead = Mathf.Clamp(v * FireLeadTime, 300f, 2500f);
             var waterLead = Mathf.Clamp(v * WaterLeadTime, 1000f, 6000f);
@@ -730,6 +797,12 @@ namespace RealisticFiring.Sim
             reckoner.Learn(step, heardWork, mass, v, now, steady);
             lastSpeed = v;
             lastWork = heardWork;
+            if (advising)
+                advisor.Read(new RoadReading
+                {
+                    Road = road, Reckoner = reckoner, Work = heardWork, Mass = mass, Speed = v, GradeNow = now,
+                    FireLead = fireLead, WaterLead = waterLead, Stretch = Stretch, Glass = GlassShown, Elapsed = step,
+                });
 
             var known = !float.IsNaN(now) && !float.IsNaN(soon);
             var workSoon = known ? reckoner.WorkAt(heardWork, mass, v, now, soon) : 0f;
@@ -809,7 +882,7 @@ namespace RealisticFiring.Sim
         }
 
         // A cab control's port, if it is one he can work.
-        private static Port Control(PortReference reference)
+        internal static Port Control(PortReference reference)
         {
             var port = reference != null && reference.IsConnected ? ReferencedPort(reference) : null;
             return Control(port);

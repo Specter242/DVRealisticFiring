@@ -84,8 +84,18 @@ namespace RealisticFiring.Patches
                 else if (__instance is RealisticOilFirebox oil)
                     oil.NoHeat();
             }
-            Faults.Report($"{__originalMethod.DeclaringType?.Name}.{__originalMethod.Name}", null, __exception);
+            Faults.ReportFor($"{__originalMethod.DeclaringType?.Name}.{__originalMethod.Name}", () => CarOf(__instance), __exception);
             return null;
+        }
+
+        // The engine a failing step belongs to: a sim component doesn't know its car. Looked for only when it is logged.
+        private static TrainCar CarOf(object instance)
+        {
+            var spawner = instance is SimComponent ? CarSpawner.Instance : null;
+            if (spawner == null || spawner.AllCars == null)
+                return null;
+            return spawner.AllCars.FirstOrDefault(car => car != null && car.SimController != null
+                && car.SimController.SimulationFlow?.OrderedSimComps?.Contains((SimComponent)instance) == true);
         }
     }
 }

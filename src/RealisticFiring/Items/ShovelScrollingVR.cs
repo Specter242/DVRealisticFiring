@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using DV.InventorySystem;
 using DV.VRTK_Extensions;
 using RealisticFiring.Sim;
 using UnityEngine;
@@ -195,7 +196,7 @@ namespace RealisticFiring.Items
 
         private void OnScrollInput(TouchpadInputDirection direction, bool swiped, VRTK_ControllerReference ctrlRef)
         {
-            if (ctrlRef == null || AutoFireDoorRig.IsVrDoorHeld)
+            if (ctrlRef == null || AutoFireDoorRig.IsVrDoorHeld || InventoryViewVR.IsPointingAtUI)
                 return;
             var binding = FindBinding(ctrlRef);
             if (binding == null || binding.Use == null || !binding.Use.UseModified)
@@ -252,11 +253,11 @@ namespace RealisticFiring.Items
         {
             yield return WaitFor.Seconds(ContinuousDelay);
             var ticks = 0;
-            while (use != null && use.UseModified && !AutoFireDoorRig.IsVrDoorHeld)
+            while (use != null && use.UseModified && !AutoFireDoorRig.IsVrDoorHeld && !InventoryViewVR.IsPointingAtUI)
             {
                 var delay = ticks++ > ContinuousFastThreshold ? ContinuousFastInterval : ContinuousStandardInterval;
                 yield return WaitFor.Seconds(delay);
-                if (use == null || !use.UseModified || AutoFireDoorRig.IsVrDoorHeld)
+                if (use == null || !use.UseModified || AutoFireDoorRig.IsVrDoorHeld || InventoryViewVR.IsPointingAtUI)
                     break;
                 LastScrollController = ctrlRef;
                 AdjustForInversionAndFireScrollingEvent(action);

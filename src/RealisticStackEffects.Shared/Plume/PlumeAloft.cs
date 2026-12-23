@@ -107,6 +107,8 @@ namespace RealisticStackEffects
             internal int ShadeRound;
             // How hard the beat was that it left on (ChimneyPlume's, for its wisp); NaN until asked.
             internal float Hard;
+            internal IdleWisp Idle;
+            internal float IdleStrength;
             // Last height above the stack lip, m (for ramping silhouette fringe clear of the rim).
             internal float Height;
             // Its smoke's opacity as it left the lip (its parcel's, which does not change).
@@ -212,6 +214,8 @@ namespace RealisticStackEffects
 
             /// <summary>How hard the plume's eddies stir it, × (0 none).</summary>
             public float Eddies;
+            public float LocalGusts;
+            public float IdleWisps;
 
             /// <summary>
             /// The plume's rise in still air as its particles show it, × its
@@ -304,6 +308,7 @@ namespace RealisticStackEffects
             /// <summary>Where the plume is seen from, in this system's space, if known: for its silhouette.</summary>
             public bool HasEye;
             public Vector3 Eye;
+            public float Fog;
 
             /// <summary>How dark the plume's shadow on itself is, × its particles' opacity (0: none worked out; <see cref="ExtraOf"/>).</summary>
             public float ShadowDensity;
@@ -521,6 +526,9 @@ namespace RealisticStackEffects
             record.Shade = 0f;
             record.ShadeRound = -1;
             record.Hard = float.NaN;
+            // Changing speed must not resize the trail left behind.
+            record.IdleStrength = idleStrength;
+            record.Idle = idleStrength > 0f ? new IdleWisp(Time.time) : default;
             record.Height = 0f;
             record.Retiring = false;
             record.Cycle = cycle;
@@ -553,6 +561,9 @@ namespace RealisticStackEffects
         private Vector3 across;
         private Vector3 along;
         private float eddySpeed;
+        private Vector3 gustWind;
+        private Vector3 idleWind;
+        private float idleStrength;
         private float windAcross;
         private float windAlong;
         private PlumeTurbulence.CurlClock curlClock;
@@ -701,6 +712,11 @@ namespace RealisticStackEffects
             windAlong = Vector3.Dot(frame.Wind, along);
             curlClock = PlumeTurbulence.CurlAt(now);
             meander = PlumeTurbulence.MeanderAt(now, windAcross, windAlong);
+            // Only the weather drives gusts. Cap the extra drift in a storm.
+            var weather = Vector3.ClampMagnitude(frame.Wind, 3f);
+            gustWind = weather * Mathf.Clamp(frame.LocalGusts, 0f, 2f);
+            idleWind = weather * Mathf.Clamp01(frame.LocalGusts);
+            idleStrength = IdleWisp.Strength(frame.IdleWisps, frame.TrainSpeed);
             downwashStrength = PlumeRise.DownwashStrength(frame.TrainSpeed, frame.ExitSpeed, frame.Flux);
             hasRoof = frame.Roof != null && frame.Roof.HasAny;
             if (frame.Churn != cachedChurn || frame.ChurnFrom != cachedChurnFrom || frame.ChurnTo != cachedChurnTo

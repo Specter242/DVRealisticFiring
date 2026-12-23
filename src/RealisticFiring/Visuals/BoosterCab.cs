@@ -115,13 +115,15 @@ namespace RealisticFiring.Visuals
 #else
             const bool devBoosterOverride = false;
 #endif
-            var hudson = car.carLivery.id == S282ManifoldModel.Hudson && pinned.HasValue;
-            if ((hudson || (!devBoosterOverride && car.carLivery.id == S282CabFittingsModel.Livery))
-                && S282CabFittingsModel.TryGet("booster", out var fitting) && fitting.Wheel != null && fitting.Latch != null && fitting.Gauge != null)
+            var boosterModel = LocomotiveProfiles.For(car)?.Cab.Fittings?.Booster;
+            if (boosterModel is ModeledFitting bm && bm.Source == FittingModelSource.S282
+                && (!bm.UsesCarSeat || pinned.HasValue)
+                && (!bm.HonorDevOverride || !devBoosterOverride)
+                && S282CabFittingsModel.TryGet(bm.Key, out var fitting) && fitting.Wheel != null && fitting.Latch != null && fitting.Gauge != null)
             {
                 var cab = CabFrame.Of(car);
-                frame.SetPositionAndRotation(cab.TransformPoint(hudson ? pinned.Value : fitting.Origin), cab.rotation * fitting.Turn);
-                fitting.AttachMeshes(root, frame, hudson ? cabPrefab : interior, "booster");
+                frame.SetPositionAndRotation(cab.TransformPoint(bm.UsesCarSeat ? pinned.Value : fitting.Origin), cab.rotation * fitting.Turn);
+                fitting.AttachMeshes(root, frame, bm.UseDonorMaterial ? cabPrefab : interior, bm.Key);
 
                 var modeledLatch = PlaceLatch(sourceLatch, frame, latchPort, booster, S282ManifoldModel.V(fitting.Latch.At));
                 var wheelSeat = new GameObject("wheel seat").transform;
@@ -424,8 +426,7 @@ namespace RealisticFiring.Visuals
 
         private void Build(TrainCar car)
         {
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            clash = clips.FirstOrDefault(c => c.name == ClashClip);
+            clash = GameClips.Named(ClashClip);
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
@@ -437,7 +438,7 @@ namespace RealisticFiring.Visuals
             source.priority = 0;
             exhaust = host.AddComponent<BoosterExhaust>();
             exhaust.Begin(source, car);
-            cocks = Source(clips.FirstOrDefault(c => c.name == CocksClip), mixer, loop: true);
+            cocks = Source(GameClips.Named(CocksClip), mixer, loop: true);
         }
 
         private AudioSource Source(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer, bool loop) => Source(gameObject, clip, mixer, loop);

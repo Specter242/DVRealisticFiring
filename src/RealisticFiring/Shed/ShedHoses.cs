@@ -71,6 +71,9 @@ namespace RealisticFiring.Shed
 
         internal static void ForgetTemplate() => template = null;
 
+        /// <summary>Whether the station hose has been found: <see cref="Template"/> then searches for nothing.</summary>
+        internal static bool HasTemplate => template != null;
+
         /// <summary>The station hose to copy, or null before the stations load.</summary>
         public static GameObject Template()
         {

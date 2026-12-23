@@ -63,7 +63,7 @@ namespace RealisticFiring.Shed
     /// <summary>Who the host passes a client's word on to.</summary>
     internal enum Relay
     {
-        /// <summary>No one: it was old, or of a stand not here.</summary>
+        /// <summary>No one: it was old, or of a stand not here (yet).</summary>
         None,
 
         /// <summary>The other clients: taken as it was.</summary>
@@ -190,6 +190,28 @@ namespace RealisticFiring.Shed
         private static readonly Dictionary<string, PlugReport> EarlyPlugs = new Dictionary<string, PlugReport>();
         private static readonly Dictionary<string, (float Value, ushort Seq)> EarlyValves = new Dictionary<string, (float, ushort)>();
 
+        // The other way: what a client told the host of a stand the host has
+        // not built yet, each player's latest, in the order it came. Taken as
+        // it would have been, once the stand is up (TakeLate).
+        private sealed class Late
+        {
+            public string Key;
+            public byte Sender;
+
+            /// <summary>Where the sender was, less the world's origin shift.</summary>
+            public Vector3 At;
+            public PlugReport? Plug;
+            public float Valve;
+            public ushort Seq;
+        }
+
+        private static readonly List<Late> LateWords = new List<Late>();
+        /// <summary>The world's origin shift now; the adapter check stands in its own, away from the game.</summary>
+        internal static Func<Vector3> OriginShift = () => WorldMover.currentMove;
+
+        // More than every stand of the map has; a stand that never comes is not waited for by more.
+        private const int LateMost = 512;
+
         private static bool wasInSession;
 
         /// <summary>Whether this game is in a Multiplayer session.</summary>
@@ -281,15 +303,14 @@ namespace RealisticFiring.Shed
                     Forget(old);
                 }
             }
-            if (Each.Count == 0)
-                return;
+            // Noticed with no stand up too: words kept for stands not built yet are the last session's once it ends.
             var inSession = InSession;
             if (inSession != wasInSession)
             {
                 wasInSession = inSession;
                 OnSessionChanged(inSession);
             }
-            if (!inSession)
+            if (!inSession || Each.Count == 0)
                 return;
             var now = Time.unscaledTime;
             var me = LocalPlayerId?.Invoke();
@@ -311,6 +332,49 @@ namespace RealisticFiring.Shed
                 Follow(stand);
                 SyncValve(stand, now);
                 SyncPlug(stand, now, client, me);
+            }
+            if (!client && LateWords.Count > 0)
+                TakeLate(me);
+        }
+
+        private static void KeepLate(Late word)
+        {
+            if (Net.IsGuest)
+                return;
+            var last = LateWords.FindIndex(w => w.Key == word.Key && w.Sender == word.Sender && w.Plug.HasValue == word.Plug.HasValue);
+            if (last >= 0)
+            {
+                if (!Newer(word.Seq, LateWords[last].Seq))
+                    return;
+                LateWords.RemoveAt(last);
+            }
+            if (LateWords.Count < LateMost)
+                LateWords.Add(word);
+        }
+
+        // The host's own check and answer, late: to every client, the sender
+        // too, since the add-on is no longer there to leave them out.
+        private static void TakeLate(byte? me)
+        {
+            for (var i = 0; i < LateWords.Count; i++)
+            {
+                var word = LateWords[i];
+                if (!Stands.TryGetValue(word.Key, out var stand))
+                    continue;
+                // A plug still going home to its new stand is waited for.
+                if (word.Plug.HasValue && !stand.ValveOnly && !Observe(stand, me).HasValue)
+                    continue;
+                LateWords.RemoveAt(i--);
+                var at = word.At + OriginShift();
+                if (word.Plug.HasValue)
+                {
+                    if (HostPlug(word.Key, word.Plug.Value, false, word.Sender, at, out var reply) != Relay.None)
+                        PlugSender?.Invoke(word.Key, reply, false);
+                }
+                else if (HostValve(word.Key, word.Valve, word.Seq, word.Sender, at, out var value, out var seq) != Relay.None)
+                {
+                    ValveSender?.Invoke(word.Key, value, seq);
+                }
             }
         }
 
@@ -342,6 +406,7 @@ namespace RealisticFiring.Shed
         {
             EarlyPlugs.Clear();
             EarlyValves.Clear();
+            LateWords.Clear();
             foreach (var stand in Each)
             {
                 if (stand.ValveOnly)
@@ -832,7 +897,18 @@ namespace RealisticFiring.Shed
         public static Relay HostPlug(string key, PlugReport report, bool poseOnly, byte sender, Vector3 senderAt, out PlugReport reply)
         {
             reply = default;
-            if (key == null || !Stands.TryGetValue(key, out var stand) || stand.Plug == null)
+            if (key == null)
+                return Relay.None;
+            if (!Stands.TryGetValue(key, out var stand))
+            {
+                // One falling is taken as at rest there: its poses until then have no stand to move.
+                if (report.Place == PlugPlace.Loose)
+                    report.Settled = true;
+                if (!poseOnly)
+                    KeepLate(new Late { Key = key, Sender = sender, At = senderAt - OriginShift(), Plug = report, Seq = report.Seq });
+                return Relay.None;
+            }
+            if (stand.Plug == null)
                 return Relay.None;
             var heard = stand.HeardFrom.TryGetValue(sender, out var last) ? last : (ushort?)null;
             if (report.Place == PlugPlace.Held)
@@ -898,7 +974,14 @@ namespace RealisticFiring.Shed
         {
             reply = 0f;
             replySeq = 0;
-            if (key == null || !Stands.TryGetValue(key, out var stand) || stand.Plug == null && !(stand.ValveOnly && stand.Wheel != null))
+            if (key == null)
+                return Relay.None;
+            if (!Stands.TryGetValue(key, out var stand))
+            {
+                KeepLate(new Late { Key = key, Sender = sender, At = senderAt - OriginShift(), Valve = value, Seq = seq });
+                return Relay.None;
+            }
+            if (stand.Plug == null && !(stand.ValveOnly && stand.Wheel != null))
                 return Relay.None;
             if (stand.ValveHeardFrom.TryGetValue(sender, out var last) && !Newer(seq, last))
                 return Relay.None;
@@ -936,6 +1019,7 @@ namespace RealisticFiring.Shed
         /// <summary>On the host: a player gone lets go of any plug they held or were letting fall.</summary>
         public static void PlayerLeft(byte player)
         {
+            LateWords.RemoveAll(word => word.Sender == player);
             var me = LocalPlayerId?.Invoke();
             foreach (var stand in Each.ToList())
             {

@@ -39,6 +39,8 @@ namespace RealisticFiring
         StoveIgnite,
         StoveDoorToggle,
         Ignite,
+        // Absolute opening of the drifting stop, or zero to remove it.
+        SetValveStop,
     }
 
     /// <summary>Something the host's fire did that players near the loco should see and hear.</summary>
@@ -136,6 +138,12 @@ namespace RealisticFiring
 
         /// <summary>True on a game that joined another's session: the host keeps the world's state.</summary>
         public static bool IsGuest => GuestCheck != null && GuestCheck();
+
+        /// <summary>Whether another player is aboard <c>car</c>; set by the add-on.</summary>
+        internal static Func<TrainCar, bool> OthersAboardCheck;
+
+        /// <summary>Whether any player is aboard <paramref name="car"/>.</summary>
+        internal static bool Aboard(TrainCar car) => PlayerManager.Car == car || OthersAboardCheck != null && OthersAboardCheck(car);
 
         /// <summary>
         /// Whether the world loaded here is another game's (#204): joining it, joined as a guest, or left in it

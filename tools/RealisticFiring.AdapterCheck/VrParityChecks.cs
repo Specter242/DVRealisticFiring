@@ -13,6 +13,7 @@ using RealisticFiring.Core;
 using RealisticFiring.Items;
 using RealisticFiring.Patches;
 using RealisticFiring.Sim;
+using RealisticFiring.Visuals;
 using UnityEngine;
 using VRTK;
 
@@ -27,9 +28,126 @@ namespace RealisticFiring.AdapterCheck
     {
         internal static void Run(SimGameParams gameParams, FireboxDefinition def, Action<bool, string> check)
         {
+            foreach (var livery in new[] { "LocoS282A", "LocoS060" })
+                check(ReplayBladePoses(livery), $"{livery} VR blade rays through all nine fitted door cells from both sides, rejecting backward rays");
+            CheckVrIron(check);
             CheckVrRakeBindings(gameParams, def, check);
             CheckVrScoopScrollingBindings(check);
             CheckVrAutoFireDoorBindings(check);
+            CheckVrThrowTakesSwing(check);
+            CheckVrHandwheelBindings(check);
+        }
+
+        // #550: a VR shovelful goes where the swing throws it.
+        private static void CheckVrThrowTakesSwing(Action<bool, string> check)
+        {
+            // The game's shovel carries no physical lumps in VR (nor out of it), so the lumps' own flight never aims one.
+            var physics = AccessTools.Field(typeof(Shovel), "noCoalPhysics");
+            var enable = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(Shovel), "OnEnable"));
+            var sets = enable.Where((_, i) => i + 1 < enable.Count && enable[i + 1].operand is FieldInfo f && f == physics).ToList();
+            check(physics != null && sets.Count > 0 && sets.All(i => i.opcode == System.Reflection.Emit.OpCodes.Ldc_I4_1),
+                "the game's VR shovel unloads on contact, without lumps");
+
+            bool Calls(string from, Type type, string callee) => PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(VrShovelRakeController), from))
+                .Any(i => i.operand is MethodInfo m && m.DeclaringType == type && m.Name == callee);
+            check(Calls("Update", typeof(VrShovelRakeController), "TrackSwing") && Calls("TrackSwing", typeof(ShovelSwing), nameof(ShovelSwing.Track))
+                  && Calls("TrackSwing", typeof(VRTK.VRTK_DeviceFinder), nameof(VRTK.VRTK_DeviceFinder.PlayAreaTransform))
+                  && Calls("TryAimThrow", typeof(VrShovelRakeController), "TryThrow")
+                  && Calls("TryThrow", typeof(ShovelSwing), nameof(ShovelSwing.Release)) && Calls("TryThrow", typeof(VrShovelRakeController), "TryLand")
+                  && Calls("TryLand", typeof(ShovelThrow), nameof(ShovelThrow.Launch)) && Calls("TryLand", typeof(ShovelThrow), nameof(ShovelThrow.Landing)),
+                "a VR shovelful leaves with the blade's swing in the play area and lands where that throws it");
+        }
+
+        // #548: a VR hand turns a multi-turn wheel through MultiTurnValve, never by spinning its body.
+        private static void CheckVrHandwheelBindings(Action<bool, string> check)
+        {
+            var travel = typeof(RealisticFiring.Visuals.StokerValveTravel);
+            var limit = AccessTools.Field(typeof(VRTK.GrabAttachMechanics.VRTK_TrackObjectGrabAttach), "angularVelocityLimit");
+            var step = AccessTools.Field(typeof(DV.VR.TelegrabbableTwistScroller), "anglePerScroll");
+            var bind = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(travel, "BindVr"));
+            var turn = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(travel, "TurnByHand"));
+            var turnHinge = AccessTools.DeclaredMethod(typeof(MultiTurnValve), nameof(MultiTurnValve.TurnHinge));
+            check(limit != null && step != null && bind.Any(i => i.operand is FieldInfo f && f == limit)
+                  && bind.Any(i => i.operand is FieldInfo f && f == step) && turn.Any(i => i.operand is MethodInfo m && m == turnHinge),
+                "a VR hand turns multi-turn wheels through the valve's stops, and a twist from a distance takes its 1 % steps");
+
+            // The game's grab spins a body only below this limit, so 0 leaves the wheel to the valve.
+            var track = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(VRTK.GrabAttachMechanics.VRTK_TrackObjectGrabAttach), "ProcessFixedUpdate"));
+            check(track.Count(i => i.operand is FieldInfo f && f == limit) == 2, "the game's VR grab still minds its angular velocity limit");
+        }
+
+        private static void CheckVrIron(Action<bool, string> check)
+        {
+            var build = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(FireIron), "Build"));
+            var use = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(FireIronUse), "HandleUse"));
+            var tick = PatchProcessor.GetOriginalInstructions(AccessTools.DeclaredMethod(typeof(VrFireIronController), "Update"));
+            check(build.Any(i => i.operand is MethodInfo m && m.Name == "AddComponent" && m.IsGenericMethod
+                      && m.GetGenericArguments()[0] == typeof(VrFireIronController))
+                  && use.Any(i => i.operand is MethodInfo m && m == AccessTools.Method(typeof(VRManager), nameof(VRManager.IsVREnabled)))
+                  && tick.Any(i => i.operand is MethodInfo m && m == AccessTools.Method(typeof(RealisticFirebox), nameof(RealisticFirebox.Slice)))
+                  && tick.Any(i => i.operand is MethodInfo m && m == AccessTools.Method(typeof(RealisticFirebox), nameof(RealisticFirebox.Push))),
+                "VR iron attaches to the item, guards desktop use and routes strokes through the shared firebox actions");
+            foreach (var livery in new[] { "LocoS282A", "LocoS060" })
+                check(ReplayIron(livery), $"{livery} VR iron selects and lifts in all nine zones, pulls through the lip and rejects misses");
+        }
+
+        private static bool ReplayIron(string livery)
+        {
+            if (!FireholeOpening.TryHole(livery, out var fit))
+                return false;
+            var iron = new VrFireIron();
+            for (int row = 0; row < 3; row++)
+            for (int col = 0; col < 3; col++)
+            {
+                var tip = new Vector3(fit.Middle + (col - 1) * fit.Width / 3,
+                    fit.Foot + (row + .5f) * fit.Height / 3, fit.Plane + .04f);
+                var origin = tip - Vector3.forward * FireIronMesh.Tip;
+                if (!VrFireIronController.TryAim(fit, origin, tip, false, out var zone)
+                    || zone != GrateLayout.At(row, col))
+                    return false;
+                iron.Step(0, 7, zone, tip.x, tip.y, tip.z);
+                iron.Step(1, 7, zone, tip.x, tip.y, tip.z);
+                var lift = Vector3.up * .06f;
+                if (!VrFireIronController.TryAim(fit, origin + lift, tip + lift, true, out var raised))
+                    return false;
+                var action = iron.Step(1, 7, raised, tip.x, tip.y + lift.y, tip.z);
+                if (!action.HasValue || action.Value.Zone != zone || action.Value.Direction.HasValue)
+                    return false;
+
+                var pull = Vector3.back * .12f;
+                var miss = Vector3.right * fit.Width;
+                if (!VrFireIronController.TryAim(fit, origin + pull, tip + pull, true, out _)
+                    || VrFireIronController.TryAim(fit, origin + pull, tip + pull, false, out _)
+                    || VrFireIronController.TryAim(fit, origin + miss, tip + miss, false, out _)
+                    || VrFireIronController.TryAim(fit, tip, origin, false, out _))
+                    return false;
+            }
+            return true;
+        }
+
+        // Exercise the actual firehole fallback when the blade misses the rendered bed.
+        private static bool ReplayBladePoses(string livery)
+        {
+            if (!FireholeOpening.TryHole(livery, out var fit))
+                return false;
+            var opening = new FireholeOpening(
+                new Vector3(fit.Middle - fit.Width / 2, fit.Foot, fit.Plane),
+                new Vector3(fit.Middle + fit.Width / 2, fit.Foot + fit.Height, fit.Plane));
+            foreach (var side in new[] { -.18f, .18f })
+            {
+                var origin = new Vector3(fit.Middle + side, fit.Foot + fit.Height / 2, fit.Plane - .4f);
+                for (int row = 0; row < 3; row++)
+                for (int col = 0; col < 3; col++)
+                {
+                    var target = new Vector3(fit.Middle + (col - 1) * fit.Width / 3,
+                        fit.Foot + (row + .5f) * fit.Height / 3, fit.Plane);
+                    if (!opening.TryPlaceLocal(origin, target - origin, out var across, out var up)
+                        || DoorAim.ZoneFor(across, up) != GrateLayout.At(row, col)
+                        || opening.TryPlaceLocal(origin, origin - target, out _, out _))
+                        return false;
+                }
+            }
+            return true;
         }
 
         private static void CheckVrRakeBindings(SimGameParams gameParams, FireboxDefinition def, Action<bool, string> check)
@@ -86,6 +204,16 @@ namespace RealisticFiring.AdapterCheck
                 && rakeUpdateInstrs.Any(i => i.operand is FieldInfo f && f == aimField)
                 && rakeUpdateInstrs.Any(i => i.operand is MethodInfo m && m == hudHiddenGetter);
             check(respectsAimAndHud, "VrShovelRakeController gates rake zone highlight on AimShovelThroughDoor and HudPolicy.Hidden");
+
+            var projection = AccessTools.DeclaredMethod(typeof(VrShovelRakeController), "TryThrow");
+            var preview = AccessTools.DeclaredMethod(typeof(ZonedCoalBed), nameof(ZonedCoalBed.PreviewTool));
+            var deliver = AccessTools.DeclaredMethod(typeof(VrShovelRakeController), nameof(VrShovelRakeController.TryAimThrow));
+            check(rakeUpdateInstrs != null && projection != null && preview != null && deliver != null
+                  && rakeUpdateInstrs.Any(i => i.operand is MethodInfo m && m == preview)
+                  && rakeUpdateInstrs.Any(i => i.operand is MethodInfo m && m == projection)
+                  && PatchProcessor.GetOriginalInstructions(deliver).Any(i => i.operand is MethodInfo m && m == projection)
+                  && !PatchProcessor.GetOriginalInstructions(preview).Any(i => i.operand is MethodInfo m && m.DeclaringType == typeof(RealisticFirebox)),
+                "VR preview and delivery share the swing's throw and the bed preview does not call the firebox");
 
             var firebox = new RealisticFirebox(def, null);
             firebox.SetGameParams(gameParams);

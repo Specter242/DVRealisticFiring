@@ -13,9 +13,10 @@ namespace RealisticFiring.Sim
         // to older readers (tag 255, length 65535), so they drop this packet
         // before interpreting any changed struct fields.
         internal const int HeaderSize = 11;
-        private static readonly ulong LayoutHash = HashLayout("sections-v16-fouling-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman-blow" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
+        private static readonly ulong LayoutHash = HashLayout("sections-v17-valvestop-fouling-fittings-glasschoke-impurities-care-flags-slice-cinders-caboose-fireman-blow-run" + StarterFuel.StateLength + ";" + Codec<StokerFlow>.Layout
             + Codec<InjectorFlow>.Layout + Codec<FeedPumpFlow>.Layout + Codec<BoosterFlow>.Layout + Codec<OilFireState>.Layout
-            + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout + Codec<FiremanState>.Layout);
+            + Codec<SteamPathSnapshot>.Layout + Codec<CabooseStoveSnapshot>.Layout + Codec<FiremanState>.Layout
+            + Codec<FiringRunState>.Layout);
         internal static string LayoutSignature => LayoutHash.ToString("x16");
 
         private static ulong HashLayout(string layout)
@@ -37,6 +38,7 @@ namespace RealisticFiring.Sim
         private const byte Superheater = 10;
         private const byte CabooseStove = 11;
         private const byte Blow = 12;
+        private const byte Run = 13;
 
         /// <summary>
         /// Every car with something of the mod's to mirror: each part that
@@ -225,7 +227,11 @@ namespace RealisticFiring.Sim
                     {
                         Codec<OilFireState>.Write(w, oil.Model.Snapshot());
                         w.Write(oil.FlarebackSmoke);
+                        w.Write(oil.Stop.At);
                     });
+                // The run's figures: only the game simulating the engine adds them up.
+                if ((firebox?.Run ?? oil?.Run) is EngineRun run)
+                    Section(writer, Run, w => Codec<FiringRunState>.Write(w, run.Report));
                 if (throttle != null)
                     Section(writer, Throttle, w => Codec<SteamPathSnapshot>.Write(w, throttle.Snapshot()));
                 // The fireman's mode and call: a guest's panel and tablet
@@ -514,8 +520,19 @@ namespace RealisticFiring.Sim
                 {
                     var state = Codec<OilFireState>.Read(r);
                     var smoke = Finite(r);
+                    var stop = Finite(r);
+                    if (stop < 0f || stop > 1f) throw new InvalidDataException("invalid firing valve stop");
                     oil.Model.Mirror(state);
                     oil.MirrorFlarebackSmoke(smoke);
+                    oil.Stop.Restore(stop);
+                    break;
+                }
+                case Run when (firebox?.Run ?? oil?.Run) is EngineRun run:
+                {
+                    var state = Codec<FiringRunState>.Read(r);
+                    if (!state.Valid)
+                        throw new InvalidDataException("a run's figure out of bounds");
+                    run.Mirror(state);
                     break;
                 }
                 case CabooseStove when stove != null:

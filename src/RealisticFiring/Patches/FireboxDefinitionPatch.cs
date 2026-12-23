@@ -47,6 +47,8 @@ namespace RealisticFiring.Patches
                 makers = BoilerFit.Apply(__instance, car, oil: false);
                 try
                 {
+                    if (carName == "LocoS282A")
+                        RearrangedPowerBoost.Install();
                     var firebox = new RealisticFirebox(__instance, car);
                     FireboxRegistry.Register(firebox);
                     __result = firebox;

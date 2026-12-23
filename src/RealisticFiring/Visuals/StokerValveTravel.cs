@@ -5,11 +5,15 @@ using DV.CabControls;
 using DV.CabControls.Spec;
 using DV.Interaction;
 using DV.Simulation.Ports;
+using DV.VR;
+using DV.VRTK_Extensions;
 using HarmonyLib;
 using LocoSim.Definitions;
 using RealisticFiring.Core;
 using RealisticFiring.Sim;
 using UnityEngine;
+using VRTK;
+using VRTK.GrabAttachMechanics;
 
 namespace RealisticFiring.Visuals
 {
@@ -28,6 +32,11 @@ namespace RealisticFiring.Visuals
     /// smoothly through multiple complete 360° revolutions with hard stops at
     /// shut and wide open, crisp 1–2 % mouse-wheel control, natural screen-space
     /// and VR dragging, and zero drift from cab knocks or reloads.
+    ///
+    /// With the hinge's limits off, nothing physical stops a VR hand, whose grab
+    /// spins the rigidbody by its own angular velocity over any spring (#548).
+    /// So the hand's twist drives <see cref="MultiTurnValve"/> and the wheel is
+    /// posed from it, as a desktop drag is, with a haptic bump at each stop.
     /// </summary>
     internal sealed class StokerValveTravel : MonoBehaviour
     {
@@ -90,6 +99,11 @@ namespace RealisticFiring.Visuals
         private bool animatingScroll;
         private bool screenDragging;
         private bool physicalGrabbed;
+        private VRTK_InteractableObject interactable;
+        private TelegrabbableTwistScroller twistScroller;
+        private Transform hand;
+        private Quaternion lastHandRotation;
+        private bool atStop;
         private float lastPhysicalAngle;
         private bool kinematicTaken;
         private bool wasKinematic;
@@ -258,9 +272,23 @@ namespace RealisticFiring.Visuals
             displayedAngle = valve.SignedAngle;
             ApplyPoseAndSpring(displayedAngle);
             SetupClickAudio();
+            BindVr();
             bound = true;
             EnsureGrabHandlerSafe();
             return true;
+        }
+
+        // RotaryVRTK adds these after its base's Awake, where this component is added.
+        private void BindVr()
+        {
+            interactable = GetComponent<VRTK_InteractableObject>();
+            var track = GetComponent<VRTK_TrackObjectGrabAttach>();
+            if (interactable != null && track != null)
+                track.angularVelocityLimit = 0f; // The grab never spins the body, as the game's 0 velocityLimit never moves it.
+            // The game set its step before the wheel had 1 % detents: 22.5° each, six turns of the wrist for the travel.
+            twistScroller = GetComponent<TelegrabbableTwistScroller>();
+            if (twistScroller != null)
+                twistScroller.anglePerScroll = MultiTurnValve.TwistDegreesPerStep;
         }
 
         private void EnsureGrabHandlerSafe()
@@ -327,7 +355,8 @@ namespace RealisticFiring.Visuals
             if (control.IsGrabbed() || !control.InteractionAllowed)
                 return;
             var way = (action.IsPositive() ? 1 : -1) * openSign;
-            var steps = fineScroll.Take(Time.unscaledTime, way);
+            // A twist from a distance is already as fine as the wrist turns it.
+            var steps = twistScroller != null && twistScroller.enabled ? way : fineScroll.Take(Time.unscaledTime, way);
             if (steps == 0)
                 return;
             if (!valve.StepNotches(steps))
@@ -374,6 +403,13 @@ namespace RealisticFiring.Visuals
                 return;
 
             var grabbed = control.IsGrabbed();
+            if (grabbed && !screenDragging && interactable != null)
+            {
+                var holding = interactable.GetGrabbingObject();
+                if (holding != null)
+                    TurnByHand(holding.transform);
+                return;
+            }
             if (grabbed)
             {
                 if (animatingScroll)
@@ -384,7 +420,7 @@ namespace RealisticFiring.Visuals
                 }
                 if (!screenDragging)
                 {
-                    // World-space drag or VR physical hand rotation: unwrap hinge angle across ±180°.
+                    // World-space drag: unwrap hinge angle across ±180°.
                     if (!physicalGrabbed)
                     {
                         physicalGrabbed = true;
@@ -411,6 +447,7 @@ namespace RealisticFiring.Visuals
             }
 
             // Just released from a drag or physical grab: snap cleanly onto the detent and hold.
+            hand = null;
             if (screenDragging || physicalGrabbed)
             {
                 screenDragging = false;
@@ -441,8 +478,53 @@ namespace RealisticFiring.Visuals
             }
         }
 
+        /// <summary>
+        /// Turns the wheel with the hand holding it: by the hand's twist about
+        /// the wheel's axis since the last frame, in the cab's frame, so the
+        /// engine's own turning is not a twist. The first frame of a grip only
+        /// takes its bearing.
+        /// </summary>
+        internal void TurnByHand(Transform holding)
+        {
+            var parent = transform.parent;
+            var rotation = parent != null ? Quaternion.Inverse(parent.rotation) * holding.rotation : holding.rotation;
+            animatingScroll = false;
+            physicalGrabbed = true;
+            EnterKinematic();
+            if (hand != holding)
+            {
+                hand = holding;
+                lastHandRotation = rotation;
+                atStop = false;
+                return;
+            }
+            var turn = rotation * Quaternion.Inverse(lastHandRotation);
+            lastHandRotation = rotation;
+            var axis = (initialRotation * hj.axis).normalized;
+            var changed = valve.TurnHinge(MultiTurnValve.Twist(turn.x, turn.y, turn.z, turn.w, axis.x, axis.y, axis.z), out var hitStop);
+            displayedAngle = valve.SignedAngle;
+            ApplyPoseAndSpring(displayedAngle);
+            if (hitStop && !atStop)
+                PulseHand(holding.gameObject);
+            // Felt once a visit: a hand resting on the stop does not buzz.
+            atStop = hitStop || atStop && (valve.IsAtEnd(true) || valve.IsAtEnd(false));
+            if (changed)
+            {
+                RequestValueUpdate(control, valve.Value);
+                PlayClick();
+            }
+        }
+
+        private static void PulseHand(GameObject holding)
+        {
+            var controller = VRTK_ControllerReference.GetControllerReference(holding);
+            if (controller != null && controller.IsValid())
+                HapticUtils.DoHapticPulse(controller, HapticIntensityType.Normal);
+        }
+
         private void OnDisable()
         {
+            hand = null;
             animatingScroll = false;
             screenDragging = false;
             physicalGrabbed = false;

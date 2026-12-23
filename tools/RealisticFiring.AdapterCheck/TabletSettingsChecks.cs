@@ -14,8 +14,8 @@ namespace RealisticFiring.AdapterCheck
     /// <summary>
     /// The settings as a settings list reads them from their Draw attributes
     /// (the Comms Tablet's Settings app; Unity Mod Manager's window is
-    /// <see cref="SettingsMenu"/>): the window's tabs as headings, in its
-    /// order, with short labels and tooltips; no one-time actions, developer
+    /// <see cref="SettingsMenu"/>): the window's tabs as headings, with its
+    /// rows in its order, and the window's text from the same attributes; no one-time actions, developer
     /// settings, or saved state; the chimney's eight left out while Realistic
     /// Stack Effects draws the chimneys; the upgrade rules refitting the
     /// engines through OnChange; and a Settings.xml saved in the old order
@@ -26,7 +26,7 @@ namespace RealisticFiring.AdapterCheck
     {
         private static readonly string[] Chimney = { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "RealisticSmoke", "CustomSmokeEffects", "EngineSteam" };
 
-        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282OilBurner", "S060OilBurner", "S282TwoPersonCab", "S282SecondAirPump", "Speedometer" };
+        private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282TwoPersonCab", "S282SecondAirPump", "S282OilBurner", "S060OilBurner", "Speedometer" };
 
         private static readonly string[] HostControlled = new[]
         {
@@ -39,19 +39,18 @@ namespace RealisticFiring.AdapterCheck
 
         private static readonly string[] OneTime = { "GiveFireIron", "GiveFiringTablet", "GiveFiringManual", "GiveFiringChecklists", "GiveWoodCrate", "GiveRagTin", "ShowAddedControls", "RenewBoilerNow" };
 
-        // The window's tabs (its Controls split into On screen and Keys, and local sub-sections kept headed when host overrides hide host-controlled rows) and their rows, in order.
+        // The window's tabs and their rows, in order: the tablet's sections and theirs.
         private static readonly (string Heading, string[] Fields)[] Layout =
         {
-            ("Display", new[] { "Units", "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
-            ("Firing", new[] { "ReplaceStockFireboxes", "LighterLightsCoal", "ShovelfulMass", "StartupShovelBoost", "RainWetsCoal", "ClinkerTendency" }),
-            ("Shovel & grate", new[] { "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "GrateLeverSensitivity", "CabooseStove" }),
+            ("General", new[] { "Difficulty", "Units", "ShowOverlay", "ShowFiremanStatus", "ShowValveText", "HostHidesHud" }),
+            ("Display", new[] { "ShowZonedCoalBed", "FireboxQuality", "AshpanGlow", "NearbyCabs" }.Concat(Chimney).ToArray()),
+            ("Firing", new[] { "AimShovelThroughDoor", "Aim", "ShowAimLabel", "ShowAimKeypad", "ShovelfulMass", "StartupShovelBoost", "GrateLeverSensitivity",
+                "ReplaceStockFireboxes", "LighterLightsCoal", "RainWetsCoal", "ClinkerTendency", "CabooseStove" }),
             ("Boiler", new[] { "RealisticInjectors", "InjectorTechniqueAndHeat", "SeparateInjectorSteamValve",
                 "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "HotWaterAtEveryStand", "BoilerThermalShock", "SuperheaterCare" }),
-            ("Engine", new[] { "RealisticCylinders", "CylinderWear", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps", "StokerJams" }),
-            ("Stoker cab", new[] { "ShowStokerJetValves" }),
+            ("Engine", new[] { "ShowStokerJetValves", "StokerJams", "RealisticCylinders", "CylinderWear", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),
             ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume", "BlowdownVolume" }),
-            ("On screen", new[] { "ShowOverlay", "ShowFiremanStatus", "ShowValveText", "HostHidesHud" }),
             ("Keys", new[] { "OpenSettingsKey", "HandPumpKey", "ShakeGrateKey", "ToggleOverlayKey", "FiremanKey", "ShowControlsKey",
                 "FiremanOffKey", "FiremanKeepAliveKey", "FiremanShuntingKey", "FiremanRoadKey", "FiremanNextKey",
                 "FiremanHeavyAheadKey", "FiremanEasingOffKey" }),
@@ -114,10 +113,27 @@ namespace RealisticFiring.AdapterCheck
             check(UpgradeRules.All(name => drawn.Any(d => d.Field.Name == name && d.Draw.Type == DrawType.ToggleGroup))
                   && drawn.Any(d => d.Field.Name == "UpgradeScope" && d.Draw.Type == DrawType.ToggleGroup),
                 "the upgrade scope and the upgrade rules are on it, as choices");
-            check(SettingsMenu.Pages.SequenceEqual(new[] { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" }),
-                "the settings window separates career upgrades into their own UPGRADES tab");
-            check(OneTime.All(name => typeof(Settings).GetField(name)?.GetCustomAttributes(typeof(XmlIgnoreAttribute), false).Length == 1),
-                "the window's one-time give and renew switches are never saved");
+            // The window by its own code: the fields each page's method names, in the order it draws them.
+            var fields = new HashSet<string>(drawn.Select(d => d.Field.Name));
+            var apart = Layout.Where(tab =>
+            {
+                var page = AccessTools.Method(typeof(SettingsMenu), tab.Heading);
+                return page == null || !PatchProcessor.GetOriginalInstructions(page).Select(i => i.operand as string)
+                    .Where(name => name != null && fields.Contains(name)).Distinct().SequenceEqual(tab.Fields);
+            }).Select(tab => tab.Heading).ToList();
+            check(SettingsMenu.Pages.SequenceEqual(Layout.Select(tab => tab.Heading.ToUpperInvariant())) && apart.Count == 0,
+                "the settings window has the tablet's tabs, each with the same rows in the same order" + (apart.Count > 0 ? ": not " + string.Join(", ", apart) : ""));
+            var row = SettingsText.Of("SmokeQuality");
+            var restart = SettingsText.Of("RealisticInjectors");
+            var glow = SettingsText.Of("AshpanGlow");
+            check(row.Label == "Smoke quality" && !row.Restart && restart.Label == "Realistic injectors" && restart.Restart
+                  && glow.Label == "Ashpan glow" && glow.Unit == "×" && glow.Min == 0f && glow.Max == 3f && glow.Precision == 1
+                  && drawn.All(d => !SettingsText.Of(d.Field.Name).Help.Contains("\n"))
+                  && drawn.Where(d => d.Draw.Type == DrawType.Slider || d.Field.Name == "ShovelfulMass").All(d => SettingsText.Of(d.Field.Name).Max > SettingsText.Of(d.Field.Name).Min),
+                "the window reads each row's label, unit, restart mark, limits, and description from the tablet's");
+            CheckDifficulty(check);
+            check(OneTime.Concat(new[] { "Difficulty" }).All(name => typeof(Settings).GetField(name)?.GetCustomAttributes(typeof(XmlIgnoreAttribute), false).Length == 1),
+                "the window's one-time give and renew switches, and the difficulty shown, are never saved");
 
             // The property the chimney's rule reads: an instance bool, as Unity Mod Manager's
             // #Property rule wants, following the hand-off, and not saved.
@@ -201,7 +217,7 @@ namespace RealisticFiring.AdapterCheck
             Settings again;
             using (var reader = new StringReader(saved))
                 again = (Settings)serializer.Deserialize(reader);
-            check(Kept(again) && OneTime.All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules") && !saved.Contains("FireboxQualityValue"),
+            check(Kept(again) && OneTime.Concat(new[] { "Difficulty" }).All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules") && !saved.Contains("FireboxQualityValue"),
                 "saved again and loaded, it keeps every value, and writes no one-time switch, hand-off, host-override, or serialization shim property");
             old.SteamVisibility = 1.7f;
             old.WindStrength = 0.3f;
@@ -216,6 +232,56 @@ namespace RealisticFiring.AdapterCheck
                 var roundTripped = (Settings)serializer.Deserialize(reader);
                 check(Math.Abs(roundTripped.SteamVisibility - 1.7f) < 1e-5f && Math.Abs(roundTripped.WindStrength - 0.3f) < 1e-5f,
                     $"non-default SteamVisibility ({roundTripped.SteamVisibility:F1}) and WindStrength ({roundTripped.WindStrength:F1}) round-trip cleanly");
+            }
+        }
+
+        /// <summary>The difficulty as a choice, on the tablet as in the window: a field set, then OnChange.</summary>
+        private static void CheckDifficulty(Action<bool, string> check)
+        {
+            var clinker = Core.FireTuning.Default.ClinkerTendency;
+            var was = Main.Settings;
+            try
+            {
+                Main.ClearHostSession();
+                var settings = new Settings();
+                void Pick(DifficultyPreset preset)
+                {
+                    settings.Difficulty = preset;
+                    settings.OnChange();
+                }
+                settings.OnChange();
+                var asItComes = settings.Difficulty == DifficultyPreset.Standard && settings.IsStandard;
+                Pick(DifficultyPreset.Relaxed);
+                var relaxed = settings.Difficulty == DifficultyPreset.Relaxed && settings.IsRelaxed;
+                // Its button pressed again, as the window does it: the displays turned off since come back.
+                settings.ShowOverlay = settings.ShowFiremanStatus = false;
+                settings.OnChange();
+                var stillRelaxed = settings.Difficulty == DifficultyPreset.Relaxed && !settings.ShowOverlay;
+                settings.ApplyDifficulty(settings.Difficulty);
+                var again = stillRelaxed && settings.ShowOverlay && settings.ShowFiremanStatus && settings.IsRelaxed;
+                settings.RainWetsCoal = true;
+                settings.OnChange();
+                var mixed = settings.Difficulty == DifficultyPreset.OwnMix && settings.RainWetsCoal && !settings.InjectorTechniqueAndHeat;
+                Pick(DifficultyPreset.Standard);
+                var standard = settings.Difficulty == DifficultyPreset.Standard && settings.IsStandard;
+                Pick(DifficultyPreset.OwnMix);
+                var nothing = settings.Difficulty == DifficultyPreset.Standard && settings.IsStandard;
+                var loaded = new Settings { RainWetsCoal = false };
+                loaded.OnChange();
+                var kept = loaded.Difficulty == DifficultyPreset.OwnMix && !loaded.RainWetsCoal && loaded.InjectorTechniqueAndHeat;
+                Main.Settings = settings;
+                Main.ApplyHostSession(new Core.HostGameplaySettings(Core.SessionFlags.AllMask, Core.LiveSettingsFlags.AllMask, 6f));
+                Pick(DifficultyPreset.Relaxed);
+                var guest = settings.Difficulty == DifficultyPreset.Standard && settings.IsStandard;
+                check(asItComes && relaxed && again && mixed && standard && nothing && kept && guest,
+                    "the difficulty picked applies its preset, and again when pressed again, shows a player's own mix as such and leaves it alone at load, and does nothing while a host's counts"
+                    + $" ({asItComes}, {relaxed}, {again}, {mixed}, {standard}, {nothing}, {kept}, {guest})");
+            }
+            finally
+            {
+                Main.ClearHostSession();
+                Main.Settings = was;
+                Core.FireTuning.Default.ClinkerTendency = clinker;
             }
         }
 
@@ -278,7 +344,7 @@ namespace RealisticFiring.AdapterCheck
             check(asGuest.Select(r => r.Kind == "Heading" ? r.Label : r.Field).SequenceEqual(expectedGuest),
                 $"while multiplayer host overrides are active, the Comms Tablet hides every host-controlled row and keeps headings on all remaining local sections ({Count(asGuest)})");
             check(alone.Where(r => UpgradeRules.Contains(r.Field)).All(r => r.Kind == "Choice") && alone.Count(r => UpgradeRules.Contains(r.Field)) == UpgradeRules.Length,
-                "and offers the ten upgrade rules as choices");
+                "and offers the upgrade rules as choices");
         }
 
         private static IEnumerable<(string Heading, FieldInfo Field, DrawAttribute Draw)> Drawn()

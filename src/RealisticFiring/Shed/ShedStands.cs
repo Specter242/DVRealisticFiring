@@ -5,6 +5,7 @@ using System.Text;
 using DV;
 using DV.CabControls;
 using DV.Simulation.Ports;
+using HarmonyLib;
 using RealisticFiring.Core;
 using RealisticFiring.Visuals;
 using UnityEngine;
@@ -77,24 +78,30 @@ namespace RealisticFiring.Shed
             new Shop("FF-A-04-D", 24.2f, 3.26f),
         };
 
-        // The tracks by their IDs.
-        private static Dictionary<string, RailTrack> tracks;
+        // The tracks by their IDs, in the registry's order: a custom map can give one to two.
+        private static Dictionary<string, List<RailTrack>> tracks;
+        private static readonly List<RailTrack> NoTracks = new List<RailTrack>();
 
-        private static RailTrack TrackNamed(string id)
+        private static RailTrack TrackNamed(string id) => TracksNamed(id).FirstOrDefault();
+
+        private static List<RailTrack> TracksNamed(string id)
         {
-            if (tracks != null && tracks.TryGetValue(id, out var cached) && cached == null)
+            if (tracks != null && tracks.TryGetValue(id, out var cached) && cached.Any(t => t == null))
                 tracks = null;
             if (tracks == null || tracks.Count == 0)
             {
-                tracks = new Dictionary<string, RailTrack>();
+                tracks = new Dictionary<string, List<RailTrack>>();
                 foreach (var track in RailTrackRegistryBase.RailTracks)
                 {
                     var name = track != null ? track.LogicTrack()?.ID?.FullID : null;
-                    if (name != null && !tracks.ContainsKey(name))
-                        tracks[name] = track;
+                    if (name == null)
+                        continue;
+                    if (!tracks.TryGetValue(name, out var same))
+                        tracks[name] = same = new List<RailTrack>();
+                    same.Add(track);
                 }
             }
-            return tracks.TryGetValue(id, out var found) ? found : null;
+            return tracks.TryGetValue(id, out var found) ? found : NoTracks;
         }
 
         // A track's point this far along it from its start, in the world,
@@ -148,7 +155,7 @@ namespace RealisticFiring.Shed
             // A service station's track is often an unnamed one (Iron Mine
             // West's is "#Y-#S-129-#T", job 4087): only that list takes it.
             if (track.IsGeneric())
-                return ServiceTracks().Contains(id);
+                return IsServiceTrack(id);
             if (id.EndsWith("-P", StringComparison.Ordinal) || id.EndsWith("-D", StringComparison.Ordinal))
                 return true;
             foreach (var shop in Shops)
@@ -157,7 +164,7 @@ namespace RealisticFiring.Shed
             foreach (var house in Roundhouses)
                 if (id.StartsWith(house.StallPrefix, StringComparison.Ordinal))
                     return true;
-            return ServiceTracks().Contains(id);
+            return IsServiceTrack(id);
         }
 
         // The tracks through the game's service stations: each whose line
@@ -168,50 +175,170 @@ namespace RealisticFiring.Shed
         // trigger is a thin panel across the track at the stand, so the
         // stand's own place is used: on the line, within StandOnTrack of
         // it (job 4087: Iron Mine West's three stands 0.4 to 1.1 m from its
-        // service track; the nearest other track 6 m away). Looked for again
-        // while none is found, and when the stations change.
-        /// <summary>The tracks through the game's service stations, by full ID; the adapter check stands in its own, away from the game.</summary>
-        internal static Func<ICollection<string>> ServiceTracks = PitStopTracks;
+        // service track; the nearest other track 6 m away).
+        //
+        // Only the track asked about is measured, once, and its answer kept: a
+        // scan of the whole railway took a long frame the first time an ashpan
+        // was dumped (tracker #435). So there is no time when some tracks are
+        // known and others not: the first answer for a track is the one the
+        // whole scan gave. Before the world has loaded none is a service track,
+        // as before, and that is not kept.
+        /// <summary>Whether a track, by full ID, runs through one of the game's service stations; the adapter check stands in its own, away from the game.</summary>
+        internal static Func<string, bool> IsServiceTrack = ThroughPitStop;
 
-        private static HashSet<string> pitStopTracks = new HashSet<string>();
-        private static int pitStopsSeen = -1;
-        private static float pitStopsLookedAt = float.NegativeInfinity;
-        private const float PitStopLookEvery = 30f;
+        private static readonly Dictionary<string, bool> throughPitStop = new Dictionary<string, bool>();
+        private static readonly List<Transform> pitStops = new List<Transform>();
+        // Looked for again while none is found, less and less often, and at
+        // most every 30 s whether those found are still there.
+        private static readonly ScanBackoff PitStopLooks = new ScanBackoff(30f, 480f);
+        private static float pitStopsLookAt = float.NegativeInfinity;
+        private const float PitStopCheckEvery = 30f;
         private const float TrackSampleStep = 2f;
         private const float StandOnTrack = 2f;
         private const float StandOverTrack = 3f;
 
-        private static ICollection<string> PitStopTracks()
+        private static bool ThroughPitStop(string id)
         {
-            if (Time.unscaledTime < pitStopsLookedAt + PitStopLookEvery || !WorldStreamingInit.IsLoaded)
-                return pitStopTracks;
-            pitStopsLookedAt = Time.unscaledTime;
-            var stands = Resources.FindObjectsOfTypeAll<PitStop>()
-                .Where(stop => stop != null && stop.gameObject.scene.IsValid())
-                .Select(stop => stop.transform.position).ToList();
-            if (stands.Count == pitStopsSeen && pitStopTracks.Count > 0)
-                return pitStopTracks;
-            pitStopsSeen = stands.Count;
-            var found = new HashSet<string>();
-            foreach (var track in RailTrackRegistryBase.RailTracks)
+            if (!WorldStreamingInit.IsLoaded)
+                return false;
+            FindPitStops();
+            if (pitStops.Count == 0)
+                return false;
+            if (throughPitStop.TryGetValue(id, out var known))
+                return known;
+            var stands = pitStops.Where(stop => stop != null).Select(stop => stop.position).ToList();
+            var through = TracksNamed(id).Any(track => track.curve != null && Passes(track.curve, stands));
+            throughPitStop[id] = through;
+            if (through)
+                Main.Mod.Logger.Log($"Service track by the game's service stations (no ash fee there): {id}");
+            return through;
+        }
+
+        private static void FindPitStops()
+        {
+            if (Time.unscaledTime < pitStopsLookAt)
+                return;
+            if (pitStops.Count > 0 && pitStops.All(stop => stop != null))
             {
-                var id = track != null && track.curve != null ? track.LogicTrack()?.ID : null;
-                if (id == null)
-                    continue;
-                var steps = Mathf.Max(2, Mathf.CeilToInt(track.curve.length / TrackSampleStep));
-                var last = track.curve.GetPointAt(0f);
-                for (var i = 1; i <= steps && !found.Contains(id.FullID); i++)
+                pitStopsLookAt = Time.unscaledTime + PitStopCheckEvery;
+                return;
+            }
+            throughPitStop.Clear();
+            pitStops.Clear();
+            pitStops.AddRange(Resources.FindObjectsOfTypeAll<PitStop>()
+                .Where(stop => stop != null && stop.gameObject.scene.IsValid())
+                .Select(stop => stop.transform));
+            pitStopsLookAt = Time.unscaledTime + PitStopLooks.After(pitStops.Count > 0);
+        }
+
+        // A service station made after the world loaded (another mod's) comes
+        // on as the player nears it: its pit stop is taken in then, with no search.
+        internal static void PitStopSeen(PitStop stop)
+        {
+            if (stop == null || pitStops.Contains(stop.transform))
+                return;
+            if (pitStops.Count == 0)
+            {
+                // None found so far: looked for again at the next ask.
+                pitStopsLookAt = float.NegativeInfinity;
+                return;
+            }
+            pitStops.Add(stop.transform);
+            throughPitStop.Clear();
+        }
+
+        private static void ForgetPitStops()
+        {
+            pitStops.Clear();
+            throughPitStop.Clear();
+            PitStopLooks.Reset();
+            pitStopsLookAt = float.NegativeInfinity;
+        }
+
+        // Whether a track's line passes under a stand, measured every
+        // TrackSampleStep m. A stand outside the box round the curve's points
+        // and handles is off every stretch of it (a Bezier curve and the
+        // chords of it stay inside), so most tracks are never measured.
+        private static bool Passes(BezierCurve curve, List<Vector3> stands)
+        {
+            var points = Enumerable.Range(0, curve.pointCount).Select(i => curve[i]).ToArray();
+            if (points.Length < 2)
+                return false;
+            var near = Near(points.SelectMany(p => new[] { p.position, p.globalHandle1, p.globalHandle2 }), stands);
+            if (near.Count == 0)
+                return false;
+            // The curve's own GetPointAt measures every segment again for each
+            // point it gives: long on a main line past a station. Its segments
+            // are measured once here, the same way, and points taken only in
+            // those with a stand by them, and where one segment meets the next.
+            var segments = curve.close ? points.Length : points.Length - 1;
+            var length = curve.length;
+            var share = new float[segments];
+            var by = new bool[segments];
+            for (var s = 0; s < segments; s++)
+            {
+                BezierPoint from = points[s], to = points[(s + 1) % points.Length];
+                share[s] = BezierCurve.ApproximateLength(from, to, 10) / length;
+                by[s] = Near(new[] { from.position, from.globalHandle2, to.globalHandle1, to.position }, near).Count > 0;
+            }
+            var steps = Mathf.Max(2, Mathf.CeilToInt(length / TrackSampleStep));
+            Vector3? last = null;
+            var lastSegment = -1;
+            for (var i = 0; i <= steps; i++)
+            {
+                var t = i / (float)steps;
+                var segment = SegmentAt(share, t);
+                // At the join of two, or where the shares fall short of the end: measured whatever is near.
+                var measured = segment < 0 || lastSegment < 0 || segment != lastSegment || by[segment];
+                if (i > 0 && measured)
                 {
-                    var next = track.curve.GetPointAt(i / (float)steps);
-                    if (stands.Any(stand => UnderStand(last, next, stand)))
-                        found.Add(id.FullID);
+                    var next = curve.GetPointAt(t);
+                    var before = last ?? curve.GetPointAt((i - 1) / (float)steps);
+                    if (near.Any(stand => UnderStand(before, next, stand)))
+                        return true;
                     last = next;
                 }
+                else
+                {
+                    last = null;
+                }
+                lastSegment = segment;
             }
-            if (found.Count > 0 && !found.SetEquals(pitStopTracks))
-                Main.Mod.Logger.Log($"Service tracks by the game's service stations (no ash fee there): {string.Join(", ", found.OrderBy(t => t))}");
-            pitStopTracks = found;
-            return pitStopTracks;
+            return false;
+        }
+
+        // The segment of a curve its GetPointAt takes a point from, by each
+        // segment's share of its length; -1 where that is not found.
+        private static int SegmentAt(float[] share, float t)
+        {
+            if (t <= 0f)
+                return 0;
+            if (t >= 1f)
+                return share.Length - 1;
+            var sum = 0f;
+            for (var s = 0; s < share.Length; s++)
+            {
+                if (sum + share[s] > t || Mathf.Abs(t - (sum + share[s])) < 5E-06)
+                    return s;
+                sum += share[s];
+            }
+            return -1;
+        }
+
+        // The stands within StandOnTrack, across the ground, of the box round these points.
+        private static List<Vector3> Near(IEnumerable<Vector3> points, List<Vector3> stands)
+        {
+            float west = float.MaxValue, east = float.MinValue, south = float.MaxValue, north = float.MinValue;
+            foreach (var p in points)
+            {
+                west = Mathf.Min(west, p.x);
+                east = Mathf.Max(east, p.x);
+                south = Mathf.Min(south, p.z);
+                north = Mathf.Max(north, p.z);
+            }
+            // A little over, for the rounding of world positions.
+            const float reach = StandOnTrack + 0.1f;
+            return stands.Where(s => s.x >= west - reach && s.x <= east + reach && s.z >= south - reach && s.z <= north + reach).ToList();
         }
 
         // Whether a stand is on the stretch of line from a to b: across the
@@ -310,7 +437,7 @@ namespace RealisticFiring.Shed
             WaterByStand.TryGetValue(id, out var place) ? place : WaterBySite.TryGetValue(site, out place) ? place : WaterUsual;
 
         // Each roundhouse's stands, by its turntable, built once its turntable
-        // and a hose to copy are found.
+        // and a hose to copy are found; in here only once all of them are up.
         private static readonly Dictionary<string, List<GameObject>> ByRoundhouse = new Dictionary<string, List<GameObject>>();
         private const string StandName = "RealisticFiring shed stand ";
 
@@ -323,6 +450,79 @@ namespace RealisticFiring.Shed
         private static readonly Dictionary<Transform, ControlImplBase> Controls = new Dictionary<Transform, ControlImplBase>();
         private static float lookAt;
         private static Transform worldRoot;
+
+        /// <summary>
+        /// A site found and its stands still to build, one a frame: the map's
+        /// 108 in one frame took 230 to 740 ms (tracker #435). A stand's place
+        /// is worked out as it is built, not kept: the world's origin can
+        /// shift between two frames.
+        /// </summary>
+        private sealed class Site
+        {
+            public Site(string key, string title, Vector3 at)
+            {
+                Key = key;
+                Title = title;
+                At = at - WorldMover.currentMove;
+            }
+
+            public readonly string Key;
+            public readonly string Title;
+
+            /// <summary>Where it is, less the world's origin shift.</summary>
+            public readonly Vector3 At;
+
+            /// <summary>Each builds one stand, keeps it, and gives its line for the log.</summary>
+            public readonly Queue<Func<string>> ToBuild = new Queue<Func<string>>();
+            public readonly List<GameObject> Stands = new List<GameObject>();
+            public readonly List<string> Lines = new List<string>();
+        }
+
+        // The sites being built, in the order found.
+        private static readonly List<Site> Building = new List<Site>();
+
+        // Builds one stand of the nearest site. In any order each stand is the
+        // same: its name and its key in a session are its track's and kind's,
+        // and what a session said of it before it was up waits for it (ShedNet).
+        private static void BuildNext()
+        {
+            // The station whose hose is copied gone since: its stands wait for the next look.
+            if (ShedHoses.Template() == null)
+            {
+                lookAt = Time.unscaledTime + 2f;
+                return;
+            }
+            var player = PlayerManager.PlayerTransform;
+            var from = player != null ? player.position - WorldMover.currentMove : (Vector3?)null;
+            var site = Building[0];
+            if (from.HasValue)
+                foreach (var other in Building)
+                    if ((other.At - from.Value).sqrMagnitude < (site.At - from.Value).sqrMagnitude)
+                        site = other;
+            var build = site.ToBuild.Dequeue();
+            try
+            {
+                site.Lines.Add(build());
+            }
+            finally
+            {
+                // One that failed is not tried again every frame.
+                if (site.ToBuild.Count == 0)
+                {
+                    Building.Remove(site);
+                    ByRoundhouse[site.Key] = site.Stands;
+                    Main.Mod?.Logger.Log($"{site.Title}: {string.Join("; ", site.Lines)}");
+                }
+            }
+        }
+
+        private static bool Known(string key) => ByRoundhouse.ContainsKey(key) || Building.Any(site => site.Key == key);
+
+        private static void Begin(Site site)
+        {
+            if (site.ToBuild.Count > 0)
+                Building.Add(site);
+        }
 
         // The sites this map can have (#239): the stock map's whose tracks are
         // here, worked out again when the tracks change; null before the
@@ -375,6 +575,8 @@ namespace RealisticFiring.Shed
             Controls.Clear();
             Hidden.Clear();
             HungStill.Clear();
+            Building.Clear();
+            ForgetPitStops();
             tracks = null;
             expectedSites = null;
             expectedFromTracks = -1;
@@ -702,8 +904,22 @@ namespace RealisticFiring.Shed
             SleepFar();
             FloorStands();
             ShedNet.Update();
-            if (Time.unscaledTime < lookAt || WorldMover.OriginShiftParent == null)
+            if (WorldMover.OriginShiftParent == null)
                 return;
+            // The service stations' search, on a frame of its own as the world
+            // comes in, not on the first tick an ashpan is dumped.
+            if (float.IsNegativeInfinity(pitStopsLookAt) && WorldStreamingInit.IsLoaded)
+            {
+                FindPitStops();
+                return;
+            }
+            if (Time.unscaledTime < lookAt)
+                return;
+            if (Building.Count > 0)
+            {
+                BuildNext();
+                return;
+            }
             lookAt = Time.unscaledTime + 2f;
             Built.RemoveAll(go => go == null);
             foreach (var gone in KindOf.Keys.Where(k => k == null).ToList())
@@ -725,10 +941,11 @@ namespace RealisticFiring.Shed
                 var custom = WorldStreamingInit.IsLoaded ? CustomMapSheds.Current : null;
                 if (custom == null || ByRoundhouse.Count >= custom.Roundhouses.Count + custom.Shops.Count)
                     return;
-                var builtBefore = ByRoundhouse.Count;
-                if (ShedHoses.Template() != null)
-                    BuildCustomMapStands(custom);
-                lookAt = Time.unscaledTime + Looking.After(ByRoundhouse.Count > builtBefore);
+                if (HoseJustFound())
+                    return;
+                if (ShedHoses.HasTemplate)
+                    FindCustomMapSites(custom);
+                LookAgain();
                 return;
             }
             // Only the sites this map has, and none of them once all are
@@ -742,22 +959,39 @@ namespace RealisticFiring.Shed
                 Looking.Reset();
                 return;
             }
-            var sitesBefore = ByRoundhouse.Count;
-            BuildMissing(missing);
-            lookAt = Time.unscaledTime + Looking.After(ByRoundhouse.Count > sitesBefore);
+            if (HoseJustFound())
+                return;
+            if (ShedHoses.HasTemplate)
+                FindMissing(missing);
+            LookAgain();
         }
 
-        private static void BuildMissing(List<string> missing)
+        // The search for the hose to copy, and that for the turntables, are
+        // through the whole scene: one a frame.
+        private static bool HoseJustFound()
         {
-            if (ShedHoses.Template() == null)
-                return;
+            if (ShedHoses.HasTemplate || ShedHoses.Template() == null)
+                return false;
+            lookAt = 0f;
+            return true;
+        }
+
+        // The next look, once what this one found is built, from the next frame.
+        private static void LookAgain()
+        {
+            var wait = Looking.After(Building.Count > 0);
+            lookAt = Building.Count > 0 ? 0f : Time.unscaledTime + wait;
+        }
+
+        private static void FindMissing(List<string> missing)
+        {
             var roundhousesMissing = Roundhouses.Any(r => missing.Contains(r.Turntable));
             var found = roundhousesMissing
                 ? Found(Object.FindObjectsOfType<TurntableController>())
                 : new List<(Roundhouse Roundhouse, TurntableController Controller)>();
             foreach (var (roundhouse, controller) in found)
             {
-                if (ByRoundhouse.ContainsKey(roundhouse.Turntable))
+                if (Known(roundhouse.Turntable))
                     continue;
                 var stalls = controller.turntable.trackEnds
                     .Where(e => e != null && e.track != null)
@@ -767,41 +1001,52 @@ namespace RealisticFiring.Shed
                     .ToList();
                 if (stalls.Count == 0)
                     continue;
-                var built = ByRoundhouse[roundhouse.Turntable] = new List<GameObject>();
-                var lines = new List<string>();
+                var deck = controller;
+                var site = new Site(roundhouse.Turntable, $"Shed stands at turntable '{roundhouse.Turntable}'", DeckCentre(controller));
+                var hotWater = Main.Session.HotWaterStands;
                 foreach (var stall in stalls)
                 {
                     foreach (var kind in HoseKind.All)
                     {
-                        var stand = BuildStand(kind, roundhouse.Turntable, stall, DeckCentre(controller), roundhouse, out var line);
-                        if (stand != null && kind == HoseKind.Water
-                            && (Main.Session.HotWaterStands || (stall.LogicTrack()?.ID?.FullID ?? stall.name) == roundhouse.RepairStall))
-                            line += MakeRepairStand(stand, stall.LogicTrack()?.ID?.FullID ?? stall.name);
-                        Keep(stand, kind, built);
-                        lines.Add(line);
+                        site.ToBuild.Enqueue(() =>
+                        {
+                            if (stall == null || deck == null)
+                                return "a stall gone before its stand was built";
+                            var stand = BuildStand(kind, roundhouse.Turntable, stall, DeckCentre(deck), roundhouse, out var line);
+                            Keep(stand, kind, site.Stands);
+                            if (stand != null && kind == HoseKind.Water
+                                && (hotWater || (stall.LogicTrack()?.ID?.FullID ?? stall.name) == roundhouse.RepairStall))
+                                line += MakeRepairStand(stand, stall.LogicTrack()?.ID?.FullID ?? stall.name);
+                            return line;
+                        });
                     }
                 }
-                Main.Mod.Logger.Log($"Shed stands at turntable '{roundhouse.Turntable}': {string.Join("; ", lines)}");
+                Begin(site);
             }
             foreach (var shop in Shops)
             {
-                if (ByRoundhouse.ContainsKey(shop.Key) || !missing.Contains(shop.Key))
+                if (Known(shop.Key) || !missing.Contains(shop.Key))
                     continue;
                 var track = TrackNamed(shop.Track);
-                if (track == null || !AlongTrack(track, shop.Along, out var rail, out var forward))
+                if (track == null || !AlongTrack(track, shop.Along, out var at, out _))
                     continue;
-                var built = ByRoundhouse[shop.Key] = new List<GameObject>();
-                var lines = new List<string>();
+                var site = new Site(shop.Key, $"Shed stands at a shop on '{shop.Track}'", at);
+                var hotWater = Main.Session.HotWaterStands;
                 foreach (var kind in HoseKind.All)
                 {
-                    var stand = BuildStandAt(kind, shop.Key, shop.Id, rail, forward, shop.Aside, shop.Turn, $"{shop.Along:F1} m along", out var line);
-                    // A shop has no repair stall: its water stand gives hot water only with every stand's on (#182).
-                    if (stand != null && kind == HoseKind.Water && Main.Session.HotWaterStands)
-                        line += MakeRepairStand(stand, shop.Id);
-                    Keep(stand, kind, built);
-                    lines.Add(line);
+                    site.ToBuild.Enqueue(() =>
+                    {
+                        if (track == null || !AlongTrack(track, shop.Along, out var rail, out var forward))
+                            return "its track gone before its stand was built";
+                        var stand = BuildStandAt(kind, shop.Key, shop.Id, rail, forward, shop.Aside, shop.Turn, $"{shop.Along:F1} m along", out var line);
+                        Keep(stand, kind, site.Stands);
+                        // A shop has no repair stall: its water stand gives hot water only with every stand's on (#182).
+                        if (stand != null && kind == HoseKind.Water && hotWater)
+                            line += MakeRepairStand(stand, shop.Id);
+                        return line;
+                    });
                 }
-                Main.Mod.Logger.Log($"Shed stands at a shop on '{shop.Track}': {string.Join("; ", lines)}");
+                Begin(site);
             }
         }
 
@@ -947,13 +1192,13 @@ namespace RealisticFiring.Shed
             return BuildStandAt(kind, site, id, rail, outward, roundhouse.Aside, roundhouse.Turn, $"{roundhouse.Along:F1} m out", out line);
         }
 
-        private static void BuildCustomMapStands(CustomMapShedManifest custom)
+        private static void FindCustomMapSites(CustomMapShedManifest custom)
         {
             var controllers = Object.FindObjectsOfType<TurntableController>();
             foreach (var rh in custom.Roundhouses)
             {
                 var siteKey = rh.Id;
-                if (ByRoundhouse.ContainsKey(siteKey))
+                if (Known(siteKey))
                     continue;
                 var resolved = new List<(CustomStallSpec Spec, RailTrack Track)>();
                 foreach (var stall in rh.Stalls)
@@ -965,20 +1210,15 @@ namespace RealisticFiring.Shed
                 if (resolved.Count < rh.Stalls.Count || resolved.Count == 0)
                     continue;
                 var controller = CustomMapSheds.ResolveTurntable(rh, controllers);
-                var deckCentre = controller != null ? (Vector3?)DeckCentre(controller) : null;
-                var built = ByRoundhouse[siteKey] = new List<GameObject>();
-                var lines = new List<string>();
+                var site = new Site(siteKey, $"Custom map shed stands at roundhouse '{rh.Id}'",
+                    controller != null ? DeckCentre(controller) : resolved[0].Track.curve.GetPointAt(0f));
+                var hotWater = Main.Session.HotWaterStands;
                 foreach (var (stall, track) in resolved)
                 {
                     var standId = track.LogicTrack()?.ID?.FullID ?? stall.LogicTrackId ?? stall.Track;
-                    var curve = track.curve;
-                    var fromStart = deckCentre.HasValue
-                        ? Vector3.Distance(curve.GetPointAt(0f), deckCentre.Value) < Vector3.Distance(curve.GetPointAt(1f), deckCentre.Value)
+                    var fromStart = controller != null
+                        ? Vector3.Distance(track.curve.GetPointAt(0f), DeckCentre(controller)) < Vector3.Distance(track.curve.GetPointAt(1f), DeckCentre(controller))
                         : !string.Equals(stall.DeckEnd, "end", StringComparison.OrdinalIgnoreCase);
-                    var share = Mathf.Clamp01(stall.Steam.Along / Mathf.Max(1f, curve.length));
-                    var t = fromStart ? share : 1f - share;
-                    var rail = curve.GetPointAt(t);
-                    var outward = curve.GetPointAt(Mathf.Clamp01(fromStart ? t + 0.02f : t - 0.02f)) - rail;
                     var waterPlace = stall.Water != null
                         ? (WaterPlace?)new WaterPlace(stall.Water.Along, stall.Water.Aside, stall.Water.Turn)
                         : null;
@@ -988,42 +1228,57 @@ namespace RealisticFiring.Shed
                         || string.Equals(standId, rh.RepairStall, StringComparison.OrdinalIgnoreCase));
                     foreach (var kind in HoseKind.All)
                     {
-                        var stand = BuildStandAt(kind, siteKey, standId, rail, outward, stall.Steam.Aside, stall.Steam.Turn,
-                            $"{stall.Steam.Along:F1} m out", out var line, waterPlace);
-                        if (stand != null && kind == HoseKind.Water && (isRepair || Main.Session.HotWaterStands))
-                            line += MakeRepairStand(stand, standId);
-                        Keep(stand, kind, built);
-                        lines.Add(line);
+                        site.ToBuild.Enqueue(() =>
+                        {
+                            if (track == null || track.curve == null)
+                                return "a stall gone before its stand was built";
+                            var curve = track.curve;
+                            var share = Mathf.Clamp01(stall.Steam.Along / Mathf.Max(1f, curve.length));
+                            var t = fromStart ? share : 1f - share;
+                            var rail = curve.GetPointAt(t);
+                            var outward = curve.GetPointAt(Mathf.Clamp01(fromStart ? t + 0.02f : t - 0.02f)) - rail;
+                            var stand = BuildStandAt(kind, siteKey, standId, rail, outward, stall.Steam.Aside, stall.Steam.Turn,
+                                $"{stall.Steam.Along:F1} m out", out var line, waterPlace);
+                            Keep(stand, kind, site.Stands);
+                            if (stand != null && kind == HoseKind.Water && (isRepair || hotWater))
+                                line += MakeRepairStand(stand, standId);
+                            return line;
+                        });
                     }
                 }
-                Main.Mod?.Logger.Log($"Custom map shed stands at roundhouse '{rh.Id}': {string.Join("; ", lines)}");
+                Begin(site);
             }
 
             foreach (var shop in custom.Shops)
             {
                 var siteKey = "shop " + shop.Id;
-                if (ByRoundhouse.ContainsKey(siteKey))
+                if (Known(siteKey))
                     continue;
                 var track = CustomMapSheds.ResolveTrack(shop.LogicTrackId, shop.TrackObject, shop.Track, shop.TrackStart);
-                if (track == null || !AlongTrack(track, shop.Steam.Along, out var rail, out var forward))
+                if (track == null || !AlongTrack(track, shop.Steam.Along, out var at, out _))
                     continue;
                 var standId = FormattableString.Invariant($"{shop.Id} at {shop.Steam.Along:F1}");
                 var waterPlace = shop.Water != null
                     ? (WaterPlace?)new WaterPlace(shop.Water.Along, shop.Water.Aside, shop.Water.Turn)
                     : null;
                 var isRepair = shop.Repair ?? !custom.HasRoundhouseInArea(shop.Area);
-                var built = ByRoundhouse[siteKey] = new List<GameObject>();
-                var lines = new List<string>();
+                var site = new Site(siteKey, $"Custom map shed stands at shop '{shop.Id}'", at);
+                var hotWater = Main.Session.HotWaterStands;
                 foreach (var kind in HoseKind.All)
                 {
-                    var stand = BuildStandAt(kind, siteKey, standId, rail, forward, shop.Steam.Aside, shop.Steam.Turn,
-                        $"{shop.Steam.Along:F1} m along", out var line, waterPlace);
-                    if (stand != null && kind == HoseKind.Water && (isRepair || Main.Session.HotWaterStands))
-                        line += MakeRepairStand(stand, standId);
-                    Keep(stand, kind, built);
-                    lines.Add(line);
+                    site.ToBuild.Enqueue(() =>
+                    {
+                        if (track == null || !AlongTrack(track, shop.Steam.Along, out var rail, out var forward))
+                            return "its track gone before its stand was built";
+                        var stand = BuildStandAt(kind, siteKey, standId, rail, forward, shop.Steam.Aside, shop.Steam.Turn,
+                            $"{shop.Steam.Along:F1} m along", out var line, waterPlace);
+                        Keep(stand, kind, site.Stands);
+                        if (stand != null && kind == HoseKind.Water && (isRepair || hotWater))
+                            line += MakeRepairStand(stand, standId);
+                        return line;
+                    });
                 }
-                Main.Mod?.Logger.Log($"Custom map shed stands at shop '{shop.Id}': {string.Join("; ", lines)}");
+                Begin(site);
             }
         }
 
@@ -1153,5 +1408,12 @@ namespace RealisticFiring.Shed
             control.gameObject.AddComponent<HoverName>().Text = name;
             return control;
         }
+    }
+
+    /// <summary>A service station's pit stop coming on: <see cref="ShedStands.PitStopSeen"/>.</summary>
+    [HarmonyPatch(typeof(PitStop), "OnEnable")]
+    internal static class PitStopSeenPatch
+    {
+        private static void Postfix(PitStop __instance) => ShedStands.PitStopSeen(__instance);
     }
 }

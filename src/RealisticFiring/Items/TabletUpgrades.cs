@@ -63,7 +63,7 @@ namespace RealisticFiring.Items
             var place = page.Guids.ToList().IndexOf(page.Guid);
             var car = engines[place];
             page.Fill(UpgradesScreen.RowsFor(car.carLivery.id, car), car);
-            page.Heading = $"{(car.carLivery.id == "LocoS060" ? "S060" : "S282")} {car.logicCar.ID} · {UpgradesScreen.Has(new OwnedLocomotive(page.Guid, car.logicCar.ID, car.carLivery.id), car)}"
+            page.Heading = $"{(Sim.LocomotiveProfiles.For(car)?.ShortName ?? "S282")} {car.logicCar.ID} · {UpgradesScreen.Has(new OwnedLocomotive(page.Guid, car.logicCar.ID, car.carLivery.id), car)}"
                 + (engines.Count > 1 ? $" · {place + 1} of {engines.Count}" : "");
             return page;
         }

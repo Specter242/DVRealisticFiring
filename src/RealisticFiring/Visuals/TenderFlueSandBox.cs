@@ -15,17 +15,18 @@ namespace RealisticFiring.Visuals
         private static readonly HashSet<string> Warned = new HashSet<string>();
         internal static readonly Quaternion PickupRotation = new Quaternion(0.70710678f, 0f, 0f, 0.70710678f);
 
-        internal static bool UsesTender(string livery) => livery == EngineId;
+        internal static bool UsesTender(string livery) => LocomotiveProfiles.For(livery)?.Cab.TenderFlueSandLivery != null;
         internal static bool CanScoop(bool coupledToSource, float lidValue) => coupledToSource && lidValue >= 0.5f && lidValue <= 1f;
 
         internal static void EnsureBuilt(TrainCar engine)
         {
-            if (engine == null || !UsesTender(engine.carLivery.id))
+            var tenderId = LocomotiveProfiles.For(engine)?.Cab.TenderFlueSandLivery;
+            if (tenderId == null)
                 return;
             var tender = engine.rearCoupler.CoupledCar();
-            if (!Matches(tender, engine))
+            if (!Matches(tender, engine, tenderId))
                 tender = engine.frontCoupler.CoupledCar();
-            if (!Matches(tender, engine) || tender.loadedExternalInteractables == null)
+            if (!Matches(tender, engine, tenderId) || tender.loadedExternalInteractables == null)
                 return;
             var anchor = tender.loadedExternalInteractables.transform.Find(AnchorPath);
             var existing = anchor != null ? anchor.Find(RootName) : null;
@@ -48,7 +49,7 @@ namespace RealisticFiring.Visuals
                 || !TryLayout(filter.sharedMesh.bounds, mesh.localPosition, mesh.localRotation, mesh.localScale,
                     out var center, out var size))
             {
-                if (Warned.Add(TenderId))
+                if (Warned.Add(tenderId))
                     Main.Mod?.Logger.Log($"{engine.ID}: the 2901 tender sandbox does not match the supported hatch; no flue-sand pickup added");
                 return;
             }
@@ -57,8 +58,8 @@ namespace RealisticFiring.Visuals
                 Main.Mod?.Logger.Log($"{engine.ID}: flue sand inside the tender's existing sandbox; open its lid to fill the sand scoop");
         }
 
-        private static bool Matches(TrainCar tender, TrainCar engine) => tender != null
-            && tender.carLivery.id == TenderId && tender.frontCoupler.CoupledCar() == engine;
+        private static bool Matches(TrainCar tender, TrainCar engine, string tenderId) => tender != null
+            && tender.carLivery.id == tenderId && tender.frontCoupler.CoupledCar() == engine;
 
         /// <summary>
         /// The mesh in the lid's authored closed frame, independent of its live

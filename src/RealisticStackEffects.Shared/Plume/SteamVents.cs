@@ -132,6 +132,8 @@ namespace RealisticStackEffects
             public Vector3 Position;
             public Vector3 Direction;
             public Vector3 Wander;
+            public IdleWisp Idle;
+            public float Continuous;
             public float Speed;
             public float Bore;
             public float Age;
@@ -187,6 +189,7 @@ namespace RealisticStackEffects
         private readonly float[] lineFromStep = new float[LinePoints];
         private readonly float[] lineStepSq = new float[LinePoints];
         private int pass;
+        private Vector3 idleWind;
         private readonly Dictionary<long, SteamCloud> clouds = new Dictionary<long, SteamCloud>();
         private PlumeAir cloudsAir;
         private TrainCar car;
@@ -240,10 +243,14 @@ namespace RealisticStackEffects
         {
             if (Drawn == null || dt <= 0f)
                 return;
+            RefreshCocks();
             var space = PlumeVolume.SpaceOf(Drawn);
             pass++;
+            var idleStrength = IdleWisp.Strength(look.IdleWisps, carVelocity.magnitude);
+            idleWind = Vector3.ClampMagnitude(weather, 3f) * Mathf.Clamp01(look.LocalGusts);
             // Fewer from every source as the engine's parcels near their budget.
-            var load = count / (Budget * Mathf.Clamp(share, 0.25f, 1f));
+            var quality = Mathf.Clamp(share, 0.25f, 1f);
+            var load = count / (Budget * quality);
             var throttle = Mathf.Lerp(1f, 0.25f, Mathf.InverseLerp(0.6f, 1f, load));
             var mixing = Mathf.Max(0f, look.VentMixing);
             foreach (var source in sources)
@@ -258,6 +265,11 @@ namespace RealisticStackEffects
                     continue;
                 }
                 var early = Mathf.Clamp(Mathf.RoundToInt(Mathf.Log(Mathf.Max(1f, source.Spec.Speed / SlowJet), 2f)), 0, EarlyThinning.Length);
+                // The dynamo crosses the first handspan between samples.
+                // Split its flow at the nozzle and merge it back at 0.35 s
+                // using the same budget and thinning as the faster jets.
+                if (source.Kind == VentKind.Dynamo && idleStrength > 0.5f)
+                    early = 1;
                 var cloud = CloudFor(air, source.Spec.Wetness);
                 // Steam that makes no white at all in this air is not drawn.
                 if (!(cloud.Thickness > 0f))
@@ -265,7 +277,17 @@ namespace RealisticStackEffects
                     source.Due = 0f;
                     continue;
                 }
-                var rate = source.Spec.Rate * Mathf.Lerp(0.5f, 1f, Mathf.Clamp01(strength)) * Mathf.Clamp(share, 0.25f, 1f) * (1 << early) * throttle;
+                var rate = source.Spec.Rate * Mathf.Lerp(0.5f, 1f, Mathf.Clamp01(strength)) * quality * (1 << early) * throttle;
+                // Slow continuous leaks need closely spaced samples at cab
+                // distance. Split the same flow between them. Leave the burst
+                // rate of the actual relief, whistle and pump strokes alone.
+                var detail = 0f;
+                if ((source.Kind == VentKind.FittingWeep || source.Kind == VentKind.Weep) && eye.HasValue)
+                {
+                    var distance = (eye.Value - source.Anchor.position).magnitude;
+                    detail = (1f - Mathf.InverseLerp(10f, 30f, distance)) * Mathf.Clamp01(look.WeepDetail);
+                    rate = Mathf.Lerp(rate, 24f * Mathf.Sqrt(quality) * throttle, detail);
+                }
                 var mass = source.Spec.Flow * strength / rate;
                 // Less steam through the same opening at the same speed: a
                 // narrower jet.
@@ -275,12 +297,18 @@ namespace RealisticStackEffects
                 source.Due -= emitted;
                 if (emitted == 0)
                     continue;
+                var continuous = idleStrength * (source.Kind == VentKind.Dynamo ? 1f : detail);
                 // From a nozzle in a tunnel, none of the weather's wind.
                 var anchor = source.Anchor.position;
                 var shelter = roof != null && roof.InBore(space != null ? space.InverseTransformPoint(anchor) : anchor) ? 1f : 0f;
                 var past = wind - weather * shelter - carVelocity;
                 for (var i = 0; i < emitted && count < MostParcels; i++)
-                    Emit(source, mass, bore, cloud, past, shelter, carVelocity, dt * (i + UnityEngine.Random.value) / emitted, dt, space, strength, early);
+                {
+                    // Preserve the spacing across frame boundaries even when
+                    // only one sample is due every few frames.
+                    var lead = detail > 0f || continuous > 0f ? (source.Due + i) / rate : dt * (i + UnityEngine.Random.value) / emitted;
+                    Emit(source, mass, bore, cloud, past, shelter, carVelocity, lead, dt, space, strength, early, detail, continuous);
+                }
             }
 
             roofed = 0;
@@ -419,7 +447,7 @@ namespace RealisticStackEffects
                     var puff = Mathf.Min(puffs - 1, Mathf.Floor(parcel.PuffRand * puffs)) + parcel.PuffMirror;
                     var roll = parcel.RollFrom + PlumeAloft.Rolled(age, ventRollRate, rollSlows) * parcel.RollPace;
                     var alpha = particle.startColor.a * (1f / 255f);
-                    var thick = Mathf.Max(alpha, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(PuffUntil, WispBy, age)));
+                    var thick = PuffWeight(alpha, age, parcel.Continuous);
                     tileExtra.Add(new Vector4(thick, ventEdge, roll, puff));
                 }
                 Upload(0, 0);
@@ -453,7 +481,7 @@ namespace RealisticStackEffects
                 var puff = Mathf.Min(puffs - 1, Mathf.Floor(parcel.PuffRand * puffs)) + parcel.PuffMirror;
                 var roll = parcel.RollFrom + PlumeAloft.Rolled(age, ventRollRate, rollSlows) * parcel.RollPace;
                 var alpha = particle.startColor.a * (1f / 255f);
-                var thick = Mathf.Max(alpha, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(PuffUntil, WispBy, age)));
+                var thick = PuffWeight(alpha, age, parcel.Continuous);
                 var e = new Vector4(thick, ventEdge, roll, puff);
                 shapes.Add(s);
                 extras.Add(e);
@@ -527,7 +555,7 @@ namespace RealisticStackEffects
         }
 
         private void Emit(Source source, float mass, float bore, SteamCloud cloud, Vector3 past, float shelter, Vector3 carVelocity, float lead, float dt,
-            Transform space, float strength, int early)
+            Transform space, float strength, int early, float detail, float continuous)
         {
             if (count >= parcels.Length)
             {
@@ -542,7 +570,8 @@ namespace RealisticStackEffects
             var local = scattered ? Vector3.Scale(UnityEngine.Random.insideUnitSphere * Mathf.Max(0.01f, shape.radius), shape.scale) : Vector3.zero;
             var from = anchor.TransformPoint((source.Stock.Length > 0 ? shape.position : Vector3.zero) + local);
             var axis = scattered && local.sqrMagnitude > 1e-6f ? anchor.TransformDirection(local.normalized) : anchor.forward;
-            var way = (axis + UnityEngine.Random.insideUnitSphere * source.Spec.Spread).normalized;
+            var scatter = 1f - 0.7f * detail;
+            var way = (axis + UnityEngine.Random.insideUnitSphere * (source.Spec.Spread * scatter)).normalized;
             // Through the air: its own speed and the engine's against the wind.
             var through = way * source.Spec.Speed - past;
             var speed = through.magnitude;
@@ -553,7 +582,9 @@ namespace RealisticStackEffects
             {
                 Position = space != null ? space.InverseTransformPoint(world) : world,
                 Direction = speed > 1e-3f ? through / speed : way,
-                Wander = UnityEngine.Random.onUnitSphere,
+                Wander = UnityEngine.Random.onUnitSphere * scatter,
+                Continuous = continuous,
+                Idle = continuous > 0f ? new IdleWisp(Time.time - lead) : default,
                 Speed = speed,
                 Bore = bore,
                 // It is moved this frame as every parcel is: by then it has
@@ -561,7 +592,10 @@ namespace RealisticStackEffects
                 Age = lead - dt,
                 Mass = mass,
                 Early = early,
-                Share = 1f - (1f - SlowestShare) * UnityEngine.Random.value * UnityEngine.Random.value,
+                // Keep successive samples of a steady jet in order near
+                // the nozzle. A pulsed jet still leaves a slow fringe.
+                Share = Mathf.Lerp(1f - (1f - SlowestShare) * UnityEngine.Random.value * UnityEngine.Random.value,
+                    0.75f, continuous * 0.85f),
                 // The clear core is the valve's own, however far it is open.
                 ClearCore = source.Spec.Clear * source.Spec.Bore,
                 Hard = 0.6f * Mathf.Clamp01(strength * Mathf.InverseLerp(10f, VentSpec.Sonic, source.Spec.Speed)),
@@ -577,6 +611,16 @@ namespace RealisticStackEffects
                 PuffMirror = Hash(seed ^ 0xb5297a4du) < 0.5f ? 0.5f : 0f,
             };
             parcels[count++] = parcel;
+        }
+
+        // A little leak may have dispersed before a full jet even starts
+        // to fray. Keep the root solid, then reveal its strands sooner.
+        private static float PuffWeight(float alpha, float age, float continuous)
+        {
+            var from = Mathf.Lerp(PuffUntil, 0.12f, continuous);
+            var to = Mathf.Lerp(WispBy, 0.7f, continuous);
+            var puff = Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(from, to, age));
+            return Mathf.Max(alpha * (1f - 0.8f * continuous), puff);
         }
 
         // A parcel a frame on, and as it is drawn; false once it is gone.
@@ -658,6 +702,15 @@ namespace RealisticStackEffects
             }
 
             var rise = VentSteam.Rise(VentSteam.Excess(air.Temperature, dilution, liquid), air.Temperature, size) * look.VentRise;
+            if (parcel.Continuous > 0f && !under && !inBore)
+            {
+                var roll = parcel.Continuous * (1f - parcel.Shelter) * Mathf.SmoothStep(0f, 1f, parcel.Age / 0.35f)
+                         * Mathf.SmoothStep(1f, 0f, Mathf.InverseLerp(0.65f, 1.6f, parcel.Age));
+                var drift = roll * parcel.Idle.Drift;
+                wind += idleWind * drift;
+                rise *= 1f - 0.65f * drift;
+                opacity *= 1f - 0.5f * roll * parcel.Idle.Stretch;
+            }
             var move = parcel.Direction * step + (wind + Vector3.up * rise + parcel.Wander * (0.5f * growth)) * dt;
             var world = (hasSpace ? toWorld.MultiplyPoint3x4(parcel.Position) : parcel.Position) + move;
             // Along the ground, not through it.

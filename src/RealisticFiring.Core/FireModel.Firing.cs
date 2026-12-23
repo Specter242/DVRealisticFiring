@@ -91,24 +91,40 @@ namespace RealisticFiring.Core
         /// Adds fresh coal aimed at one zone; some spills onto its neighbors.
         /// Returns the mass accepted, which the capacity may limit.
         /// </summary>
-        public float AddCoal(float mass, GrateZone target)
+        public float AddCoal(float mass, GrateZone target) => AddCoal(mass, target, halfRow: false);
+
+        internal float AddCoal(float mass, GrateZone target, bool halfRow)
         {
             var accepted = Accept(mass);
             if (accepted <= 0f)
                 return 0f;
             BeforeCoal();
 
-            // Each of the four sides takes a quarter of the spill; against a
-            // wall it stays in the aimed zone. That way a round that aims at
-            // every zone once covers the grate evenly.
-            var spillPerSide = accepted * tuning.ShovelSpill / 4f;
-            var neighbors = GrateLayout.Neighbors(target);
-            zones[(int)target].Fresh += accepted - spillPerSide * neighbors.Count;
-            for (var k = 0; k < neighbors.Count; k++)
-                zones[(int)neighbors[k]].Fresh += spillPerSide;
+            // A half row covers one side zone and half the middle zone. Split
+            // only what fits, so even a partial throw keeps that proportion.
+            if (halfRow)
+            {
+                var middle = accepted / 3f;
+                LandCoal(accepted - middle, target);
+                LandCoal(middle, GrateLayout.At(GrateLayout.Row(target), 1));
+            }
+            else
+                LandCoal(accepted, target);
             AfterCoal();
             Wet(accepted);
             return accepted;
+        }
+
+        private void LandCoal(float mass, GrateZone target)
+        {
+            // Each of the four sides takes a quarter of the spill; against a
+            // wall it stays in the aimed zone. That way a round that aims at
+            // every zone once covers the grate evenly.
+            var spillPerSide = mass * tuning.ShovelSpill / 4f;
+            var neighbors = GrateLayout.Neighbors(target);
+            zones[(int)target].Fresh += mass - spillPerSide * neighbors.Count;
+            for (var k = 0; k < neighbors.Count; k++)
+                zones[(int)neighbors[k]].Fresh += spillPerSide;
         }
 
         /// <summary>Adds fresh coal spread evenly. Returns the mass accepted.</summary>

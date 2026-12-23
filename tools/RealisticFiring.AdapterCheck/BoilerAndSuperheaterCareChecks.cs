@@ -51,10 +51,18 @@ namespace RealisticFiring.AdapterCheck
             settings.ApplyRelaxed();
             check(!settings.BoilerThermalShock && !settings.SuperheaterCare && settings.IsRelaxed && !settings.IsStandard,
                 "Relaxed preset turns off BoilerThermalShock and SuperheaterCare");
+            check(settings.LighterLightsCoal && !settings.IsRelaxedWithWood, "Relaxed lights the coal from the lighter");
+            settings.LighterLightsCoal = false;
+            check(!settings.IsRelaxed && settings.IsRelaxedWithWood && !settings.IsStandard, "Relaxed with the lighter off is told as such");
+            settings.LighterLightsCoal = true;
             settings.BoilerThermalShock = true;
             settings.ApplyStandard();
             check(!settings.BoilerThermalShock && settings.SuperheaterCare && settings.IsStandard && !settings.IsRelaxed,
                 "ApplyStandard turns SuperheaterCare back on and leaves BoilerThermalShock off");
+            check(!settings.LighterLightsCoal, "ApplyStandard puts the lighter back to its default, off");
+            settings.LighterLightsCoal = true;
+            check(!settings.IsStandard && !settings.IsRelaxed, "Standard with the lighter on is the player's own mix");
+            settings.LighterLightsCoal = false;
             settings.BoilerThermalShock = true;
             check(!settings.IsStandard && !settings.IsRelaxed, "BoilerThermalShock switched on by the player is neither preset");
             settings.BoilerThermalShock = false;
@@ -73,8 +81,11 @@ namespace RealisticFiring.AdapterCheck
             using (var reader = new StringReader(oldRelaxedXml))
                 relaxed = (Settings)serializer.Deserialize(reader);
             var migrated = relaxed.ApplyNewDefaults();
-            check(migrated && relaxed.DefaultsVersion >= 4 && !relaxed.BoilerThermalShock && !relaxed.SuperheaterCare && relaxed.IsRelaxed,
-                "old Relaxed Settings.xml migrates cleanly with BoilerThermalShock and SuperheaterCare kept off");
+            check(migrated && relaxed.DefaultsVersion >= 4 && !relaxed.BoilerThermalShock && !relaxed.SuperheaterCare && relaxed.IsRelaxedWithWood
+                  && !relaxed.LighterLightsCoal && !relaxed.ToldFiremanOffer,
+                "old Relaxed Settings.xml migrates cleanly with BoilerThermalShock, SuperheaterCare, and the lighter kept off");
+            var told = new Settings { DefaultsVersion = 4, ToldFirstSteps = true };
+            check(told.ApplyNewDefaults() && told.ToldFiremanOffer, "a player who had the old first notice is not offered the fireman again");
 
             // Once migrated, a Relaxed player turning a toggle on keeps their choice.
             relaxed.BoilerThermalShock = true;

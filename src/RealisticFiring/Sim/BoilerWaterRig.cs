@@ -270,6 +270,9 @@ namespace RealisticFiring.Sim
         /// <summary>The boiler readout used by the cab's calibrated gauge glass.</summary>
         public string WaterLevelPortId => boiler.waterLevelReadOut.id;
 
+        /// <summary>What the tender gives up, L, for a kg of water fed.</summary>
+        internal float TenderPerKg => InjectorRig.TenderPerKg(boiler);
+
         // The boiler's length over its diameter.
         private static readonly AccessTools.FieldRef<Boiler, float> AspectRatio =
             AccessTools.FieldRefAccess<Boiler, float>("aspectRatio");
@@ -547,6 +550,130 @@ namespace RealisticFiring.Sim
                 if (!Net.Follows(rig.Car))
                     rig.CoolEmpty(seconds);
         }
+
+        // The game's vessel, as a clock skip steps it.
+        private sealed class StandingVessel : IStandingBoiler
+        {
+            private readonly WaterPressureVessel vessel;
+            private readonly float volume;
+
+            public StandingVessel(WaterPressureVessel vessel, float volume)
+            {
+                this.vessel = vessel;
+                this.volume = Mathf.Max(1f, volume);
+            }
+
+            public float Pressure => vessel.pressure;
+            public float WaterTemperature => vessel.waterTemp;
+            public float Mass => vessel.mass;
+
+            public float Level =>
+                vessel.waterVolume / volume * (vessel.pressure <= AtmosphericPressure && vessel.waterTemp < BelowBoiling ? 1f - ColdWater.Shrink(vessel.waterTemp) : 1f);
+
+            public float LevelAt(float pressure) => vessel.mass * SteamTables.WaterSpecificVolume(pressure) / volume;
+
+            public void AddHeat(float joules) => vessel.AddEnergy(joules);
+            public void RemoveSteam(float mass) => vessel.RemoveSteam(mass);
+            public void RemoveWater(float mass) => vessel.RemoveWater(mass);
+            public void Settle() => vessel.Update();
+        }
+
+        // The valves hold a standing boiler at their lift, or this share of what would burst a damaged one.
+        private const float ShortOfBursting = 0.95f;
+
+        /// <summary>
+        /// Leaves the boiler standing over a clock skip (<see cref="StandingEngines"/>)
+        /// under <paramref name="run"/>, its fire's: adds the boiler's own figures to
+        /// <paramref name="left"/>, and settles what the ticks go on from after it.
+        /// False with no water, a burst boiler, or a melted plug, when nothing is done.
+        /// </summary>
+        internal bool StandThroughSkip(StandingConditions left, System.Func<IStandingBoiler, BoilerMetal, StandingConditions, StandingResult> run,
+            out StandingResult result)
+        {
+            result = default;
+            var vessel = Vessel(boiler);
+            if (!CanStandThroughSkip)
+                return false;
+            left.Ambient = AmbientWater;
+            left.ExteriorConductance = ExteriorConductance(boiler);
+            left.HeatLost = FoulingLoss + ThermalShockEfficiencyLoss;
+            left.TubeLeak = ThermalShockActive ? ThermalShock.LeakRate : (System.Func<float, float>)null;
+            left.SafetyValve = Mathf.Min(SafetyValve, ShortOfBursting * BurstPressure);
+            left.CrownSheet = CrownSheetLevel(boiler);
+            var grade = GradeNow(boiler);
+            var aspect = AspectRatio(boiler);
+            left.OverCrown = level => BoilerTilt.AtBackhead(level, grade, aspect);
+            var standing = new StandingVessel(vessel, TotalVolume(boiler));
+            var waterAsLeft = vessel.waterTemp;
+            var bared = left.OverCrown(standing.Level) <= left.CrownSheet;
+            result = run(standing, Steel, left);
+
+            // Covered as she was left, the crown sheet and the plug come to the water's
+            // temperature, and a night's shrinking bares nothing hot. Bared, the sheet had its fire die down
+            // at once and cools to the water at its own rate, the plug after it from
+            // its own temperature: a short skip is no way out of an overheated crown,
+            // nor does it melt a plug the sheet had not yet heated. One it does
+            // melt is melted here: the next tick would cool it from its melting point.
+            ref var crown = ref CrownSheetTemperature(boiler);
+            var smoothing = Mathf.Max(0.01f, CrownSheetSmoothTime(boiler));
+            if (Plug != null)
+            {
+                // It melts within seconds or not at all, over the water as it was left: a night's cooling must not save it.
+                var core = FusiblePlug.CoolingWith(Plug.CoreTemperature, crown, smoothing, waterAsLeft, bared, result.Seconds);
+                if (core < FusiblePlug.MeltingPoint)
+                    core = FusiblePlug.CoolingWith(Plug.CoreTemperature, crown, smoothing, vessel.waterTemp, bared, result.Seconds);
+                Plug.Restore(PlugsMelt && core >= FusiblePlug.MeltingPoint, core);
+                if (Plug.Melted)
+                {
+                    // The skip's own notice tells of it (StandingEngines), once the player is up.
+                    Log($"fusible plug melted over a time skip, crown sheet left at {crown:F0} C");
+                    Net.Broadcast(Car, FireEvent.PlugMelted);
+                }
+            }
+            crown = CooledToward(vessel.waterTemp, crown, result.Seconds, smoothing);
+            Swell.Reset();
+            ThermalShock.ResetTransient();
+            massAtTick = vessel.mass;
+            TrueLevel = left.OverCrown(standing.Level);
+            Alarm?.Step(TrueLevel, left.CrownSheet);
+            var on = Main.Settings.BoilerWaterImpurities;
+            ShowGlass(result.Seconds, vessel, on, TrueLevel + (on ? Water.GlassRise : 0f), boiling: false);
+            boiler.pressureReadOut.Value = vessel.pressure;
+            boiler.temperatureReadOut.Value = vessel.waterTemp;
+            boiler.waterMassReadOut.Value = vessel.mass;
+            boiler.normalizedCrownSheetTemperatureReadOut.Value = Mathf.InverseLerp(vessel.waterTemp, CrownSheetOverheat(boiler), crown);
+            return true;
+        }
+
+        /// <summary>
+        /// Nothing fed, blown down or blowing off, while a shed crew step the boiler in place of its ticks
+        /// (<see cref="WatchOrder"/>): what flowed as they took her over would otherwise be seen and heard until they leave.
+        /// </summary>
+        internal void Quiet()
+        {
+            boiler.safetyValveReadOut.Value = 0f;
+            boiler.blowdownFlowNormalizedReadOut.Value = 0f;
+            boiler.injectorFlowNormalizedReadOut.Value = 0f;
+            if (InjectorRig.TryGet(boiler, out var injectors))
+                injectors.Quiet();
+        }
+
+        /// <summary>What was at <paramref name="was"/> after <paramref name="seconds"/> against water at <paramref name="water"/>; never colder than it.</summary>
+        internal static float CooledToward(float water, float was, float seconds, float time) =>
+            water + Mathf.Max(0f, was - water) * Mathf.Exp(-Mathf.Max(0f, seconds) / time);
+
+        internal bool Burst => boiler.isBrokenReadOut.Value == 1f;
+        internal bool CanReachLift => SafetyValve <= ShortOfBursting * BurstPressure;
+
+        // The crew need enough to cover the sheet before lighting, even
+        // when all the cold water has shrunk, and a reserve for the hold.
+        internal float WatchFill => MassOver(CrownSheetLevelNormalized + LowWaterAlarm.Margin - TrueLevel);
+
+        internal void AddWatchWater(float kg) => Vessel(boiler).AddWater(kg, InjectorRig.TenderWaterTemperature);
+
+        /// <summary>Whether a clock skip may step this boiler: water in it, whole, and its plug sound.</summary>
+        internal bool CanStandThroughSkip =>
+            Vessel(boiler) is WaterPressureVessel vessel && vessel.mass > 0f && boiler.isBrokenReadOut.Value != 1f && !(Plug != null && Plug.Melted);
 
         // DV's damage-sensitivity difficulty modifier (1 on Standard, 0 with damage off).
         private float DamageSensitivity()
@@ -839,6 +966,8 @@ namespace RealisticFiring.Sim
         private void StepWaterLevel(float delta)
         {
             var vessel = Vessel(boiler);
+            Water.Quality = Main.Settings.BoilerWaterQuality;
+            Water.Pace = Main.Settings.BoilerWaterPace;
             StepFouling(delta, vessel);
             // Cold water stands lower than the game's boiler, which takes all
             // water below boiling at its volume at 100 °C, shows it.
@@ -868,8 +997,6 @@ namespace RealisticFiring.Sim
             }
             else
             {
-                Water.Quality = Main.Settings.BoilerWaterQuality;
-                Water.Pace = Main.Settings.BoilerWaterPace;
                 var maxFlow = engine != null ? engine.maxFlowReadOut.Value : 0f;
                 var raw = vessel.waterVolume / Mathf.Max(1f, TotalVolume(boiler)) - coldDrop;
                 Water.Step(delta, new BoilerWaterInputs
@@ -885,6 +1012,12 @@ namespace RealisticFiring.Sim
                 boiler.outletSteamQualityReadOut.Value *= 1f - Water.Carryover;
                 surface = TrueLevel + Water.GlassRise + Swell.Rise;
             }
+            ShowGlass(delta, vessel, on, surface, vessel != null && vessel.mass > 0f && !BelowBoilingNow);
+        }
+
+        // The glass's column to the water's surface, through cocks that may be choked.
+        private void ShowGlass(float delta, WaterPressureVessel vessel, bool on, float surface, bool boiling)
+        {
             hasMirroredImpurities = false;
             TrueSurfaceLevel = surface;
             HasTrueSurface = true;
@@ -904,7 +1037,7 @@ namespace RealisticFiring.Sim
                     Foam = on ? Water.Foam : 0f,
                     Work = maxFlow > 0f ? Mathf.Clamp01(boiler.steamConsumption.Value / maxFlow) : 0f,
                     Pressure = vessel != null ? vessel.pressure : 1f,
-                    Boiling = vessel != null && vessel.mass > 0f && !BelowBoilingNow,
+                    Boiling = boiling,
                     BottomCock = TryCocks.GlassCockOpening(bottom: true),
                     TopCock = TryCocks.GlassCockOpening(bottom: false),
                 });
@@ -927,21 +1060,18 @@ namespace RealisticFiring.Sim
                 return;
             var pressure = vessel.pressure;
             var latent = (SteamTables.SteamSpecificEnthalpy(pressure) - SteamTables.WaterSpecificEnthalpy(pressure)) * 1000f;
-            var soot = 0f;
-            var flow = 0f;
-            if (Car != null && FireboxRegistry.TryGet(Car, out var coal))
-            {
-                soot = coal.Model.SootDensity;
-                flow = coal.Model.CombustionRateNormalized;
-            }
             var inputs = new BoilerFoulingInputs
             {
-                Boiled = BelowBoilingNow || !(latent > 0f) ? 0f : Mathf.Max(0f, boiler.heat.Value) * delta / latent,
+                Boiled = !(vessel.mass > 0f) || BelowBoilingNow || !(latent > 0f) ? 0f : Mathf.Max(0f, boiler.heat.Value) * delta / latent,
                 FeedSolids = Main.Settings.BoilerWaterImpurities ? Water.ScalingConcentration : 0f,
                 HeatingSurface = HeatingSurface,
-                Soot = soot,
-                GasFlow = flow,
             };
+            if (Car != null && FireboxRegistry.TryGet(Car, out var coal))
+            {
+                inputs.BurningCoal = coal.Model.ConsumptionRate > 0f;
+                inputs.Soot = coal.Model.SootDensity;
+                inputs.GasFlow = coal.Model.CombustionRateNormalized;
+            }
             Fouling.Step(delta, inputs);
 #if !PUBLIC_RELEASE
             NoteFouling(delta, inputs);
@@ -950,7 +1080,7 @@ namespace RealisticFiring.Sim
 
 #if !PUBLIC_RELEASE
         private const float FoulingLogEvery = 900f;
-        private float foulingTime, foulingBoiled, foulingSoot, foulingFlow, foulingSolids;
+        private float foulingTime, foulingBoiled, foulingSoot, foulingFlow, foulingFeed, foulingSolids;
 
         private void NoteFouling(float delta, BoilerFoulingInputs inputs)
         {
@@ -960,20 +1090,22 @@ namespace RealisticFiring.Sim
             foulingBoiled += inputs.Boiled;
             foulingSoot += inputs.Soot * delta;
             foulingFlow += inputs.GasFlow * delta;
-            foulingSolids += inputs.FeedSolids * delta;
+            foulingFeed += Water.FeedConcentration * inputs.Boiled;
+            foulingSolids += inputs.FeedSolids * inputs.Boiled;
             if (foulingTime < FoulingLogEvery)
                 return;
             if (Main.Mod == null)
             {
-                foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingSolids = 0f;
+                foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingFeed = foulingSolids = 0f;
                 return;
             }
             var scaleMm = HeatingSurface > 0f ? Fouling.ScaleMass / (BoilerFouling.ScaleDensity * HeatingSurface) * 1000f : 0f;
             Main.Mod.Logger.Log($"{(Car != null ? Car.ID : "a boiler")}: tubes over {foulingTime / 60f:F0} min steaming: boiled {foulingBoiled:F0} kg at "
-                                + $"{foulingSolids / foulingTime:F0} ppm, fire's soot {foulingSoot / foulingTime:F2}, gas flow {foulingFlow / foulingTime:F2}; "
+                                + $"{foulingFeed / foulingBoiled:F0} ppm feed ({foulingSolids / foulingBoiled:F0} ppm effective for scale), "
+                                + $"fire's soot {foulingSoot / foulingTime:F2}, gas flow {foulingFlow / foulingTime:F2}; "
                                 + $"now soot {Fouling.SootLoss * 100f:F2}% of the heat, scale {Fouling.ScaleMass:F2} kg ({scaleMm:F4} mm) "
                                 + $"{BoilerFouling.ScaleLossOf(Fouling.ScaleMass, HeatingSurface) * 100f:F2}% of the heat");
-            foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingSolids = 0f;
+            foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingFeed = foulingSolids = 0f;
         }
 #endif
 
@@ -1030,11 +1162,12 @@ namespace RealisticFiring.Sim
             boiler.normalizedCrownSheetTemperatureReadOut.Value = Mathf.InverseLerp(waterTemp, CrownSheetOverheat(boiler), crown);
         }
 
+        // Not with the game's drivetrain failures off.
+        private bool PlugsMelt => GameParams(boiler)?.DrivetrainFailuresAllowed != false;
+
         private void StepPlug(float delta, WaterPressureVessel vessel, bool bared, ref float crown)
         {
-            var failures = GameParams(boiler);
-            if (!Plug.Melted && (failures == null || failures.DrivetrainFailuresAllowed)
-                && Plug.Step(delta, bared, crown, vessel.waterTemp))
+            if (!Plug.Melted && PlugsMelt && Plug.Step(delta, bared, crown, vessel.waterTemp))
             {
                 Log($"fusible plug melted at {vessel.pressure:F1} bar, crown sheet {crown:F0} C, water {TrueLevel:F2} " +
                     $"(crown sheet at {CrownSheetLevel(boiler):F2}, glass showing {GlassLevel:F2})");

@@ -52,6 +52,8 @@ namespace RealisticFiring.Items
 
         private void Start()
         {
+            if (VRManager.IsVREnabled())
+                return;
             grab = GetComponent<GrabHandlerItem>();
             scrolling = GetComponent<ItemScrolling>();
             if (scrolling != null)
@@ -74,14 +76,14 @@ namespace RealisticFiring.Items
             model.SetPropertyBlock(properties);
         }
 
-        public bool IsHoverCompatible(ItemUseTarget target) => ShovelTargets.TryGetFirebox(target, out _, out _);
+        public bool IsHoverCompatible(ItemUseTarget target) => !VRManager.IsVREnabled() && ShovelTargets.TryGetFirebox(target, out _, out _);
 
         public bool IsUseCompatible(ItemUseTarget target) =>
-            ShovelTargets.TryGetFirebox(target, out _, out var firebox) && DoorOpen(firebox);
+            !VRManager.IsVREnabled() && ShovelTargets.TryGetFirebox(target, out _, out var firebox) && DoorOpen(firebox);
 
         public bool HandleHover(ItemUseTarget target)
         {
-            if (!ShovelTargets.TryGetFirebox(target, out var car, out var firebox))
+            if (VRManager.IsVREnabled() || !ShovelTargets.TryGetFirebox(target, out var car, out var firebox))
                 return false;
             var text = SingletonBehaviour<InteractionTextControllerNonVr>.Instance;
             if (!DoorOpen(firebox))
@@ -92,12 +94,12 @@ namespace RealisticFiring.Items
             }
             var grabber = grab != null ? grab.GetGrabber() : null;
             if (grabber != null && grabber.Cursor != null
-                && FireboxAim.TryAim(grabber.Cursor.GetRay(), target, car, firebox, out var across, out var depth, out var box))
+                && FireboxAim.TryAim(grabber.Cursor.GetRay(), target, car, firebox, DoorAimKind.Rake, out var aim))
             {
                 aimedFirebox = firebox;
-                aimedZone = DoorAim.ZoneFor(across, depth);
-                aimTime = Time.time;
-                firebox.NoteAim(new DoorAimSample(aimedZone, across, depth, DoorAimKind.Rake, Time.time, FiringFrame.Of(car), box));
+                aimedZone = aim.Zone;
+                aimTime = aim.Time;
+                firebox.NoteAim(aim);
             }
             if (text != null && AimIsLive(firebox))
                 text.DisplayText($"Fire iron at {GrateLayout.Describe(aimedZone)}: click to slice; wheel to push forward or pull back (Shift: sideways)");
@@ -106,7 +108,7 @@ namespace RealisticFiring.Items
 
         public bool HandleUse(ItemUseTarget target)
         {
-            if (!ShovelTargets.TryGetFirebox(target, out _, out var firebox) || !DoorOpen(firebox))
+            if (VRManager.IsVREnabled() || !ShovelTargets.TryGetFirebox(target, out _, out var firebox) || !DoorOpen(firebox))
                 return false;
             var zone = AimIsLive(firebox) ? aimedZone : GrateZone.Center;
             firebox.Slice(zone);
@@ -146,7 +148,7 @@ namespace RealisticFiring.Items
             firebox.DoorOpening >= ShovelNonPhysicalCoal.REQUIRED_DOOR_OPENED_PERCENTAGE_NON_VR;
 
         // In the fire the working end heats toward the fire's own glow.
-        private void Heat(RealisticFirebox firebox)
+        internal void Heat(RealisticFirebox firebox)
         {
             var fire = Mathf.Clamp01((firebox.Model.Temperature - 450f) / 750f);
             heat = Mathf.Max(heat, Mathf.Min(fire, heat + 0.35f * fire));
@@ -154,8 +156,10 @@ namespace RealisticFiring.Items
 
         public string GetNameParam() => FireIron.DisplayName;
 
-        public string GetCustomDescription() =>
-            "A fireman's slice bar. Through the open firebox door, point it at part of the fire: " +
+        public string GetCustomDescription() => VRManager.IsVREnabled()
+            ? "Insert the blade through the open fire door. Hold the trigger and lift to slice, push or pull to move the fire, " +
+              "or sweep sideways. Pull from the back row to hook out loose clinker. Release before the next stroke."
+            : "A fireman's slice bar. Through the open firebox door, point it at part of the fire: " +
             "click to run it under the fire there and break clinker loose for the grate or the drop grate to take; " +
             "mouse wheel forward to push the fire toward the front, back to pull it toward the door " +
             "(from the back row, loose clinker comes out through the door); hold Shift to push it sideways. " +

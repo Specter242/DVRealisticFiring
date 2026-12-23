@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using DV.ModularAudioCar;
 using DV.Wheels;
 using LocoSim.Implementations;
@@ -27,7 +28,9 @@ namespace RealisticChuffs
         private TrainCar car;
         private ReciprocatingSteamEngine engine;
         private AudioSource source;
-        private ExhaustVoice voice;
+        private volatile ExhaustVoice voice;
+        private FieldInfo turbine;
+        private int voiceCylinders;
         private WheelslipController wheelslip;
         // Metres the engine goes a crank turn, learned while its wheels grip: its ground speed in turns a second, which a
         // slip's spin doesn't raise. 0 until learned.
@@ -35,6 +38,9 @@ namespace RealisticChuffs
         private float mergeCab = 1f, mergeLineside = 1f;
         private float reach;
         private bool awake;
+        private VoiceGate gate;
+        // From the listener to the stack, m squared.
+        private float away;
         private bool told;
         private float onSince = -1f;
         // The loudest block over the working stretch Tell watches: one block between slow beats is silent.
@@ -61,28 +67,38 @@ namespace RealisticChuffs
                 var source = host.AddComponent<AudioSource>();
                 synth = host.AddComponent<ChuffSynth>();
                 synth.source = source;
-                var stacks = StackCount(car);
-                var spec = engine != null
-                    ? Spec(car.carLivery.id, engine.numCylinders, engine.cylinderBore, engine.pistonStroke, stacks)
-                    : Spec(car.carLivery.id, 2, 0f, 0f, stacks);
-                synth.voice = new ExhaustVoice(spec, new ExhaustTuning(), AudioSettings.outputSampleRate, Seed(car));
-                ChuffHost.Mod?.Logger.Log($"{car.ID}: chuff synth from its own figures: {Describe(spec)}");
+                synth.FitVoice(car, engine);
                 All.Add(synth);
             }
             space.Carry(synth.source, config);
             synth.source.clip = Steady();
             synth.source.loop = true;
-            // Playing all the time, it must never be the voice the audio engine drops when many sounds play at once.
-            synth.source.priority = 0;
             synth.car = car;
             synth.engine = engine;
+            synth.turbine = TurbineField(engine);
             synth.wheelslip = car.GetComponentInChildren<WheelslipController>(true);
             synth.metresPerTurn = 0f;
             synth.reach = config.maxDistance;
             synth.crankClock.Reset();
             synth.awake = true;
-            synth.source.Play();
             return synth;
+        }
+
+        // Rearranged S282 keeps its main engine and turning crank through the S2 conversion.
+        // The turbine stops the native beats, but our voice runs directly from crank speed.
+        // Cache the field at attachment and read its current drive on the main thread.
+        internal static FieldInfo TurbineField(ReciprocatingSteamEngine engine) =>
+            engine?.GetType().FullName == "RearrangedS282.CompoundMainEngine"
+                ? engine.GetType().GetField("Turbine", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)
+                : null;
+
+        private void FitVoice(TrainCar owner, ReciprocatingSteamEngine motor)
+        {
+            var spec = Spec(owner.carLivery.id, motor?.numCylinders ?? 2, motor?.cylinderBore ?? 0f,
+                motor?.pistonStroke ?? 0f, StackCount(owner));
+            voice = new ExhaustVoice(spec, new ExhaustTuning(), AudioSettings.outputSampleRate, Seed(owner));
+            voiceCylinders = motor?.numCylinders ?? 2;
+            ChuffHost.Mod?.Logger.Log($"{owner.ID}: chuff synth from its own figures: {Describe(spec)}");
         }
 
         /// <summary>The reader let go of its ports: silent until it is set up again.</summary>
@@ -98,6 +114,9 @@ namespace RealisticChuffs
         internal static ExhaustSpec Spec(string livery, int cylinders, float bore, float stroke, int stacks = 1)
         {
             var figures = ChuffHost.Current != null ? ChuffHost.Current.Figures(livery) : default;
+            // The two-cylinder Mikado prototype does not describe the maker's smaller three-cylinder fit.
+            if (livery == "LocoS282A" && cylinders == 3 && bore > 0f && stroke > 0f)
+                figures.PrototypeBore = figures.PrototypeStroke = 0f;
             return ExhaustSpecs.For(figures.Figures(cylinders, bore, stroke, stacks));
         }
 
@@ -158,11 +177,14 @@ namespace RealisticChuffs
                 failure = null;
                 awake = false;
             }
-            if (!awake || car == null || engine == null)
+            if (!awake || car == null || engine == null || turbine?.GetValue(engine) != null)
             {
-                voice.Open = 0f;
+                Gate(false, false);
                 return;
             }
+            // A three-cylinder conversion changes the same engine in place, including its beat count.
+            if (voiceCylinders != engine.numCylinders)
+                FitVoice(car, engine);
             var turns = TurnsFor(engine, ChuffHost.Follows(car));
             if (float.IsNaN(turns) || float.IsInfinity(turns))
                 turns = 0f;
@@ -170,6 +192,7 @@ namespace RealisticChuffs
             if (float.IsNaN(crank) || float.IsInfinity(crank))
                 crank = 0f;
             var host = ChuffHost.Current;
+            var blow = host != null ? host.Blow(engine) : 0f;
             voice.Post(new ExhaustDrive
             {
                 Crank = crank,
@@ -177,21 +200,48 @@ namespace RealisticChuffs
                 Cutoff = ChuffHost.Current != null ? ChuffHost.Current.Cutoff(engine) : StockCutoff(engine),
                 Chest = Chest(),
                 Leak = host != null ? host.Leak(engine) : 0f,
-                Blow = host != null ? host.Blow(engine) : 0f,
+                Blow = blow,
                 Time = crankClock.Stamp(crank, turns, AudioSettings.dspTime),
             });
             var listener = PlayerManager.ActiveCamera != null ? PlayerManager.ActiveCamera.transform : null;
-            var near = listener == null || (listener.position - transform.position).sqrMagnitude < reach * reach;
-            voice.Open = near && Heard && ChuffHost.On ? 1f : 0f;
+            away = listener != null ? (listener.position - transform.position).sqrMagnitude : 0f;
             voice.InCab = (ForceInCab ?? PlayerManager.Car == car) ? 1f : 0f;
             // The player's "Chuff volume, %", at once.
             var volume = ChuffHost.Volume;
             Merge();
             voice.LinesideGain = LinesideGain * volume * mergeLineside;
             voice.CabGain = CabGain * volume * mergeCab;
-            if (voice.Open > 0f && source.enabled && source.gameObject.activeInHierarchy && !source.isPlaying)
-                source.Play();
+            Gate((listener == null || away < reach * reach) && Heard && ChuffHost.On, VoiceGate.Sounds(turns, blow));
             Tell(turns);
+        }
+
+        private void Gate(bool reached, bool sounds)
+        {
+            gate.Step(reached, sounds, Time.time);
+            voice.Open = gate.Open ? 1f : 0f;
+            if (!gate.Plays)
+            {
+                if (source.isPlaying)
+                    source.Stop();
+                return;
+            }
+            var priority = PlayerManager.Car == car || Nearer() < VoiceGate.Kept ? 0 : 128;
+            if (source.priority != priority)
+                source.priority = priority;
+            if (gate.Open && !source.isPlaying && source.isActiveAndEnabled)
+                source.Play();
+        }
+
+        // The playing engines nearer the listener. The nearest must never be the voices the audio engine drops when many
+        // sounds play at once; the rest take their chance with the game's own, or a yard full of engines at work would
+        // leave it no channel for anything else.
+        private int Nearer()
+        {
+            var nearer = 0;
+            foreach (var other in All)
+                if (other != this && other.gate.Plays && other.away < away)
+                    nearer++;
+            return nearer;
         }
 
         /// <summary>The engine's cut-off in its reverser's notch, as the game takes it.</summary>

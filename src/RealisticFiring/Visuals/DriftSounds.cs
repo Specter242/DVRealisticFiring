@@ -94,15 +94,14 @@ namespace RealisticFiring.Visuals
         {
             this.car = car;
             this.engine = engine;
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            lift = clips.FirstOrDefault(c => c.name == LiftClip);
-            seat = clips.FirstOrDefault(c => c.name == SeatClip);
-            byPassClip = clips.FirstOrDefault(c => c.name == ByPassClip);
+            lift = GameClips.Named(LiftClip);
+            seat = GameClips.Named(SeatClip);
+            byPassClip = GameClips.Named(ByPassClip);
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
             clacks = Source(null, mixer, loop: false);
-            breath = Source(clips.FirstOrDefault(c => c.name == BreathClip), mixer, loop: true);
+            breath = Source(GameClips.Named(BreathClip), mixer, loop: true);
         }
 
         private AudioSource Source(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer, bool loop)

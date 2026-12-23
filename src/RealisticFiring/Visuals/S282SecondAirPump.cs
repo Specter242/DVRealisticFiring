@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Newtonsoft.Json;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -21,7 +20,7 @@ namespace RealisticFiring.Visuals
         private static float nextCheck;
         private static int checkedVersion = -1;
 
-        private sealed class Model
+        internal sealed class Model
         {
             public int Version { get; set; }
             public S282OilTenderData.Piece[] Meshes { get; set; }
@@ -87,27 +86,33 @@ namespace RealisticFiring.Visuals
                 Main.Mod.Logger.Log($"{car.ID}: {line}");
         }
 
+        /// <summary>Reads and checks the model file; from any thread.</summary>
+        internal static Model Read(string path)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException("no " + ModelFile + " beside the mod");
+            if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
+            var model = ModelFiles.Parse<Model>(path);
+            if (model == null || model.Version != 1 || model.Meshes == null || model.Meshes.Length == 0)
+                throw new InvalidDataException("Unknown second air pump model");
+            foreach (var p in model.Meshes)
+            {
+                var n = p?.Vertices?.Length ?? 0;
+                if (n == 0 || n > 20000 || p.Normals?.Length != n || p.Uv?.Length != n || p.Triangles == null
+                    || p.Triangles.Length == 0 || p.Triangles.Length % 3 != 0 || p.Triangles.Any(i => i < 0 || i >= n)
+                    || p.Lod < 0 || p.Lod > 3)
+                    throw new InvalidDataException("Invalid second air pump mesh");
+            }
+            return model;
+        }
+
         private static bool Load()
         {
             if (attempted)
                 return meshes != null;
             attempted = true;
-            var path = Path.Combine(Main.Mod.Path, ModelFile);
             try
             {
-                if (!File.Exists(path)) throw new FileNotFoundException("no " + ModelFile + " beside the mod");
-                if (new FileInfo(path).Length > 2 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
-                var model = JsonConvert.DeserializeObject<Model>(File.ReadAllText(path));
-                if (model == null || model.Version != 1 || model.Meshes == null || model.Meshes.Length == 0)
-                    throw new InvalidDataException("Unknown second air pump model");
-                foreach (var p in model.Meshes)
-                {
-                    var n = p?.Vertices?.Length ?? 0;
-                    if (n == 0 || n > 20000 || p.Normals?.Length != n || p.Uv?.Length != n || p.Triangles == null
-                        || p.Triangles.Length == 0 || p.Triangles.Length % 3 != 0 || p.Triangles.Any(i => i < 0 || i >= n)
-                        || p.Lod < 0 || p.Lod > 3)
-                        throw new InvalidDataException("Invalid second air pump mesh");
-                }
+                var model = ModelFiles.Take(ModelFile, Read);
                 meshes = new Mesh[4];
                 foreach (var p in model.Meshes)
                 {

@@ -227,9 +227,8 @@ namespace RealisticFiring.Visuals
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            waterSound = Sound(clips.FirstOrDefault(c => c.name == WaterClipName), mixer);
-            steamSound = Sound(clips.FirstOrDefault(c => c.name == SteamClipName), mixer);
+            waterSound = Sound(GameClips.Named(WaterClipName), mixer);
+            steamSound = Sound(GameClips.Named(SteamClipName), mixer);
         }
 
         private AudioSource Sound(AudioClip clip, UnityEngine.Audio.AudioMixerGroup mixer)

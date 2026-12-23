@@ -55,7 +55,7 @@ namespace RealisticFiring.Sim
                 {
                     Circuit = circuit,
                     Feed = new FiremanHand("injector", Control(circuit.Feed), LeverPace),
-                    // A fixed lifter's one notched lever is its steam valve and its feed (the JK3's).
+                    // A fixed lifter's one notched lever is its steam valve and its feed.
                     Steam = !circuit.FixedWater && Control(circuit.SteamValve) != null
                         ? new FiremanHand("injector steam", Control(circuit.SteamValve), ValvePace)
                         : null,

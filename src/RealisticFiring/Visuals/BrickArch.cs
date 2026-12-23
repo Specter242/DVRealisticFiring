@@ -129,12 +129,14 @@ namespace RealisticFiring.Visuals
         private Material material;
         private Mesh mesh;
         // The box, m (across, up, along), and which way along the box's own z
-        // the tube plate lies; the car, the box's middle across it, which
-        // way along it the tube plate lies from the door, and the door
-        // sheet's place along it.
+        // the tube plate lies; from the cab's frame (CabFrame, moved with a
+        // cab another mod has moved) to the arch's, kept from when it was
+        // framed, as the box and the arch in it move with the cab; the box's
+        // middle across the cab, which way along it the tube plate lies from
+        // the door, and the door sheet's place along it.
         private Vector3 boxSize;
         private float front = 1f;
-        private Transform car;
+        private Matrix4x4 fromCab = Matrix4x4.identity;
         private float middle;
         private float ahead = 1f;
         private float doorAlong;
@@ -160,8 +162,8 @@ namespace RealisticFiring.Visuals
         {
             var sin = Mathf.Sin(Angle);
             var cos = Mathf.Cos(Angle);
-            var inCar = new Vector3(middle + across, shape.FootUp + ArchRaise + slope * sin + off * cos, shape.FootAlong - ahead * (slope * cos - off * sin));
-            return holder.InverseTransformPoint(car.TransformPoint(inCar));
+            var inCab = new Vector3(middle + across, shape.FootUp + ArchRaise + slope * sin + off * cos, shape.FootAlong - ahead * (slope * cos - off * sin));
+            return fromCab.MultiplyPoint3x4(inCab);
         }
 
         // A point's place along the box, m from its end at the tube plate.
@@ -238,7 +240,10 @@ namespace RealisticFiring.Visuals
             arch.material.SetColor(ColorId, Color.white);
             arch.material.SetFloat(CutoffId, 0f);
             arch.material.SetFloat(ArchId, 1f);
-            arch.Frame(car.transform);
+            // (By the car's own frame, Rearranged S282's longer bodies, whose
+            // cab stands further back, left the arch at the stock cab's place,
+            // its tubes through the roof: Kacper310510, 2026-12-19; tracker #399.)
+            arch.Frame(CabFrame.Of(car));
             arch.Build();
             arch.volume = fire.GetComponent<FireboxVolume>();
             if (arch.volume != null)
@@ -252,7 +257,7 @@ namespace RealisticFiring.Visuals
         // The arch's own frame in the volume's box: metres, from the middle
         // of the grate's end at the tube plate; x across, y up from the
         // grate, z along the box.
-        private void Frame(Transform ofCar)
+        private void Frame(Transform cab)
         {
             var space = flames.SmokeSpace;
             var bounds = flames.SmokeBox;
@@ -265,9 +270,9 @@ namespace RealisticFiring.Visuals
             holder.localPosition = new Vector3(bounds.center.x, bounds.min.y, front > 0f ? bounds.max.z : bounds.min.z);
             holder.localRotation = Quaternion.identity;
             holder.localScale = new Vector3(1f / size.x, 1f / size.y, 1f / size.z);
-            car = ofCar;
-            var back = car.InverseTransformPoint(bed.BedPoint(0.5f, 0f, 0f));
-            ahead = Mathf.Sign(car.InverseTransformPoint(bed.BedPoint(0.5f, 1f, 0f)).z - back.z);
+            fromCab = holder.worldToLocalMatrix * cab.localToWorldMatrix;
+            var back = cab.InverseTransformPoint(bed.BedPoint(0.5f, 0f, 0f));
+            ahead = Mathf.Sign(cab.InverseTransformPoint(bed.BedPoint(0.5f, 1f, 0f)).z - back.z);
             middle = back.x;
             doorAlong = back.z;
             mesh = new Mesh { name = "RealisticFiring brick arch" };

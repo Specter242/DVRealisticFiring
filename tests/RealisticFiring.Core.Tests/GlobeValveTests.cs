@@ -70,7 +70,7 @@ namespace RealisticFiring.Core.Tests
         public void StokerMasterAndThrottleFollowTheirGlobeValveCurves()
         {
             var fire = new FireModel(new FireboxParameters());
-            var stoker = new Stoker(new StokerSpec(fire.Parameters, 1f), fire.Parameters);
+            var stoker = new Stoker(new StokerSpec(fire.Parameters, 1f) { MeanCoalBetweenJams = 0f }, fire.Parameters);
             var lowControls = new StokerControls
             {
                 Direction = StokerDirection.Forward,

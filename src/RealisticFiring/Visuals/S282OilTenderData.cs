@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
+using UnityEngine;
 
 namespace RealisticFiring.Visuals
 {
@@ -15,6 +17,8 @@ namespace RealisticFiring.Visuals
     {
         internal const string TankInterior = "LocoS060_Interior";
         internal const string Livery = "LocoS282B";
+        internal const string TenderFile = "S282OilTender.json";
+        internal const string BunkerFile = "S060OilBunker.json";
         internal static readonly string[] Materials = { "LocoS282B_Body", "LocoS282A_Interior", "LocoS282A_Gauges" };
 
         /// <summary>The firepan's firebrick: the mod's own (the brick arch's), in the cab only.</summary>
@@ -187,12 +191,12 @@ namespace RealisticFiring.Visuals
             public string Name { get; set; }
             public string Material { get; set; }
             public int Lod { get; set; }
-            public float[][] Vertices { get; set; }
-            public float[][] Normals { get; set; }
-            public float[][] Uv { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector3[] Vertices { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector3[] Normals { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector2[] Uv { get; set; }
             public int[] Triangles { get; set; }
             /// <summary>Vertex colours (rgba), or null: the firebrick's tone and warmth.</summary>
-            public float[][] Colors { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Color[] Colors { get; set; }
         }
 
         internal sealed class Box
@@ -201,6 +205,17 @@ namespace RealisticFiring.Visuals
             public float[] Center { get; set; }
             public float[] Size { get; set; }
             public float RotationX { get; set; }
+        }
+
+        /// <summary>Reads and checks a model file; from any thread.</summary>
+        internal static S282OilTenderData Read(string path, bool tankEngine)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException("no " + Path.GetFileName(path) + " beside the mod");
+            if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
+            var loaded = ModelFiles.Parse<S282OilTenderData>(path);
+            if (loaded == null) throw new InvalidDataException("Empty oil tender model");
+            loaded.Validate(tankEngine);
+            return loaded;
         }
 
         internal void Validate(bool tankEngine = false)
@@ -222,10 +237,6 @@ namespace RealisticFiring.Visuals
                     || p.Triangles == null || p.Triangles.Length == 0 || p.Triangles.Length % 3 != 0
                     || p.Triangles.Length > 60000 || p.Triangles.Any(i => i < 0 || i >= n))
                     throw new InvalidDataException("Invalid oil tender mesh arrays");
-                for (var i = 0; i < n; i++)
-                {
-                    Vector(p.Vertices[i], 3); Vector(p.Normals[i], 3); Vector(p.Uv[i], 2);
-                }
                 Colors(p, n);
                 vertices += n;
             }
@@ -241,10 +252,6 @@ namespace RealisticFiring.Visuals
                     || p.Triangles == null || p.Triangles.Length == 0 || p.Triangles.Length % 3 != 0
                     || p.Triangles.Length > 60000 || p.Triangles.Any(i => i < 0 || i >= n))
                     throw new InvalidDataException("Invalid oil burner cab mesh arrays");
-                for (var i = 0; i < n; i++)
-                {
-                    Vector(p.Vertices[i], 3); Vector(p.Normals[i], 3); Vector(p.Uv[i], 2);
-                }
                 Colors(p, n);
             }
             foreach (var g in (CabGauges ?? new Gauge[0]).Concat(TenderGauges ?? new Gauge[0]))
@@ -309,8 +316,6 @@ namespace RealisticFiring.Visuals
                 return;
             if (p.Colors.Length != n)
                 throw new InvalidDataException("Invalid oil tender mesh colours");
-            foreach (var c in p.Colors)
-                Vector(c, 4);
         }
 
         private static void Vector(float[] value, int count)

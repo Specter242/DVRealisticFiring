@@ -97,7 +97,7 @@ namespace RealisticFiring.Visuals
                 Table = "QjStokerCab.Seats",
                 Labels = new[] { "Across, m (interior frame, + right)", "Up, m", "Along, m (+ forward)", "Tilt, °", "Turn, °", "Twist, °" },
                 Spans = new[] { 1f, 1f, 1f, 90f, 90f, 90f },
-                Present = car => car.carLivery.id == QjStokerCab.Livery && InCab(car, StokerCab.RootName),
+                Present = car => LocomotiveProfiles.For(car)?.Cab.StokerModel?.UsesQjBank == true && InCab(car, StokerCab.RootName),
                 Read = (part, car, id) =>
                 {
                     var seat = QjStokerCab.SeatFor(id);
@@ -115,7 +115,7 @@ namespace RealisticFiring.Visuals
                 Table = "LocomotiveProfiles (Cab.QjStokerSeat)",
                 Labels = new[] { "Across, m (from instruments)", "Up, m", "Out, m (+ into the backhead)" },
                 Spans = new[] { 0.5f, 0.5f, 0.2f },
-                Present = car => car.carLivery.id == QjStokerCab.Livery && InCab(car, StokerCab.RootName),
+                Present = car => LocomotiveProfiles.For(car)?.Cab.StokerModel?.UsesQjBank == true && InCab(car, StokerCab.RootName),
                 Read = (part, car, id) =>
                 {
                     var at = QjStokerCab.StokerSeatFor(id);
@@ -203,7 +203,7 @@ namespace RealisticFiring.Visuals
             new Part
             {
                 Title = "Feed pump gauge on the cab wall (an oil burner's, from its handwheel)",
-                Table = "FeedPumpCab.LeverGaugeSeats",
+                Table = "LocomotiveProfiles (Cab.FeedPumpLeverGaugeSeat)",
                 Labels = new[] { "Along the wall, m (+ toward the front)", "Up, m", "Out from the wall, m (+ into the cab)" },
                 Spans = new[] { 0.6f, 0.6f, 0.2f },
                 Present = car => InCab(car, FeedPumpCab.LeverGaugeRoot),
@@ -216,7 +216,7 @@ namespace RealisticFiring.Visuals
                 Apply = (id, v) => FeedPumpCab.DevLeverGaugeSeats[id] = new Vector3(v[0], v[1], v[2]),
                 Clear = id => FeedPumpCab.DevLeverGaugeSeats.Remove(id),
                 Rebuild = car => FeedPumpCab.RebuildLeverGauges(),
-                Line = (id, v) => $"[\"{id}\"] = new Vector3({M(v[0])}, {M(v[1])}, {M(v[2])}),",
+                Line = (id, v) => $"FeedPumpLeverGaugeSeat = new Vector3({M(v[0])}, {M(v[1])}, {M(v[2])}),",
             },
             new Part
             {
@@ -226,6 +226,7 @@ namespace RealisticFiring.Visuals
                     "Tilt, ° (about across)", "Twist, ° (about its face)" },
                 Spans = new[] { 0.5f, 0.5f, 0.2f, 180f, 90f, 90f },
                 Present = car => InCab(car, InjectorSteamCab.RootName)
+                                 && LocomotiveProfiles.For(car.carLivery.id)?.Cab.InjectorSteamMount == null
                                  && InjectorRig.TryGet(car, out var rig) && rig.Circuits.Any(c => c.Added != null && !c.OwnLeverIsSteam),
                 Read = (part, car, id) =>
                 {
@@ -448,7 +449,8 @@ namespace RealisticFiring.Visuals
             if (previewFirehole && target != null && FireholeOpening.SeedForBench(target) && FireholeOpening.TryHole(livery, out var hole))
             {
                 var bounds = new Bounds(new Vector3(hole.Middle, hole.Foot + hole.Height / 2f, hole.Plane), new Vector3(hole.Width, hole.Height, 0f));
-                AimKeypad.Draw(new DoorAimSample(Core.GrateLayout.At(1, 1), 0.5f, 0.5f, Core.DoorAimKind.Shovel, Time.time, FiringFrame.Of(target), bounds));
+                var keypad = new KeypadLayout(LocomotiveProfiles.For(target), Main.Settings.Aim);
+                AimKeypad.Draw(keypad.Sample(0.5f, 0.5f, DoorAimKind.Shovel, Time.time, FiringFrame.Of(target), bounds));
             }
 
             var k = OverlayStyle.Scale;

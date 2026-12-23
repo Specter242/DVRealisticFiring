@@ -72,6 +72,7 @@ namespace RealisticFiring
         {
 #if !PUBLIC_RELEASE
             Diagnostics.SlowStep.Begin();
+            Patches.HudUnits.RefreshIfChanged();
 #endif
 #if !PUBLIC_RELEASE
             PerfMeter.Frame();
@@ -110,13 +111,13 @@ namespace RealisticFiring
             {
                 toldFailedPatches = true;
                 Notify($"Realistic Firing: {Main.FailedPatches.Count} of its patches failed to load (another mod or a game update?); " +
-                       "some of it may misbehave. Please send the Unity Mod Manager log with a bug report");
+                       "some of it may misbehave. For a bug report, press Copy bug report in this mod's settings, on the General page");
             }
             if (!toldAddOnProblem && Net.AddOnProblem != null && PlayerManager.PlayerTransform != null)
             {
                 toldAddOnProblem = true;
                 Notify($"Realistic Firing: {Net.AddOnProblem}; in a multiplayer session its fires will not match the other players'. " +
-                       "Reinstall the mod, or send the Unity Mod Manager log with a bug report");
+                       "Reinstall the mod, or press Copy bug report in its settings, on the General page, and report it");
             }
             // Each on its own (audit 2026-11-09): under one roof, a throw in
             // the shed stands' update skipped the oil burner's cab and its
@@ -130,7 +131,14 @@ namespace RealisticFiring
 #if !PUBLIC_RELEASE
             Diagnostics.SlowStep.Mark("the mod's keys");
 #endif
+            try { EngineerCalls.Update(); }
+            catch (System.Exception e) { Faults.Report("the engineer's calls", null, e); }
+#if !PUBLIC_RELEASE
+            Diagnostics.SlowStep.Mark("the engineer's calls");
+#endif
             useGUILayout = NeedsGuiLayout;
+            try { Sim.WatchOrder.Tick(); Sim.StandingEngines.Tell(); }
+            catch (System.Exception e) { Faults.Report("the notice after a time skip", null, e); }
             try { Visuals.CabPreload.Update(); }
             catch (System.Exception e) { Faults.Report("the nearby engines' cabs", null, e); }
 #if !PUBLIC_RELEASE
@@ -287,10 +295,7 @@ namespace RealisticFiring
             if (settings.RenewBoilerNow)
             {
                 settings.RenewBoilerNow = false;
-                Notify(Net.Follows(PlayerManager.Car) ? $"Only the {Net.Simulator} can renew the boiler"
-                    : BoilerWaterRig.TryGetTended(PlayerManager.Car, out var renewed) && renewed.Renew("renewed from the settings")
-                        ? "Boiler renewed with a new fusible plug: relight the fire"
-                        : "No boiler on this loco to renew");
+                Notify(EquipmentActions.Run(EquipmentActions.Renew));
             }
             if (!HudPolicy.Hidden && settings.ToggleOverlayKey.Down())
                 FireOverlay.Step(settings);
@@ -580,25 +585,54 @@ namespace RealisticFiring
         }
 
         private float noticeFor = NoticeTime;
-        // Long enough to read: it comes once.
-        private const float FirstStepsTime = 25f;
+        // Long enough to read: each comes once.
+        private const float FirstFireTime = 15f;
 
-        // Once, the first time the player tends one of the mod's fires:
-        // where its help is (audit 2026-11-09: a new player had the overlay
-        // off, the fireman off, and nothing on screen saying either existed).
+        // Once, on the player's first of the mod's engines: how to light it,
+        // in the overlay's own words for the settings and the water as they
+        // stand, or where the next step is shown if it burns. Then once, as
+        // that fire catches: the fireman (audit 2026-11-09: nothing on screen
+        // said he existed; one notice then held all of it for 25 s).
         private void FirstSteps()
         {
             var settings = Main.Settings;
-            if (settings.ToldFirstSteps || PlayerManager.Car == null || HudPolicy.Hidden)
+            if (settings.ToldFirstSteps && settings.ToldFiremanOffer || PlayerManager.Car == null || HudPolicy.Hidden)
                 return;
-            if (!FireboxRegistry.TryGetTended(PlayerManager.Car, out _) && !RealisticOilFirebox.TryGetTended(PlayerManager.Car, out _))
+            RealisticOilFirebox oil = null;
+            if (!FireboxRegistry.TryGetTended(PlayerManager.Car, out var coal) && !RealisticOilFirebox.TryGetTended(PlayerManager.Car, out oil))
                 return;
-            settings.ToldFirstSteps = true;
+            var lit = coal != null ? FiringAdvice.Caught(coal.Model) : oil.Model.FireOn;
+            if (settings.ToldFirstSteps && !lit)
+                return;
+            var vr = Visuals.CabControlSpotlight.IsVr();
+            var merged = CommsTabletLink.Merged;
+            var orders = FirstFire.Orders(KeyName(settings.FiremanKey), vr, merged);
+            if (settings.ToldFirstSteps)
+            {
+                // Working already, he needs no introduction.
+                if (!FiremanRig.TryGetTended(PlayerManager.Car, out var fireman) || fireman.Fireman.Mode == FiremanMode.Off)
+                    Notify(FirstFire.Caught(orders), FirstFireTime);
+                settings.ToldFiremanOffer = true;
+            }
+            else
+            {
+                string step = null;
+                if (!lit)
+                {
+                    BoilerWaterRig.TryGet(coal != null ? coal.Car : oil.Car, out var water);
+                    InjectorRig.TryGetTended(PlayerManager.Car, out var rig);
+                    step = (coal != null ? FireOverlay.CoalAdvice(coal, rig, water) : FireOverlay.OilAdvice(ReadOil(oil), water)).Text;
+                }
+                Notify(FirstFire.First(lit, step, FirstFire.Overlay(KeyName(settings.ToggleOverlayKey), vr, merged), orders), FirstFireTime);
+                settings.ToldFirstSteps = true;
+                settings.ToldFiremanOffer = lit;
+            }
             settings.Save(Main.Mod);
-            Notify($"Realistic Firing: {settings.ToggleOverlayKey.keyCode} shows the fire and your next step. {settings.FiremanKey.keyCode} gives the fireman his orders: " +
-                   $"he fires and feeds for you once the fire is lit. {settings.OpenSettingsKey.keyCode} opens the settings: Relaxed, on its first page, makes it easier, and Controls gives you the firing manual.",
-                FirstStepsTime);
         }
+
+        // A key as the notices name it, or null with none bound.
+        private static string KeyName(UnityModManagerNet.KeyBinding key) =>
+            key != null && key.keyCode != KeyCode.None ? key.keyCode.ToString() : null;
 
 #if !PUBLIC_RELEASE
         private void LateUpdate()

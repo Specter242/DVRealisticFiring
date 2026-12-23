@@ -58,6 +58,28 @@ namespace RealisticFiring.Core
             return true;
         }
 
+        /// <summary>
+        /// The core at <paramref name="core"/> after <paramref name="seconds"/> under a crown sheet that cools from
+        /// <paramref name="crown"/> to the water with the time constant <paramref name="crownTime"/>, its fire out: it
+        /// follows the sheet if <paramref name="bared"/>, else the water. One that reaches its melting point stays at
+        /// it: it has melted.
+        /// </summary>
+        public static float CoolingWith(float core, float crown, float crownTime, float water, bool bared, float seconds)
+        {
+            const float step = 0.25f;
+            // Both are at the water's temperature long before this.
+            var left = Math.Min(seconds, 20f * (Math.Max(0f, crownTime) + CoreTime));
+            for (; left > 0f; left -= step)
+            {
+                var dt = Math.Min(step, left);
+                core += ((bared ? Math.Max(crown, water) : water) - core) * (dt / CoreTime);
+                if (core >= MeltingPoint)
+                    return core;
+                crown += (water - crown) * Math.Min(1f, dt / Math.Max(0.01f, crownTime));
+            }
+            return core;
+        }
+
         /// <summary>What blows through the melted plug at <paramref name="pressure"/> (absolute bar), in kg/s.</summary>
         public float Vent(float pressure) => Melted ? VentPerBar * Math.Max(0f, pressure - 1f) : 0f;
 

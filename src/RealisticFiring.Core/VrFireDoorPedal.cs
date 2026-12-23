@@ -1,5 +1,20 @@
 namespace RealisticFiring.Core
 {
+    /// <summary>Pressed shovel hands in one frame. Grip order may change during a hold.</summary>
+    public struct VrShovelInput
+    {
+        public int TriggerHand { get; private set; }
+        public bool Sizing { get; private set; }
+
+        // Zero means no trigger. Favor the original controller over a new primary grip.
+        public void Include(int hand, bool pressed, bool modified, bool deflected, int owner)
+        {
+            Sizing |= modified || (pressed && deflected);
+            if (pressed && (TriggerHand == 0 || hand == owner))
+                TriggerHand = hand;
+        }
+    }
+
     /// <summary>One frame of the VR automatic fire door trigger pedal.</summary>
     public readonly struct VrFireDoorSignal
     {
@@ -37,6 +52,16 @@ namespace RealisticFiring.Core
         /// </summary>
         public const float HoldDelay = 0.12f;
 
+        public int Owner { get; private set; }
+
+        public VrFireDoorSignal Step(VrShovelInput input, bool pointingAtUi, float now)
+        {
+            if (Owner != 0 && input.TriggerHand != 0 && Owner != input.TriggerHand)
+                SuppressUntilRelease();
+            Owner = input.TriggerHand;
+            return Step(Owner != 0, input.Sizing, false, pointingAtUi, now);
+        }
+
         private float downSince = float.NaN;
         private bool active;
         private bool suppressed;
@@ -47,6 +72,7 @@ namespace RealisticFiring.Core
         /// <summary>Clears held and suppressed state, e.g. when ungrabbed.</summary>
         public void Reset()
         {
+            Owner = 0;
             downSince = float.NaN;
             active = false;
             suppressed = false;

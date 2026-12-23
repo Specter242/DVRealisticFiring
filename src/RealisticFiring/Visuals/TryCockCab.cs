@@ -306,9 +306,8 @@ namespace RealisticFiring.Visuals
             Drawn = (steam != null ? $"steam from the game's '{Path(steamSource.transform)}'" : "no steam (no stock steam to copy)") +
                     (spray != null ? ", spray from the cab's drip" : ", no spray");
             var mixer = interior.GetComponentsInChildren<AudioSource>(true).Select(a => a.outputAudioMixerGroup).FirstOrDefault(g => g != null);
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            hiss = Sound(clips.FirstOrDefault(c => c.name == HissClip), mixer);
-            spatter = Sound(clips.FirstOrDefault(c => c.name == SpatterClip), mixer);
+            hiss = Sound(GameClips.Named(HissClip), mixer);
+            spatter = Sound(GameClips.Named(SpatterClip), mixer);
         }
 
         // A copy of a particle system at the spout, emitting along it in the

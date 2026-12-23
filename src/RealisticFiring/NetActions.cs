@@ -20,6 +20,10 @@ namespace RealisticFiring
         private const float MostSand = 20f;
         private const float MostCoal = 60f;
 
+        // Shovelful carries the sender's keypad choice in Direction. A point
+        // throw (including older senders) leaves it at the default of -1.
+        internal const int HalfRow = 1;
+
         // The boiler each other player works the hand pump of here.
         private static readonly Dictionary<byte, InjectorRig> PumpingBy = new Dictionary<byte, InjectorRig>();
 
@@ -77,8 +81,13 @@ namespace RealisticFiring
                     if (RealisticOilFirebox.TryGet(car, out var lined))
                         tell(FireController.ToggleSteamLine(lined));
                     break;
+                case FireAction.SetValveStop:
+                    if (RealisticOilFirebox.TryGet(car, out var burner))
+                        tell(burner.SetValveStop(value, remote: true));
+                    break;
                 case FireAction.Shovelful:
-                    firebox?.DeliverShovelful(Mathf.Clamp(value, 0f, MostCoal), zone);
+                    firebox?.DeliverShovelful(Mathf.Clamp(value, 0f, MostCoal), zone,
+                        guestHalfRow: direction == HalfRow && LocomotiveProfiles.For(car)?.NarrowFirebox == true);
                     break;
                 // A guest's own piece of wood or rag, its Multiplayer sharing no items (0.1.16).
                 case FireAction.Wood when zone.HasValue:

@@ -74,6 +74,9 @@ namespace RealisticFiring.Sim
             return false;
         }
 
+        internal static bool HasBill(TrainCar car) =>
+            car != null && car.SimController != null && Debt(car.SimController)?.GetDebtData() != null;
+
         private static TrainCar Coupled(TrainCar car, bool rear)
         {
             var coupler = car == null ? null : rear ? car.rearCoupler : car.frontCoupler;

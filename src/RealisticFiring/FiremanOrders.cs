@@ -41,11 +41,18 @@ namespace RealisticFiring
 
         internal static bool CallActive(FiremanRig rig, FiremanCall call) => rig.Fireman.Call == call;
 
+        /// <summary>
+        /// Makes the engineer's call, or takes it back when it stands: to the
+        /// automatic fireman, whatever his orders, and to everybody else
+        /// aboard (<see cref="EngineerCalls"/>).
+        /// </summary>
         internal static void Call(FiremanRig rig, FiremanCall call)
         {
-            var next = CallActive(rig, call) ? FiremanCall.None : call;
+            var before = rig.Fireman.Call;
+            var next = before == call ? FiremanCall.None : call;
             Net.TrySend(rig.Car, FireAction.FiremanCall, value: (float)next);
             rig.Fireman.Call = next;
+            EngineerCalls.Made(rig, before, next);
         }
     }
 }

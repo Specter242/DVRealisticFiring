@@ -70,8 +70,11 @@ namespace RealisticFiring.Upgrades
         // AI Engineer (optional): its engineers' locos, read by name.
         private static readonly PropertyInfo AiSessions = Type.GetType("AIEngineer.Host, AIEngineer", false)?.GetProperty("Sessions", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
 
-        /// <summary>Whether the live conversion works in this game (its bindings found); otherwise the conversion comes at the next load.</summary>
-        internal static bool Works => !broken;
+        /// <summary>
+        /// Whether the live conversion works in this game (its bindings found, and an engine it lost could be kept);
+        /// otherwise the conversion comes at the next load.
+        /// </summary>
+        internal static bool Works => !broken && HeldEngines.CanKeep;
 
         /// <summary>Looks at the loaded stock steam engines once a second and rebuilds one that is due and safe.</summary>
         internal static void Tick()
@@ -79,6 +82,7 @@ namespace RealisticFiring.Upgrades
             if (broken || Main.Session == null || Time.unscaledTime < nextLook || !AStartGameData.carsAndJobsLoadingFinished || PlayerManager.PlayerTransform == null)
                 return;
             nextLook = Time.unscaledTime + LookInterval;
+            HeldEngines.Forget();
             // In another game's world its engines are the host's: none is due here, nor told of (#204).
             if (Net.InHostsWorld)
                 return;
@@ -115,9 +119,10 @@ namespace RealisticFiring.Upgrades
                 }
                 var noticed = Noticed(car);
                 TrainCar rebuilt = null;
+                var inGarage = false;
                 try
                 {
-                    rebuilt = Rebuild(car, toOil);
+                    rebuilt = Rebuild(car, toOil, out inGarage);
                 }
                 catch (TypeInitializationException e)
                 {
@@ -133,7 +138,9 @@ namespace RealisticFiring.Upgrades
                 {
                     Failed.Add(key);
                     if (noticed)
-                        FireController.Announce($"{id} couldn't come out of the shops here: it comes out {comesOut} when the game next loads.");
+                        FireController.Announce(inGarage
+                            ? $"{id} couldn't come out of the shops here: it goes back to its garage."
+                            : $"{id} couldn't come out of the shops here: save the game, and it comes out {comesOut} when you load it.");
                     return;
                 }
                 if (!converting)
@@ -198,6 +205,12 @@ namespace RealisticFiring.Upgrades
             if (Failed.Contains(Fittings.CarGuidOf(car) ?? car.ID ?? ""))
             {
                 why = "it couldn't be rebuilt where it stands";
+                return LiveConversionVerdict.NextLoad;
+            }
+            // Never deleted without somewhere to keep it (#434).
+            if (!HeldEngines.CanKeep)
+            {
+                why = "it couldn't be put into the save if rebuilding it failed";
                 return LiveConversionVerdict.NextLoad;
             }
             var facts = new LiveConversionFacts
@@ -302,11 +315,14 @@ namespace RealisticFiring.Upgrades
         /// <summary>
         /// Rebuilds <paramref name="car"/> as it now must be built, from its own
         /// save data, where it stands. Returns the rebuilt engine, or null if it
-        /// could not be spawned again (logged; a car the player owns is then left
-        /// for its garage to bring back, as the game does a deleted one).
+        /// could not be spawned again (logged): a car the player owns is then left
+        /// for its garage to bring back, as the game does a deleted one
+        /// (<paramref name="inGarage"/>), and any other goes into the next save
+        /// (<see cref="HeldEngines"/>).
         /// </summary>
-        private static TrainCar Rebuild(TrainCar car, bool toOil)
+        private static TrainCar Rebuild(TrainCar car, bool toOil, out bool inGarage)
         {
+            inGarage = false;
             // Never another game's engine, whatever asks (#204): it is deleted and spawned again only where its
             // world is this game's own.
             if (Net.InSession || Net.InHostsWorld)
@@ -338,6 +354,9 @@ namespace RealisticFiring.Upgrades
             DateTime? activation = oldDebt != null && oldDebt.IsActivationTimeSet ? oldDebt.ActivationTime : (DateTime?)null;
             var stagedBefore = locoDebts != null ? locoDebts.destroyedLocosDebts.Count : 0;
             var hadDeleted = deleted.TryGetValue(livery, out var deletedBefore);
+            if (!HeldEngines.CanKeep)
+                throw new InvalidOperationException("it couldn't be put into the save if it didn't spawn again");
+            var asItStood = HeldEngines.Describe(car, data, activation);
 
             // Deleted for good, never into the pool: a pooled S282 keeps the sim it was built with.
             var pooling = Game.Pooling(spawner);
@@ -345,6 +364,13 @@ namespace RealisticFiring.Upgrades
             try
             {
                 spawner.DeleteCar(car);
+            }
+            catch (Exception e) when (!spawner.AllCars.Contains(car))
+            {
+                // Another mod's handler threw with the engine already off the game's lists, and so out of the save:
+                // the deletion is finished here and the engine still spawned again.
+                Main.Mod.Logger.LogException($"{id}: a handler failed as the old engine was deleted", e);
+                Destroy(car, id);
             }
             finally
             {
@@ -354,28 +380,21 @@ namespace RealisticFiring.Upgrades
             if (car.interior != null)
                 car.interior.gameObject.SetActive(false);
             car.gameObject.SetActive(false);
-            // Its OnDestroyCar now, as a pooled car's is, not at the frame's end after the new engine is up: its debt
-            // staged, its garage and restoration let go of it, so each can be given the new engine below.
-            var destroyed = Game.DestroyedEvent(car);
-            Game.DestroyedEvent(car) = null;
-            foreach (var handler in destroyed?.GetInvocationList() ?? new Delegate[0])
-            {
-                try
-                {
-                    ((Action<TrainCar>)handler).Invoke(car);
-                }
-                catch (Exception e)
-                {
-                    Main.Mod.Logger.LogException($"{id}: {handler.Method.DeclaringType?.Name}.{handler.Method.Name} failed as the old engine went", e);
-                }
-            }
-            SingletonBehaviour<UnusedTrainCarDeleter>.Instance?.ClearInvalidCarReferencesAfterManualDelete();
+            // Now, not at the frame's end after the new engine is up: its debt staged, its garage and restoration let
+            // go of it, so each can be given the new engine below.
+            LetGo(car, id);
+            // From here to the new engine nothing may stop short: the old one is gone.
+            Guarded(id, "clearing the deleter's list", () => SingletonBehaviour<UnusedTrainCarDeleter>.Instance?.ClearInvalidCarReferencesAfterManualDelete());
 
             // A company engine's debt was staged as a deleted engine's: it lives on in the new one.
-            if (locoDebts != null)
+            void CarryFees()
+            {
                 for (var i = locoDebts.destroyedLocosDebts.Count - 1; i >= stagedBefore; i--)
                     if (locoDebts.destroyedLocosDebts[i].ID == id)
                         locoDebts.PayStagedLocoDebt(locoDebts.destroyedLocosDebts[i]);
+            }
+            if (locoDebts != null)
+                Guarded(id, "carrying its fees over", CarryFees);
             // An owned engine was kept as the garage's deleted car, its ID reserved: it is spawned again as itself.
             if (unique)
             {
@@ -383,7 +402,7 @@ namespace RealisticFiring.Upgrades
                     deleted[livery] = deletedBefore;
                 else
                     deleted.Remove(livery);
-                SingletonBehaviour<IdGenerator>.Instance.UnReserveCarId(id);
+                Guarded(id, "freeing its number", () => SingletonBehaviour<IdGenerator>.Instance.UnReserveCarId(id));
             }
 
             TrainCar fresh = null;
@@ -399,28 +418,42 @@ namespace RealisticFiring.Upgrades
             }
             if (fresh == null)
             {
+                // The game restores an engine's state after it has spawned it: one whose spawning threw (another
+                // mod's handler) may stand there blank. It goes, and the engine is kept as it was saved.
+                Guarded(id, "clearing away the half-built engine", () => ClearHalfBuilt(spawner, car, guid));
+                // The half-built one staged the same damage again; it is in the kept engine's data.
+                if (locoDebts != null)
+                    Guarded(id, "carrying its fees over", CarryFees);
+                if (unique && hadDeleted)
+                    deleted[livery] = deletedBefore;
                 if (unique && !hadDeleted)
                 {
                     deleted[livery] = data;
-                    SingletonBehaviour<IdGenerator>.Instance.ReserveCarId(id);
+                    Guarded(id, "keeping its number", () => SingletonBehaviour<IdGenerator>.Instance.ReserveCarId(id));
+                    inGarage = true;
                 }
-                Main.Mod.Logger.Error($"{id} ({guid}): deleted but not spawned again{(unique ? "; its garage brings it back as a deleted car" : "")}"
+                else
+                {
+                    Guarded(id, "keeping it for the save", () => HeldEngines.Keep(asItStood));
+                }
+                Main.Mod.Logger.Error($"{id} ({guid}): deleted but not spawned again; {(inGarage ? "its garage brings it back as a deleted car" : "it is kept for the next save, and comes back when that is loaded")}"
                                       + (failure != null ? $": {failure}" : ""));
                 return null;
             }
 
-            Game.RestoreConnections(data);
-            Restore(front, fresh.frontCoupler);
-            Restore(rear, fresh.rearCoupler);
+            // The engine is back: whatever fails now, it must not be taken for lost.
+            Guarded(id, "restoring its couplings", () => Game.RestoreConnections(data));
+            Guarded(id, "coupling its front", () => Restore(front, fresh.frontCoupler));
+            Guarded(id, "coupling its rear", () => Restore(rear, fresh.rearCoupler));
             SingletonBehaviour<CoroutineManager>.Instance?.Run(IgnoreStress());
 
             if (activation.HasValue && locoDebts != null)
-                locoDebts.trackedLocosDebts.FirstOrDefault(d => d.car == fresh)?.LoadActivationTime(activation.Value);
+                Guarded(id, "dating its fees", () => locoDebts.trackedLocosDebts.FirstOrDefault(d => d.car == fresh)?.LoadActivationTime(activation.Value));
             if (garage != null)
-                garage.OverrideSpawnedCarReference(fresh);
+                Guarded(id, "giving it to its garage", () => garage.OverrideSpawnedCarReference(fresh));
             if (wasLastLoco)
-                Game.SetLastLoco.Invoke(null, new object[] { fresh });
-            PutItems(items, fresh);
+                Guarded(id, "noting it as the last engine driven", () => Game.SetLastLoco.Invoke(null, new object[] { fresh }));
+            Guarded(id, "putting back its loose items", () => PutItems(items, fresh));
 
             var built = StockOilConversion.IsOil(fresh);
             Main.Mod.Logger.Log($"{id} ({guid}): rebuilt where it stood, {(built ? "an oil burner" : "a coal engine")}" +
@@ -433,6 +466,85 @@ namespace RealisticFiring.Upgrades
                 Main.Mod.Logger.Warning($"{id}: rebuilt, but built as {(built ? "oil" : "coal")} against the conversion's {(toOil ? "oil" : "coal")}; it waits for the next load");
             }
             return fresh;
+        }
+
+        private static void Guarded(string id, string what, Action step)
+        {
+            try
+            {
+                step();
+            }
+            catch (Exception e)
+            {
+                Main.Mod.Logger.LogException($"{id}: {what} failed as it was rebuilt; the rest goes on", e);
+            }
+        }
+
+        // What the game's own deletion does last (CarSpawner.ActuallyDeletingTrainCar), without its pool.
+        private static void Destroy(TrainCar car, string id)
+        {
+            Guarded(id, "letting go of the old engine", car.PrepareForDestroy);
+            if (car.interior != null)
+                UnityEngine.Object.Destroy(car.interior.gameObject);
+            UnityEngine.Object.Destroy(car.gameObject);
+        }
+
+        // What the game and other mods do as a car is destroyed (OnDestroyCar), done at once, as for a pooled car.
+        private static void LetGo(TrainCar car, string id)
+        {
+            var destroyed = Game.DestroyedEvent(car);
+            Game.DestroyedEvent(car) = null;
+            foreach (var handler in destroyed?.GetInvocationList() ?? new Delegate[0])
+            {
+                try
+                {
+                    ((Action<TrainCar>)handler).Invoke(car);
+                }
+                catch (Exception e)
+                {
+                    Main.Mod.Logger.LogException($"{id}: {handler.Method.DeclaringType?.Name}.{handler.Method.Name} failed as the old engine went", e);
+                }
+            }
+        }
+
+        // Every engine under the lost one's GUID but the lost one itself, which goes at the frame's end: the game's
+        // own list too, which has one a handler switched off, as the search of the scene does not.
+        private static void ClearHalfBuilt(CarSpawner spawner, TrainCar old, string guid)
+        {
+            foreach (var half in spawner.AllCars.Concat(UnityEngine.Object.FindObjectsOfType<TrainCar>()).Distinct().ToList())
+            {
+                if (half == null || half == old || half.logicCar == null || half.CarGUID != guid)
+                    continue;
+                var id = half.ID;
+                if (spawner.AllCars.Contains(half))
+                {
+                    var pooling = Game.Pooling(spawner);
+                    Game.Pooling(spawner) = false;
+                    // The game reserves an owned car's number as it deletes it, before any handler: whoever keeps the engine does that.
+                    var reserved = half.uniqueCar;
+                    try
+                    {
+                        spawner.DeleteCar(half);
+                        LetGo(half, id);
+                        continue;
+                    }
+                    catch (Exception e)
+                    {
+                        Main.Mod.Logger.LogException($"{id}: a handler failed as the half-built engine was deleted", e);
+                    }
+                    finally
+                    {
+                        Game.Pooling(spawner) = pooling;
+                        if (reserved)
+                            Guarded(id, "freeing its number", () => SingletonBehaviour<IdGenerator>.Instance.UnReserveCarId(id));
+                    }
+                    // Whatever stopped the game's own deletion: left on its lists, the blank engine would be saved in the kept one's place.
+                    spawner.AllCars.Remove(half);
+                    spawner.AllLocos.Remove(half);
+                }
+                Destroy(half, id);
+                LetGo(half, id);
+            }
         }
 
         private static string Describe(Coupler coupler) =>

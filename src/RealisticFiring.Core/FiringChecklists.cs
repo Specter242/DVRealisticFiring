@@ -622,7 +622,7 @@ namespace RealisticFiring.Core
                 ("Throttle shut", "close the regulator cleanly before drifting or laying over", throttleShut),
                 ("Reverser full gear or drifting/by-pass", gearHow, gearProtected),
                 ("Blower cracked on shut-off", "crack the blower on shut-off to keep draft forward and prevent blowback", blowerCracked),
-                ("Damper eased for standing", moving ? "ease the damper if pressure climbs toward the safety valve" : "ease the damper standing so the fire rests without lifting the safeties", damperEased),
+                ("Damper eased for standing", moving ? "ease the damper if pressure climbs toward the safety valve" : "ease the damper and check the watchman’s order under Fleet before sleeping", damperEased),
             });
         }
 

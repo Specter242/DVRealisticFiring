@@ -7,27 +7,61 @@ namespace RealisticFiring
 {
     /// <summary>
     /// The player's settings. Unity Mod Manager's window is the mod's own
-    /// tabbed <see cref="SettingsMenu"/>, so the Draw attributes here are read
-    /// only by other mods that show a mod's settings (the Comms Tablet's
-    /// Settings app). They follow the window: its tabs as headings, in its
-    /// order, with its short labels ("(restart)" where it shows Restart) and
-    /// its descriptions as tooltips. The window's buttons (difficulty, items,
-    /// recovery), developer settings, and saved state have no Draw.
-    /// Settings.xml keys on the field names, not their order.
+    /// tabbed <see cref="SettingsMenu"/>; the Comms Tablet's Settings app lists
+    /// the fields that have a Draw attribute. The two are one layout (#448):
+    /// the headings here are the window's tabs, the fields are in its order,
+    /// and the window takes each row's label ("(restart)" where it shows
+    /// Restart), limits, and description from its Draw (<see cref="SettingsText"/>).
+    /// The first field under a heading is one a multiplayer guest sees too, or
+    /// the tablet loses the heading with it. The window's buttons, developer
+    /// settings, and saved state have no Draw. Settings.xml keys on the field
+    /// names, not their order.
     /// </summary>
     public class Settings : UnityModManager.ModSettings, IDrawable
     {
-#if PUBLIC_RELEASE
-        [Header("Display")]
-#else
-        [Header("Display")]
+        // A preset and not a setting of its own: OnChange applies the one picked and shows
+        // which the options below now make. Never saved; the options themselves are.
+        [Header("General")]
+        [XmlIgnore]
+        [Draw("Difficulty", DrawType.ToggleGroup, Tooltip =
+            "Relaxed is for learning: the coal lights from the lighter, injectors need no\n" +
+            "priming and never overheat, the water stays clean, rain leaves the coal dry,\n" +
+            "clinker is slow, thermal shock and superheater care are off, the stoker does not\n" +
+            "jam (after a restart), and the overlay and fireman status are on. Standard is\n" +
+            "the mod as it comes, but leaves those two displays as they are. Own mix shows\n" +
+            "when you have changed the options yourself. In multiplayer the host's difficulty\n" +
+            "applies.")]
+        public DifficultyPreset Difficulty = DifficultyPreset.Standard;
+
+#if !PUBLIC_RELEASE
         [Draw("Units", DrawType.ToggleGroup, Tooltip = UnitsHelp)]
         public Core.UnitMode Units = Core.UnitMode.Auto;
 
         internal const string UnitsHelp = "Auto uses metric unless the map runs in imperial units.\n" +
             "Choose Metric or Imperial to override it for RF gauges and readouts.";
-
 #endif
+
+        // On for a new install (audit 2026-11-09): its next-step line is what
+        // tells a new player why the fire is dying. Saved settings keep
+        // their own choice.
+        [Draw("Fire overlay", Tooltip = "Show the Fire, Water, and Engine pages on screen.")]
+        public bool ShowOverlay = true;
+
+        [Draw("Fireman status", Tooltip = "Show what the fireman is doing at the top of the screen.")]
+        public bool ShowFiremanStatus = true;
+
+        [Draw("Valve text by the crosshair", Tooltip =
+            "Name a valve or control, and what it is doing, when you point at it. Prompts\n" +
+            "for the shovel, rag, and lighter stay. Desktop only.")]
+        public bool ShowValveText = true;
+
+        [Draw("Host: require cab instruments", Tooltip =
+            "In multiplayer, hide RF's overlay, fireman's orders and status, and aiming\n" +
+            "helpers for everyone. Changes apply live. The physical tablet, manual, and\n" +
+            "safety alarms remain available.")]
+        public bool HostHidesHud;
+
+        [Header("Display")]
         [Draw("Detailed firebox", Tooltip =
             "Coal heaps, flames, smoke, and firelight inside the firebox. Turn off to use the\n" +
             "stock visuals. Applies immediately.")]
@@ -59,9 +93,11 @@ namespace RealisticFiring
 
         internal const int MaxNearbyCabs = 6;
 
-        [Draw("Cabs loaded nearby", DrawType.Slider, Min = 0, Max = MaxNearbyCabs, Tooltip =
+        [Draw("Cabs loaded nearby", DrawType.Slider, Min = 0, Max = MaxNearbyCabs, Precision = 0, Tooltip =
             "How many of the nearest steam engines keep their full cab, with the mod's\n" +
-            "valves and controls, while you stand near them. 0 loads a cab only once aboard.")]
+            "valves and controls, while you stand near them, so nothing appears as you\n" +
+            "board. Lower it if a roundhouse full of engines runs slowly; 0 loads a cab only\n" +
+            "once aboard.")]
         public int NearbyCabs = 3;
 
         // The chimney's eight do nothing while Realistic Stack Effects draws the
@@ -119,15 +155,22 @@ namespace RealisticFiring
         public bool HostOverridesActive => Main.HostOverridesActive;
 
         [Header("Firing")]
-        [Draw("Realistic coal fireboxes (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
-            "Replace the fire model on supported coal locomotives, including the S282, S060,\n" +
-            "and JK3.")]
-        public bool ReplaceStockFireboxes = true;
+        [Draw("Aim through the fire door", Tooltip = "Place shovelfuls where you point in the open fire door.")]
+        public bool AimShovelThroughDoor = true;
 
-        [Draw("Light the coal from the lighter", InvisibleOn = "#HostOverridesActive|True", Tooltip =
-            "Light the coal straight from the lighter, as in the stock game, skipping the\n" +
-            "wood and rag. They still work. In multiplayer the host's setting applies.")]
-        public bool LighterLightsCoal;
+        // A player's request (Rhasma2 on Nexus, 2026-10-16): the grate aim
+        // back beside the keypad, which reaches the front of bigger boxes.
+        internal const string AimHelp = "Aim high to reach the front. Narrow boxes have two targets per row.\n" +
+            "Both feed the center. Full keypad gives all nine targets. Grate aims at coal.";
+
+        [Draw("Aiming method", DrawType.ToggleGroup, Tooltip = AimHelp)]
+        public ShovelAim Aim = ShovelAim.Keypad;
+
+        [Draw("Aimed zone label", Tooltip = "Name the targeted grate zone under the crosshair.")]
+        public bool ShowAimLabel = true;
+
+        [Draw("Aiming keypad", Tooltip = "Draw the grid while aiming with the keypad.")]
+        public bool ShowAimKeypad = true;
 
         [Draw("Largest shovelful, kg", Min = MinShovelful, Max = MaxShovelful, Precision = 1, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A full shovel on supported coal locomotives, and the fireman's (never under 3\n" +
@@ -159,6 +202,21 @@ namespace RealisticFiring
             Main.EffectiveShovelful,
             MinShovelful);
 
+        [Draw("Grate lever sensitivity, ×", DrawType.Slider, Min = 0.1f, Max = 1f, Precision = 2, Tooltip =
+            "Lower for finer rocking. A short rock wiggles the grate; a half stroke shakes\n" +
+            "it.")]
+        public float GrateLeverSensitivity = 0.35f;
+
+        [Draw("Realistic coal fireboxes (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Replace the fire model on supported coal locomotives, including the S282, S060,\n" +
+            "and JK3.")]
+        public bool ReplaceStockFireboxes = true;
+
+        [Draw("Light the coal from the lighter", InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Light the coal straight from the lighter, as in the stock game, skipping the\n" +
+            "wood and rag. They still work. In multiplayer the host's setting applies.")]
+        public bool LighterLightsCoal;
+
         [Draw("Rain wets the coal", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Coal in open tenders and bunkers gets wet, catches slower, and can stick on a\n" +
             "stoker table.")]
@@ -168,28 +226,6 @@ namespace RealisticFiring
             "1 is typical coal: about two hours of hard work between cleanings. 0 prevents\n" +
             "clinker; raise it to see clinker sooner.")]
         public float ClinkerTendency = 1f;
-
-        [Header("Shovel & grate")]
-        [Draw("Aim through the fire door", Tooltip = "Place shovelfuls where you point in the open fire door.")]
-        public bool AimShovelThroughDoor = true;
-
-        // A player's request (Rhasma2 on Nexus, 2026-10-16): the grate aim
-        // back beside the keypad, which reaches the front of bigger boxes.
-        [Draw("Aiming method", DrawType.ToggleGroup, Tooltip =
-            "Keypad: the door in thirds; the top throws to the front. Grate: the coal you\n" +
-            "look at, where visible.")]
-        public ShovelAim Aim = ShovelAim.Keypad;
-
-        [Draw("Aimed zone label", Tooltip = "Name the targeted grate zone under the crosshair.")]
-        public bool ShowAimLabel = true;
-
-        [Draw("Aiming keypad", Tooltip = "Draw the grid while aiming with the keypad.")]
-        public bool ShowAimKeypad = true;
-
-        [Draw("Grate lever sensitivity, ×", DrawType.Slider, Min = 0.1f, Max = 1f, Precision = 2, Tooltip =
-            "Lower for finer rocking. A short rock wiggles the grate; a half stroke shakes\n" +
-            "it.")]
-        public float GrateLeverSensitivity = 0.35f;
 
         [Draw("Caboose stove", InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Make the caboose's stove work with firewood, oiled rags, and the lighter, with\n" +
@@ -217,7 +253,7 @@ namespace RealisticFiring
         [Draw("Feed water quality", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip = "Better water brings fewer dissolved solids into the boiler.")]
         public Core.FeedWaterQuality BoilerWaterQuality = Core.FeedWaterQuality.Average;
 
-        [Draw("Impurity buildup", DrawType.Slider, InvisibleOn = "#HostOverridesActive|True", Min = Core.BoilerWater.SlowestPace, Max = Core.BoilerWater.FastestPace, Precision = 1, Tooltip =
+        [Draw("Impurity buildup, ×", DrawType.Slider, InvisibleOn = "#HostOverridesActive|True", Min = Core.BoilerWater.SlowestPace, Max = Core.BoilerWater.FastestPace, Precision = 1, Tooltip =
             "How fast dissolved solids build up and blow down. 1 is true to life: five to\n" +
             "twelve hours' work on average water before it foams. Scale on the tubes\n" +
             "speeds up with it.")]
@@ -245,6 +281,14 @@ namespace RealisticFiring
         public bool SuperheaterCare = true;
 
         [Header("Engine")]
+        [Draw("Stoker jet valves in the cab", Tooltip = "Show the stoker's distribution valves. Applies when the cab next loads.")]
+        public bool ShowStokerJetValves = true;
+
+        [Draw("Stoker jams (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Lumps, foreign objects, or wet-coal packing can jam the screw. Reverse its\n" +
+            "engine to clear it.")]
+        public bool StokerJams = true;
+
         [Draw("Realistic cylinders", InvisibleOn = "#HostOverridesActive|True", Tooltip = "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.")]
         public bool RealisticCylinders = true;
 
@@ -271,15 +315,6 @@ namespace RealisticFiring
             "equipment.")]
         public bool FitFeedPumps = true;
 
-        [Draw("Stoker jams (restart)", InvisibleOn = "#HostOverridesActive|True", Tooltip =
-            "Lumps, foreign objects, or wet-coal packing can jam the screw. Reverse its\n" +
-            "engine to clear it.")]
-        public bool StokerJams = true;
-
-        [Header("Stoker cab")]
-        [Draw("Stoker jet valves in the cab", Tooltip = "Show the stoker's distribution valves. Applies when the cab next loads.")]
-        public bool ShowStokerJetValves = true;
-
         // The upgrade rules: each fitting bought in a career (Upgrades on a
         // career manager), or always or never fitted. A change refits the
         // engines through OnChange, from the window or a settings list alike.
@@ -294,6 +329,7 @@ namespace RealisticFiring
             "Switching back to Fleet-wide hides per-locomotive purchases until you return\n" +
             "to Per locomotive; nothing is lost.")]
         public Core.UpgradeScope UpgradeScope = Core.UpgradeScope.FleetWide;
+
         // The stock engines' brick arch.
         [Draw("Brick arch", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "Without it the engines burn about 7 to 13 % more coal for the same work, steam\n" +
@@ -350,8 +386,9 @@ namespace RealisticFiring
         [Draw("S282 stoker", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A mechanical stoker for the S282, worked from the cab, that feeds the fire from\n" +
             "the tender. Buy it in a career at a career manager's Upgrades screen. Fitted, it\n" +
-            "comes in once each S282 stands with nobody aboard; Never fitted, it comes out at\n" +
-            "once (in a multiplayer session, the host's setting at load stands).")]
+            "comes in at once; an S282 built without it waits until it stands with nobody\n" +
+            "aboard, or in multiplayer until the game next loads. Never fitted, it comes out\n" +
+            "at once.")]
         public Upgrades.UpgradeRule S282Stoker = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock S282's feedwater heater and pump, the same way; it needs
@@ -359,9 +396,9 @@ namespace RealisticFiring
         [Draw("S282 feed pump", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Worthington feedwater heater and pump for the S282, worked from the cab, that\n" +
             "feeds the boiler hot water heated by the exhaust. Needs the realistic injectors.\n" +
-            "Buy it in a career at a career manager's Upgrades screen. Fitted, it comes in\n" +
-            "once each S282 stands with nobody aboard; Never fitted, it comes out at once (in\n" +
-            "a multiplayer session, the host's setting at load stands).")]
+            "Buy it in a career at a career manager's Upgrades screen. Fitted, it comes in at\n" +
+            "once; an S282 built without it waits until it stands with nobody aboard, or in\n" +
+            "multiplayer until the game next loads. Never fitted, it comes out at once.")]
         public Upgrades.UpgradeRule S282FeedPump = Upgrades.UpgradeRule.BuyInCareer;
 
         // The stock S282's trailing-truck booster, the same way. Switched on
@@ -369,25 +406,10 @@ namespace RealisticFiring
         [Draw("S282 booster", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "A Franklin trailing-truck booster for the S282, worked from the cab by the\n" +
             "reverser, for starting and slow climbing. Buy it in a career at a career\n" +
-            "manager's Upgrades screen. Fitted, it comes in once each S282 stands with nobody\n" +
-            "aboard; Never fitted, it comes out at once (in a multiplayer session, the host's\n" +
-            "setting at load stands).")]
+            "manager's Upgrades screen. Fitted, it comes in at once; an S282 built without it\n" +
+            "waits until it stands with nobody aboard, or in multiplayer until the game next\n" +
+            "loads. Never fitted, it comes out at once.")]
         public Upgrades.UpgradeRule S282Booster = Upgrades.UpgradeRule.BuyInCareer;
-
-        [Draw("S282 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
-            "The S282 converted to burn oil: an oil tank in the tender's coal space and an\n" +
-            "oil burner fired from the cab, in place of the coal fire and the stoker. Buy it\n" +
-            "in a career at a career manager's Upgrades screen; in sandbox, Always fitted\n" +
-            "converts every S282. Each S282 is rebuilt where it stands once it stands with\n" +
-            "nobody aboard, Never fitted included (in a multiplayer session, when the game\n" +
-            "next loads).")]
-        public Upgrades.UpgradeRule S282OilBurner = Upgrades.UpgradeRule.BuyInCareer;
-
-        [Draw("S060 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
-            "Convert the S060's rear bunker to an oil tank. Buy the conversion in\n" +
-            "Upgrades. In sandbox, Always fitted converts every S060. Leave the engine\n" +
-            "standing empty for the change, or reload in multiplayer.")]
-        public Upgrades.UpgradeRule S060OilBurner = Upgrades.UpgradeRule.BuyInCareer;
 
         [Draw("S282 two-person cab", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "The S282's cab laid out for a fireman and an engineer: the stoker's manifold,\n" +
@@ -403,6 +425,22 @@ namespace RealisticFiring
             "steam. Buy it in a career at a career manager's Upgrades screen; sandbox has\n" +
             "it unless set to Never fitted. It comes and goes at once.")]
         public Upgrades.UpgradeRule S282SecondAirPump = Upgrades.UpgradeRule.BuyInCareer;
+
+        [Draw("S282 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "The S282 converted to burn oil: an oil tank in the tender's coal space and an\n" +
+            "oil burner fired from the cab, in place of the coal fire and the stoker. Buy it\n" +
+            "in a career at a career manager's Upgrades screen; in sandbox, Always fitted\n" +
+            "converts every S282. Each S282 is rebuilt where it stands once it stands with\n" +
+            "nobody aboard, Never fitted included (in a multiplayer session, when the game\n" +
+            "next loads).")]
+        public Upgrades.UpgradeRule S282OilBurner = Upgrades.UpgradeRule.BuyInCareer;
+
+        [Draw("S060 oil burner", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
+            "Convert the S060's rear bunker to an oil tank and fit a burner in the firebox.\n" +
+            "Buy it at a career manager's Upgrades screen. In sandbox, Always fitted\n" +
+            "converts every S060. Leave the engine standing empty for the change, or reload\n" +
+            "in multiplayer.")]
+        public Upgrades.UpgradeRule S060OilBurner = Upgrades.UpgradeRule.BuyInCareer;
 
         [Draw("Speedometer", DrawType.ToggleGroup, InvisibleOn = "#HostOverridesActive|True", Tooltip =
             "The stock S282 and S060 cab gauge. Buy it at a career manager's Upgrades\n" +
@@ -431,36 +469,15 @@ namespace RealisticFiring
             "low-water indication active.")]
         public float LowWaterAlarmVolume = 1f;
 
-        [Draw("Steam blowing off, volume ×", DrawType.Slider, Min = 0, Max = 2, Precision = 1, Tooltip =
+        [Draw("Steam blowing off volume, ×", DrawType.Slider, Min = 0, Max = 2, Precision = 1, Tooltip =
             "Injector overflow and spilled water, open shed steam hoses, and a melted fusible\n" +
             "plug. 1 is normal volume; 0 is silent.")]
         public float SteamVentVolume = 1f;
 
-        [Draw("Blowdown, volume ×", DrawType.Slider, Min = 0, Max = 3, Precision = 1, Tooltip =
+        [Draw("Blowdown volume, ×", DrawType.Slider, Min = 0, Max = 3, Precision = 1, Tooltip =
             "The boiler blowdown. 1 is the earlier level, 2 about 6 dB louder; 0 is silent.\n" +
             "The safety valves and cylinder cocks keep the game's sound.")]
         public float BlowdownVolume = Core.BlowdownSoundLevel.DefaultVolume;
-
-        // On for a new install (audit 2026-11-09): its next-step line is what
-        // tells a new player why the fire is dying. Saved settings keep
-        // their own choice.
-        [Header("On screen")]
-        [Draw("Fire overlay", Tooltip = "Show the Fire, Water, and Engine pages on screen.")]
-        public bool ShowOverlay = true;
-
-        [Draw("Fireman status", Tooltip = "Show what the fireman is doing at the top of the screen.")]
-        public bool ShowFiremanStatus = true;
-
-        [Draw("Valve text by the crosshair", Tooltip =
-            "Name a valve or control, and what it is doing, when you point at it. Prompts\n" +
-            "for the shovel, rag, and lighter stay. Desktop only.")]
-        public bool ShowValveText = true;
-
-        [Draw("Host: require cab instruments", Tooltip =
-            "In multiplayer, hide RF's overlay, fireman's orders and status, and aiming\n" +
-            "helpers for everyone. Changes apply live. The physical tablet, manual, and\n" +
-            "safety alarms remain available.")]
-        public bool HostHidesHud;
 
         [Header("Keys")]
         [Draw("Open settings", Tooltip =
@@ -504,7 +521,7 @@ namespace RealisticFiring
         [Draw("Call: easing off", Tooltip = "Tells him you're shutting off or stopping soon, or takes the call back.\nUnbound until you bind it.")]
         public KeyBinding FiremanEasingOffKey = new KeyBinding();
 
-        // One-time actions, not settings: the window's Equipment and Recovery
+        // One-time actions, not settings: the window's General page
         // buttons set them, and FireController does each once and clears it.
         // Never saved, so a Settings.xml that kept one set (it is no longer
         // read) cannot give the item or renew the boiler again at a later
@@ -536,8 +553,10 @@ namespace RealisticFiring
         [XmlIgnore]
         public bool RenewBoilerNow;
 
-        // Whether the one-time card naming the mod's keys has been shown.
+        // Whether the one-time notice for the player's first engine has been
+        // shown, and the one offering the fireman once its fire has caught.
         public bool ToldFirstSteps;
+        public bool ToldFiremanOffer;
 
         // The overlay's page: 0 the fire (or burner), 1 the water, 2 the engine.
         public int OverlayPage;
@@ -624,10 +643,11 @@ namespace RealisticFiring
         // Which defaults the settings were saved with: 0 before 1.11.1, 1 the
         // aiming keypad drawn, 2 the shovelful always a real one, 3 the S282's
         // stoker an upgrade, 4 boiler thermal shock and superheater care kept
-        // off for Relaxed players. Not in the menu.
+        // off for Relaxed players, 5 the fireman's offer counted as made to
+        // players who had the old first notice, which named him. Not in the menu.
         public int DefaultsVersion;
 
-        private const int CurrentDefaults = 4;
+        private const int CurrentDefaults = 5;
 
  public bool ApplyNewDefaults()
         {
@@ -649,6 +669,8 @@ namespace RealisticFiring
                 BoilerThermalShock = false;
                 SuperheaterCare = false;
             }
+            if (DefaultsVersion < 5 && ToldFirstSteps)
+                ToldFiremanOffer = true;
             DefaultsVersion = CurrentDefaults;
             return true;
         }
@@ -684,8 +706,9 @@ namespace RealisticFiring
 
         /// <summary>
         /// For learning (audit 2026-11-09: a new player met every demand at
-        /// once, with the help switched off): the unforgiving parts off, and
-        /// the overlay on. Each stays a setting of its own afterward.
+        /// once, with the help switched off): the unforgiving parts off, the
+        /// coal lit from the lighter, and the overlay on. Each stays a setting
+        /// of its own afterward.
         /// </summary>
         internal void ApplyRelaxed()
         {
@@ -695,14 +718,17 @@ namespace RealisticFiring
             SuperheaterCare = false;
             RainWetsCoal = false;
             if (!Main.HostOverridesActive)
+            {
                 StokerJams = false;
+                LighterLightsCoal = true;
+            }
             ClinkerTendency = RelaxedClinker;
             ShowOverlay = true;
             ShowFiremanStatus = true;
             OnChange();
         }
 
-        /// <summary>The mod as it comes: what <see cref="ApplyRelaxed"/> turned off, back on, but thermal shock, which is off as it comes.</summary>
+        /// <summary>The mod as it comes: what <see cref="ApplyRelaxed"/> changed, put back, but thermal shock, which is off as it comes.</summary>
         internal void ApplyStandard()
         {
             InjectorTechniqueAndHeat = true;
@@ -711,28 +737,58 @@ namespace RealisticFiring
             SuperheaterCare = true;
             RainWetsCoal = true;
             if (!Main.HostOverridesActive)
+            {
                 StokerJams = true;
+                LighterLightsCoal = false;
+            }
             ClinkerTendency = 1f;
             OnChange();
+        }
+
+        /// <summary>Sets the options <paramref name="picked"/> stands for; none for the player's own mix, or while a host's settings count.</summary>
+        internal void ApplyDifficulty(DifficultyPreset picked)
+        {
+            if (Main.HostOverridesActive)
+                return;
+            if (picked == DifficultyPreset.Relaxed)
+                ApplyRelaxed();
+            else if (picked == DifficultyPreset.Standard)
+                ApplyStandard();
         }
 
         internal const float RelaxedClinker = 0.3f;
 
         /// <summary>Whether the difficulty options stand as <see cref="ApplyRelaxed"/> leaves them.</summary>
-        internal bool IsRelaxed => !InjectorTechniqueAndHeat && !BoilerWaterImpurities && !BoilerThermalShock && !SuperheaterCare
-                                   && !RainWetsCoal && !StokerJams && ClinkerTendency <= RelaxedClinker;
+        internal bool IsRelaxed => LighterLightsCoal && RelaxedButLighter;
+
+        /// <summary>
+        /// Relaxed in all but the lighter: saved before Relaxed turned it on
+        /// (such settings are left as they are), or turned off since.
+        /// </summary>
+        internal bool IsRelaxedWithWood => !LighterLightsCoal && RelaxedButLighter;
+
+        private bool RelaxedButLighter => !InjectorTechniqueAndHeat && !BoilerWaterImpurities && !BoilerThermalShock && !SuperheaterCare
+                                          && !RainWetsCoal && !StokerJams && ClinkerTendency <= RelaxedClinker;
 
         /// <summary>Whether they stand as the mod comes.</summary>
         internal bool IsStandard => InjectorTechniqueAndHeat && BoilerWaterImpurities && !BoilerThermalShock && SuperheaterCare
-                                    && RainWetsCoal && StokerJams && Mathf.Approximately(ClinkerTendency, 1f);
+                                    && RainWetsCoal && StokerJams && !LighterLightsCoal && Mathf.Approximately(ClinkerTendency, 1f);
 
         /// <summary>
-        /// After any change, from the window, a settings list (the Comms
-        /// Tablet's), or a difficulty button; once at load, to note the upgrade
-        /// rules as they stand. A changed upgrade rule refits the engines.
+        /// After any change, from the window or a settings list (the Comms
+        /// Tablet's); once at load, to note the upgrade rules as they stand. A
+        /// changed upgrade rule refits the engines, and a difficulty picked is
+        /// applied, but not while a multiplayer host's counts.
         /// </summary>
         public void OnChange()
         {
+            if (Difficulty != shownDifficulty)
+            {
+                var picked = Difficulty;
+                Difficulty = shownDifficulty;
+                ApplyDifficulty(picked);
+            }
+            Difficulty = shownDifficulty = IsRelaxed ? DifficultyPreset.Relaxed : IsStandard ? DifficultyPreset.Standard : DifficultyPreset.OwnMix;
             Patches.BlowdownSoundPatch.Refresh();
             Core.FireTuning.Default.ClinkerTendency = ClinkerTendency;
             var rules = UpgradeRules;
@@ -743,6 +799,9 @@ namespace RealisticFiring
             }
             appliedRules = rules;
         }
+
+        // The difficulty as OnChange last showed it: another in the field is one just picked.
+        private DifficultyPreset shownDifficulty = DifficultyPreset.Standard;
 
         // The upgrade rules as OnChange last saw them; null before its first call.
         private string appliedRules;
@@ -758,13 +817,29 @@ namespace RealisticFiring
         }
     }
 
+    /// <summary>The settings' difficulty: which preset the options make.</summary>
+    public enum DifficultyPreset
+    {
+        /// <summary>For learning (<see cref="Settings.ApplyRelaxed"/>).</summary>
+        Relaxed,
+
+        /// <summary>As the mod comes (<see cref="Settings.ApplyStandard"/>).</summary>
+        Standard,
+
+        /// <summary>Neither: the player's own choice of options. Picking it changes nothing.</summary>
+        OwnMix,
+    }
+
     /// <summary>How the shovel, rake, and fire iron aim into a coal firebox.</summary>
     public enum ShovelAim
     {
-        /// <summary>The firehole in thirds, as a keypad.</summary>
+        /// <summary>The keypad fitted to the firebox.</summary>
         Keypad,
 
         /// <summary>The spot on the fire the look meets.</summary>
         Grate,
+
+        /// <summary>All nine zones, including the center column on narrow fireboxes.</summary>
+        FullKeypad,
     }
 }

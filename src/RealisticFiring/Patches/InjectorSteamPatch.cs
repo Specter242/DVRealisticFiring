@@ -35,6 +35,13 @@ namespace RealisticFiring.Patches
             }
             if (!InjectorValves.Fits(livery))
                 return;
+            // Older JK3 saves contain the retired steam controls. Keep their IDs
+            // separate so a saved steam position never opens a water valve.
+            if (LocomotiveProfiles.For(livery)?.Injector.KeepLegacySteamControlIds == true)
+            {
+                Add(graph, InjectorValves.Steam);
+                Add(graph, InjectorValves.SteamLeft);
+            }
             for (var i = 0; i < InjectorValves.Count(livery); i++)
                 Add(graph, InjectorValves.For(i, livery));
         }

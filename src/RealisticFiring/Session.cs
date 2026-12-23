@@ -1,4 +1,5 @@
 using RealisticFiring.Core;
+using RealisticFiring.Patches;
 
 namespace RealisticFiring
 {
@@ -8,6 +9,10 @@ namespace RealisticFiring
     /// mid-session would build new locos differently from those already
     /// built (audit 2026-10-10). In multiplayer, a guest inherits the host's
     /// session before trainsets spawn and restores its own on disconnect.
+    /// Either way a part whose own patches are not all in
+    /// (<see cref="CorePatches"/>) is off, whatever the settings or the host
+    /// say (#450): everything that reads the session, and what is told to the
+    /// other players, then has what this game does.
     /// </summary>
     internal sealed class Session
     {
@@ -92,7 +97,7 @@ namespace RealisticFiring
         public HostGameplaySettings CaptureHostGameplay(Settings settings)
         {
             var live = LiveSettingsFlags.None;
-            if (settings == null || settings.RealisticCylinders) live |= LiveSettingsFlags.RealisticCylinders;
+            if (CorePatches.Cylinders && (settings == null || settings.RealisticCylinders)) live |= LiveSettingsFlags.RealisticCylinders;
             if (settings == null || settings.CabooseStove) live |= LiveSettingsFlags.CabooseStove;
             if (settings == null || settings.StartupShovelBoost) live |= LiveSettingsFlags.StartupShovelBoost;
             if (settings == null || settings.AutomaticFireDoor != Upgrades.UpgradeRule.NeverFitted) live |= LiveSettingsFlags.PrototypeAutoFireDoor;
@@ -102,45 +107,45 @@ namespace RealisticFiring
 
         public static Session FromHost(HostGameplaySettings host, Session ownSession) => new Session
         {
-            RealisticFireboxes = host.RealisticFireboxes,
+            RealisticFireboxes = host.RealisticFireboxes && CorePatches.Fireboxes,
             PreferRealisticSmoke = ownSession == null || ownSession.PreferRealisticSmoke,
-            RealisticSmoke = host.RealisticFireboxes && (ownSession == null || ownSession.PreferRealisticSmoke),
+            RealisticSmoke = host.RealisticFireboxes && CorePatches.Fireboxes && (ownSession == null || ownSession.PreferRealisticSmoke),
             CustomSmokeEffects = ownSession == null || ownSession.CustomSmokeEffects,
-            RealisticInjectors = host.RealisticInjectors,
-            InjectorSteamValves = host.InjectorSteamValves,
+            RealisticInjectors = host.RealisticInjectors && CorePatches.Injectors,
+            InjectorSteamValves = host.InjectorSteamValves && CorePatches.Injectors,
             FusiblePlugs = host.FusiblePlugs,
-            RealisticOilBurners = host.RealisticOilBurners,
+            RealisticOilBurners = host.RealisticOilBurners && CorePatches.OilBurners,
             FitBoosters = host.FitBoosters,
             FitFeedPumps = host.FitFeedPumps,
             RetrofitS282Stoker = host.RetrofitS282Stoker,
             StokerJams = host.StokerJams,
-            S282FeedPump = host.S282FeedPump,
+            S282FeedPump = host.S282FeedPump && CorePatches.Injectors,
             S282Booster = host.S282Booster,
             UnlistedEngines = host.UnlistedEngines,
-            S282OilBurner = host.S282OilBurner,
-            S060OilBurner = host.S060OilBurner,
+            S282OilBurner = host.S282OilBurner && CorePatches.OilBurners,
+            S060OilBurner = host.S060OilBurner && CorePatches.OilBurners,
             HotWaterStands = host.HotWaterStands,
         };
 
         public static Session From(Settings settings) => new Session
         {
-            RealisticFireboxes = settings.ReplaceStockFireboxes,
+            RealisticFireboxes = settings.ReplaceStockFireboxes && CorePatches.Fireboxes,
             PreferRealisticSmoke = settings.RealisticSmoke,
-            RealisticSmoke = settings.ReplaceStockFireboxes && settings.RealisticSmoke,
+            RealisticSmoke = settings.ReplaceStockFireboxes && CorePatches.Fireboxes && settings.RealisticSmoke,
             CustomSmokeEffects = settings.CustomSmokeEffects,
-            RealisticInjectors = settings.RealisticInjectors,
-            InjectorSteamValves = settings.RealisticInjectors && settings.SeparateInjectorSteamValve,
+            RealisticInjectors = settings.RealisticInjectors && CorePatches.Injectors,
+            InjectorSteamValves = settings.RealisticInjectors && CorePatches.Injectors && settings.SeparateInjectorSteamValve,
             FusiblePlugs = settings.FusiblePlugs,
-            RealisticOilBurners = settings.RealisticOilBurners,
+            RealisticOilBurners = settings.RealisticOilBurners && CorePatches.OilBurners,
             FitBoosters = settings.FitBoosters,
             FitFeedPumps = settings.FitFeedPumps,
             RetrofitS282Stoker = settings.S282Stoker != Upgrades.UpgradeRule.NeverFitted,
             StokerJams = settings.StokerJams,
             S282Booster = settings.S282Booster != Upgrades.UpgradeRule.NeverFitted,
-            S282FeedPump = settings.RealisticInjectors && settings.S282FeedPump != Upgrades.UpgradeRule.NeverFitted,
+            S282FeedPump = settings.RealisticInjectors && CorePatches.Injectors && settings.S282FeedPump != Upgrades.UpgradeRule.NeverFitted,
             UnlistedEngines = settings.UnlistedLocomotives,
-            S282OilBurner = settings.RealisticOilBurners && settings.S282OilBurner != Upgrades.UpgradeRule.NeverFitted,
-            S060OilBurner = settings.RealisticOilBurners && settings.S060OilBurner != Upgrades.UpgradeRule.NeverFitted,
+            S282OilBurner = settings.RealisticOilBurners && CorePatches.OilBurners && settings.S282OilBurner != Upgrades.UpgradeRule.NeverFitted,
+            S060OilBurner = settings.RealisticOilBurners && CorePatches.OilBurners && settings.S060OilBurner != Upgrades.UpgradeRule.NeverFitted,
             HotWaterStands = settings.HotWaterAtEveryStand,
         };
     }

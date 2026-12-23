@@ -9,7 +9,6 @@ using DV.HUD;
 using DV.KeyboardInput;
 using DV.Simulation.Ports;
 using LocoSim.Implementations;
-using Newtonsoft.Json;
 using RealisticFiring.Sim;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -51,18 +50,13 @@ namespace RealisticFiring.Visuals
             note = null;
             if (car.carLivery?.id != "LocoS282A" || rig.Circuits.Count != 1 || rig.Circuits[0].Added == null)
                 return false;
-            var path = Path.Combine(Main.Mod.Path, ModelFile);
             if (!attempted)
             {
                 attempted = true;
-                if (!File.Exists(path)) return false;
+                if (!File.Exists(Path.Combine(Main.Mod.Path, ModelFile))) return false;
                 try
                 {
-                    if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
-                    var loaded = JsonConvert.DeserializeObject<S282InjectorData>(File.ReadAllText(path));
-                    if (loaded == null) throw new InvalidDataException("Empty injector model");
-                    loaded.Validate();
-                    data = loaded;
+                    data = ModelFiles.Take(ModelFile, S282InjectorData.Read);
                 }
                 catch (Exception e) { Main.Mod.Logger.Warning("S282 injector left stock: " + e.Message); }
             }
@@ -156,9 +150,7 @@ namespace RealisticFiring.Visuals
                     part.transform.SetParent(parent, false);
                     part.transform.position = cab.TransformPoint(V(p.Pivot));
                     part.transform.rotation = cab.rotation;
-                    var mesh = InjectorModelMesh.Create(p);
-                    lifetime.Meshes.Add(mesh);
-                    part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    part.AddComponent<MeshFilter>().sharedMesh = InjectorModelMesh.Shared(p);
                     var renderer = part.AddComponent<MeshRenderer>();
                     renderer.sharedMaterial = chosen[p.Material];
                     if (p.Role == "water" || p.Role == "steam")
@@ -306,14 +298,19 @@ namespace RealisticFiring.Visuals
             var stock = S282GaugePlumbing.Unwarped(filter != null ? filter.sharedMesh : null);
             if (filter == null || stock == null || stock.name != mask.MeshName)
                 throw new InvalidDataException("Stock injector fitting mesh changed: " + mask.Path);
+            // Every S282's cab has the same stock mesh: cut once, for all of them.
+            if (InjectorModelMesh.TryShared(stock, mask, out var shared))
+            {
+                lifetime.Cuts.Add((filter, stock, shared));
+                return;
+            }
             var readable = stock.isReadable ? stock : car.GetComponentsInChildren<MeshFilter>(true)
                 .Select(f => f.sharedMesh).FirstOrDefault(m => m != null && m.isReadable && m.name == mask.MeshName
                     && m.vertexCount == mask.VertexCount && InjectorModelMesh.GeometryHash(m) == mask.GeometryHash);
-            if (readable == null || InjectorModelMesh.GeometryHash(readable) != mask.GeometryHash)
+            // Cut checks its geometry.
+            if (readable == null)
                 throw new InvalidDataException("Stock fitting geometry differs; keeping its original cab");
-            var cut = InjectorModelMesh.Cut(readable, mask);
-            lifetime.Meshes.Add(cut);
-            lifetime.Cuts.Add((filter, stock, cut));
+            lifetime.Cuts.Add((filter, stock, InjectorModelMesh.Share(stock, mask, InjectorModelMesh.Cut(readable, mask))));
         }
 
         private static Vector3 V(float[] v) => new Vector3(v[0], v[1], v[2]);

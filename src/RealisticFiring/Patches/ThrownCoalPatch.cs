@@ -39,10 +39,6 @@ namespace RealisticFiring.Patches
     /// <summary>Where a lump in flight lands on a firebox's drawn bed.</summary>
     internal static class ThrownCoal
     {
-        // The flight is followed in steps this long, s, for at most this long.
-        private const float Step = 0.01f;
-        private const float LongestFlight = 1.5f;
-
         /// <summary>
         /// Where <paramref name="lump"/>, flying as it is now against the cab,
         /// lands on <paramref name="firebox"/>'s drawn coal: across (0 left, 1
@@ -57,21 +53,11 @@ namespace RealisticFiring.Patches
             var carBody = car.GetComponent<Rigidbody>();
             var position = lump.position;
             var velocity = lump.velocity - (carBody != null ? carBody.GetPointVelocity(position) : Vector3.zero);
-            var gravity = Physics.gravity;
-            var box = bed.BoxPoint(position);
-            for (var t = 0f; t < LongestFlight; t += Step)
-            {
-                across = Mathf.Clamp01(box.x);
-                along = Mathf.Clamp01(box.y);
-                // Past the door, down on the coal, or at the tubeplate.
-                if (box.y >= 1f || box.y > 0f && box.z <= bed.SurfaceHeight(across, along))
-                    return true;
-                position += velocity * Step;
-                velocity += gravity * Step;
-                box = bed.BoxPoint(position);
-            }
-            across = Mathf.Clamp01(box.x);
-            along = Mathf.Clamp01(box.y);
+            // The bed's box gives across, along, up; the flight, across, up, along.
+            var start = bed.BoxPoint(position);
+            CarPoint Box(Vector3 v) => new CarPoint(v.x, v.z, v.y);
+            (across, along) = ShovelThrow.Landing(Box(start), Box(bed.BoxPoint(position + velocity) - start),
+                Box(bed.BoxPoint(position + Physics.gravity) - start), bed.SurfaceHeight);
             return true;
         }
     }

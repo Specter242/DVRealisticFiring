@@ -59,11 +59,7 @@ namespace RealisticFiring.Visuals
                 : SeatFor(car.carLivery.id);
         }
 
-        private static readonly Dictionary<string, Vector3> SocketFromDump = new Dictionary<string, Vector3>
-        {
-            ["LocoS282A"] = new Vector3(0.069f, 0f, 0f),
-            ["LocoS060"] = new Vector3(-0.0737f, -0.0088f, 0f),
-        };
+        // Deck-plate second socket offsets live in LocomotiveProfiles (Cab.DropGrateSocket).
         private const string DumpHolderPath = "Center/CoalDump";
         private const string DumpControlName = "C_CoalDump";
         private const float SocketLeverScale = 1.01f;
@@ -149,7 +145,7 @@ namespace RealisticFiring.Visuals
             root.transform.SetParent(interior, false);
 
             System.Func<string> hover = () => $"{RealisticFirebox.DropGrateControl.Label}: {(port.Value > 0.5f ? "open" : "closed")}";
-            if (SocketFromDump.TryGetValue(car.carLivery.id, out var socket) && dump.name == DumpControlName && car.carLivery.interiorPrefab != null)
+            if (LocomotiveProfiles.For(car)?.Cab.DropGrateSocket is Vector3 socket && dump.name == DumpControlName && car.carLivery.interiorPrefab != null)
             {
                 var socketed = BuildInSocket(car.carLivery.interiorPrefab.transform, socket, root.transform, interior, dump, port, hover);
                 if (socketed != null)
@@ -183,14 +179,15 @@ namespace RealisticFiring.Visuals
                 floor = spot + car.transform.up * FallbackRise;
             }
 
-            var pedestal = car.carLivery.id == SantaFeBr95Fittings.Br95
+            var grateFit = LocomotiveProfiles.For(car)?.Cab.Fittings?.DropGrate;
+            var pedestal = grateFit is ModeledFitting gf && gf.Source == FittingModelSource.SantaFeBr95
 #if !PUBLIC_RELEASE
-                && !DevPlacements.ContainsKey(car.carLivery.id)
+                && (!gf.HonorDevOverride || !DevPlacements.ContainsKey(car.carLivery.id))
 #endif
-                ? SantaFeBr95Fittings.Get("grate95") : null;
+                ? SantaFeBr95Fittings.Get(gf.Key) : null;
             if (pedestal != null)
             {
-                floor = SantaFeBr95Fittings.Mount(car, root.transform, "grate95", pedestal, cabPrefab).position;
+                floor = SantaFeBr95Fittings.Mount(car, root.transform, grateFit.Value.Key, pedestal, cabPrefab).position;
                 onFloor = true;
             }
             var holder = StokerCab.BuildFloorLever(cabPrefab, root.transform, car, floor, RealisticFirebox.DropGrateControl.Id,

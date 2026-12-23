@@ -119,9 +119,10 @@ namespace RealisticFiring.Sim
 
         /// <summary>
         /// Whether the leaks are worked out here: an engine the model works that runs the stock tick, whose flat
-        /// cylinder-cock loss <c>CylinderCockLeakPatch</c> takes out. A modded engine with its own tick keeps its own.
+        /// cylinder-cock loss <c>CylinderCockLeakPatch</c> takes out. A modded engine with its own tick keeps its own,
+        /// and with that patch not in the tick every engine keeps the stock's.
         /// </summary>
-        public static bool Leaky(ReciprocatingSteamEngine engine) => Works(engine) && engine.GetType() == typeof(ReciprocatingSteamEngine);
+        public static bool Leaky(ReciprocatingSteamEngine engine) => Patches.CylinderCockLeakPatch.TakenOut && Works(engine) && engine.GetType() == typeof(ReciprocatingSteamEngine);
 
         /// <summary>
         /// This tick's leaks at <paramref name="pressure"/> bar in the cylinder under admission, from the cocks'

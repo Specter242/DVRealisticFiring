@@ -8,7 +8,7 @@ namespace RealisticFiring.Core
         /// <summary>Water boiled off this step, kg.</summary>
         public float Boiled;
 
-        /// <summary>The feed water's dissolved solids, ppm.</summary>
+        /// <summary>The feed water's dissolved solids at the scale buildup pace, ppm.</summary>
         public float FeedSolids;
 
         /// <summary>The boiler's heating surface, m².</summary>
@@ -16,6 +16,9 @@ namespace RealisticFiring.Core
 
         /// <summary>The fire's soot, 0 to 1 (a coal fire's soot density; none for oil, whose flues are its own).</summary>
         public float Soot;
+
+        /// <summary>Coal is burning. Starters alone can also drive gas through the tubes.</summary>
+        public bool BurningCoal;
 
         /// <summary>The flue gas's flow against the fire's full, 0 to 1.</summary>
         public float GasFlow;
@@ -38,11 +41,16 @@ namespace RealisticFiring.Core
         /// <summary>
         /// Soot's loss gained per second at full soot and full gas flow, and the
         /// share scoured out per second at full flow, going as the flow's
-        /// square: black smoke at half flow loses about 5 % in an hour; at full
-        /// flow the tubes scour clean over half an hour (inferred).
+        /// square. Black smoke at half flow costs about 4 % in an hour.
+        /// At full flow the excess falls by about two thirds in half an hour.
         /// </summary>
         public const float SootDeposit = 5.6e-5f;
         public const float SootScour = 5.6e-4f;
+
+        // A clean stack can read zero when all the volatile gas burns. Fine
+        // solids still ride the gas from a burning coal bed. Count those in
+        // the tube deposit only, enough for 0.38% loss in six hours at half flow.
+        private const float CleanCoalDeposit = 0.02f;
 
         /// <summary>The share of the scale a washout loosens and washes out.</summary>
         public const float WashoutScale = 0.5f;
@@ -66,7 +74,7 @@ namespace RealisticFiring.Core
                 return;
             ScaleMass += Math.Max(0f, inputs.Boiled) * Math.Max(0f, inputs.FeedSolids) * 1e-6f * ScaleShare;
             var flow = Math.Max(0f, Math.Min(1f, inputs.GasFlow));
-            var soot = Math.Max(0f, Math.Min(1f, inputs.Soot));
+            var soot = Math.Max(inputs.BurningCoal ? CleanCoalDeposit : 0f, Math.Min(1f, inputs.Soot));
             var change = SootDeposit * soot * flow - SootScour * flow * flow * SootLoss;
             SootLoss = Math.Max(0f, Math.Min(MostLoss, SootLoss + change * dt));
         }

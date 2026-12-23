@@ -193,29 +193,35 @@ namespace RealisticFiring.Patches
             max - min > 1e-4f ? (value - min) / (max - min) : 0.5f;
     }
 
- internal static class FireboxAim
+    /// <summary>
+    /// Where a look into a realistic firebox aims, by the player's setting.
+    /// The keypad maps the firehole to rows of the grate, high to the front.
+    /// Grate aim takes the spot on the drawn bed, falling back to the full
+    /// door grid without drawing it when the look misses the bed.
+    /// </summary>
+    internal static class FireboxAim
     {
-        public static bool TryAim(Ray ray, ItemUseTarget target, TrainCar car, RealisticFirebox firebox, out float across, out float depth) =>
-            TryAim(ray, target, car, firebox, out across, out depth, out _);
-
-        /// <summary>As <see cref="TryAim(Ray, ItemUseTarget, TrainCar, RealisticFirebox, out float, out float)"/>, with the firehole's rectangle in the firing frame, or none when aiming at the grate.</summary>
-        public static bool TryAim(Ray ray, ItemUseTarget target, TrainCar car, RealisticFirebox firebox, out float across, out float depth, out Bounds hole)
+        public static bool TryAim(Ray ray, ItemUseTarget target, TrainCar car, RealisticFirebox firebox, DoorAimKind kind, out DoorAimSample aim)
         {
-            hole = default;
-            var grate = Main.Settings.Aim == ShovelAim.Grate;
-            if (grate && Visuals.ZonedCoalBed.TryGet(firebox, out var bed) && bed.TryAim(ray, out across, out depth))
+            aim = default;
+            var method = Main.Settings.Aim;
+            if (method == ShovelAim.Grate && Visuals.ZonedCoalBed.TryGet(firebox, out var bed)
+                && bed.TryAim(ray, out var across, out var depth))
+            {
+                aim = new DoorAimSample(DoorAim.ZoneFor(across, depth), across, depth, kind, Time.time);
                 return true;
+            }
             var firing = FiringFrame.Of(car);
             if (!ShovelHoverPatch.TryMeasure(ray, target, firing, out across, out depth, out var box))
                 return false;
             var opening = FireholeOpening.For(car, box);
-            if (!grate)
-                hole = opening.Bounds;
             if (opening.TryPlace(ray, firing, out var holeAcross, out var holeUp))
             {
                 across = holeAcross;
                 depth = holeUp;
             }
+            var keypad = new KeypadLayout(LocomotiveProfiles.For(car), method);
+            aim = keypad.Sample(across, depth, kind, Time.time, firing, method == ShovelAim.Grate ? default : opening.Bounds);
             return true;
         }
     }
@@ -265,11 +271,8 @@ namespace RealisticFiring.Patches
             aim = default;
             var handler = shovel.GetComponent<GrabHandlerItem>();
             var grabber = handler != null ? handler.GetGrabber() : null;
-            if (grabber == null || grabber.Cursor == null
-                || !FireboxAim.TryAim(grabber.Cursor.GetRay(), target, car, firebox, out var across, out var depth, out var box))
-                return false;
-            aim = new DoorAimSample(DoorAim.ZoneFor(across, depth), across, depth, KindOf(shovel), Time.time, FiringFrame.Of(car), box);
-            return true;
+            return grabber != null && grabber.Cursor != null
+                && FireboxAim.TryAim(grabber.Cursor.GetRay(), target, car, firebox, KindOf(shovel), out aim);
         }
 
         /// <summary>At the click that starts a throw or rake: holds where it points.</summary>

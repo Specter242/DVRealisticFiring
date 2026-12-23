@@ -63,11 +63,12 @@ namespace RealisticFiring
         // of the live door's opening angle. The bench can refine this fit.
         private static bool SeedNative(TrainCar car)
         {
-            if (car == null || car.carLivery == null || car.carLivery.id != Visuals.QjStokerCab.Livery)
+            var doorPath = Sim.LocomotiveProfiles.For(car)?.NativeFireholeDoorPath;
+            if (doorPath == null)
                 return false;
             if (TryFitted(car.carLivery.id, out _)) return true;
             var prefab = car.carLivery.interiorPrefab != null ? car.carLivery.interiorPrefab.transform : null;
-            var door = prefab != null ? prefab.Find("fireboxdoor ") : null;
+            var door = prefab != null ? prefab.Find(doorPath) : null;
             if (door == null) return false;
             Bounds? bounds = null;
             foreach (var renderer in door.GetComponentsInChildren<MeshRenderer>(true))
@@ -102,7 +103,7 @@ namespace RealisticFiring
             return TryHole(car.carLivery.id, out _);
         }
 
-        private FireholeOpening(Vector3 min, Vector3 max, bool peephole = false)
+        internal FireholeOpening(Vector3 min, Vector3 max, bool peephole = false)
         {
             Min = min;
             Max = max;
@@ -180,9 +181,13 @@ namespace RealisticFiring
         /// </summary>
         public bool TryPlace(Ray ray, Transform car, out float across, out float up)
         {
+            return TryPlaceLocal(car.InverseTransformPoint(ray.origin), car.InverseTransformDirection(ray.direction), out across, out up);
+        }
+
+        // Also used by the headset-free replay with blade poses in the firing frame.
+        internal bool TryPlaceLocal(Vector3 origin, Vector3 direction, out float across, out float up)
+        {
             across = up = 0f;
-            var origin = car.InverseTransformPoint(ray.origin);
-            var direction = car.InverseTransformDirection(ray.direction);
             if (direction.z <= 1e-4f)
                 return false;
             var t = (Min.z - origin.z) / direction.z;

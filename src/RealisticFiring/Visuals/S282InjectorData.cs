@@ -49,6 +49,16 @@ namespace RealisticFiring.Visuals
             public int[][] RemovedTriangles { get; set; }
         }
 
+        /// <summary>Reads and checks the model file; from any thread.</summary>
+        internal static S282InjectorData Read(string path)
+        {
+            if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
+            var loaded = ModelFiles.Parse<S282InjectorData>(path);
+            if (loaded == null) throw new InvalidDataException("Empty injector model");
+            loaded.Validate();
+            return loaded;
+        }
+
         internal void Validate()
         {
             if (Version != 3 || !Prototype || Credit != "Injector model: Lilla" || !Hash(SourceSha256))

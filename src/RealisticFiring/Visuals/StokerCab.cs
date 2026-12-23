@@ -230,14 +230,14 @@ namespace RealisticFiring.Visuals
                 return "the stoker is not fitted (an upgrade at a career manager): no manifold in the cab";
             }
 
-            if (car.carLivery.id == QjStokerCab.Livery)
+            var cabProfile = LocomotiveProfiles.For(car.carLivery.id)?.Cab;
+            if (cabProfile?.StokerModel?.UsesQjBank == true)
             {
                 TrackInterior(car, interior);
                 return QjStokerCab.Attach(car, interior, flow);
             }
 
             // The anchor valve on the fireman's side: the one furthest to the left.
-            var cabProfile = LocomotiveProfiles.For(car.carLivery.id)?.Cab;
             var anchorPort = cabProfile?.StokerAnchorPort
                 ?? (MakerFitRegistry.TryGetStokerAnchorPort(car.carLivery.id, out var makerAnchor) ? makerAnchor : StokerPort);
             var anchor = interior.GetComponentsInChildren<InteractablePortFeeder>(false)
@@ -382,10 +382,10 @@ namespace RealisticFiring.Visuals
             tracer.TwoPerson = twoPerson;
             var frame = root.transform;
             var mount = mountAnchor.parent != null ? mountAnchor.parent : mountAnchor;
-            // The Hudson's manifold follows its tilted native stoker mount, including bench adjustments.
-            var hudson = car.carLivery.id == S282ManifoldModel.Hudson;
-            var customCab = hudson || model.IsNorthern;
-            if (hudson)
+            // A cab whose manifold follows its tilted native stoker mount (such as the Hudson), including bench adjustments.
+            var followsMount = LocomotiveProfiles.For(car.carLivery.id)?.Cab.StokerModel?.FollowsNativeMount == true;
+            var customCab = followsMount || model.IsNorthern;
+            if (followsMount)
                 PlaceByValve(car, mount, frame, PlacementFor(car));
             else
             {
@@ -642,7 +642,7 @@ namespace RealisticFiring.Visuals
         {
             var move = LeverMoveFor(car);
             var above = aboveOverride ?? (frame.TransformPoint(LeverAbove) + car.transform.TransformVector(move));
-            var qj = car.carLivery.id == QjStokerCab.Livery;
+            var qj = LocomotiveProfiles.For(car)?.Cab.StokerModel?.UsesQjBank == true;
             Vector3 floor;
             var onFloor = qj;
             if (qj) floor = QjStokerCab.LeverFloor(car, move);
@@ -668,7 +668,7 @@ namespace RealisticFiring.Visuals
         }
 
         /// <summary>Whether <paramref name="livery"/> uses the modeled stoker reverse handle rather than the stock floor lever.</summary>
-        internal static bool UsesModeledLever(string livery) => livery == S282ManifoldModel.Hudson || livery == "FEF-3";
+        internal static bool UsesModeledLever(string livery) => LocomotiveProfiles.For(livery)?.Cab.StokerModel?.UsesModeledLever == true;
 
         // Hudson (Locomotive Firing Course, 1944, p. 34): a left-wall pivot with a bent grip.
         // The long arm points aft, so positive travel about -X lowers it into Forward.
@@ -762,8 +762,8 @@ namespace RealisticFiring.Visuals
             var control = holder.Find(SourceLeverControl);
             holder.rotation = facing * Quaternion.Inverse(control.localRotation);
             holder.position += floor + up * PivotAboveFloor - control.position;
-            if (car.carLivery.id == QjStokerCab.Livery)
-                QjStokerCab.Mount(holder, cabPrefab, "qjPedestal", control.localPosition);
+            if (LocomotiveProfiles.For(car)?.Cab.Fittings?.FloorLeverPedestal is ModeledFitting ped && ped.Source == FittingModelSource.Qj)
+                QjStokerCab.Mount(holder, cabPrefab, ped.Key, control.localPosition);
 
             if (!RewireNotchedLever(control, portId, port, notches, hover))
             {

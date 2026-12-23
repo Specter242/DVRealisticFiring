@@ -24,7 +24,7 @@ namespace RealisticFiring.Core
             Metric = new Scale(bar, barStep);
         }
 
-        public byte[] Render(int size, float startRad, float sweepRad)
+        public byte[] Render(int size, float startRad, float sweepRad, bool everyCore = false)
         {
             var scale = Metric;
 #else
@@ -43,14 +43,14 @@ namespace RealisticFiring.Core
         public Scale For(bool imperial) => imperial ? Imperial : Metric;
 
         // At the same point on the bezel, the same soot and rust stay in place on switching units.
-        public byte[] Render(int size, bool imperial, float startRad, float sweepRad)
+        public byte[] Render(int size, bool imperial, float startRad, float sweepRad, bool everyCore = false)
         {
             var scale = For(imperial);
 #endif
             int seed = 17;
             foreach (char ch in Title)
                 seed = unchecked(31 * seed + ch);
-            var pixels = GaugeFaceArt.RenderPixels(size, scale.Max, scale.Step, startRad, sweepRad, seed);
+            var pixels = GaugeFaceArt.RenderPixels(size, scale.Max, scale.Step, startRad, sweepRad, seed, everyCore);
             var radius = size * .5f;
             var center = radius - .5f;
             var count = (int)Math.Round(scale.Max / scale.Step);

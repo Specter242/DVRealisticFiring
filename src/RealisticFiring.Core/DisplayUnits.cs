@@ -15,11 +15,19 @@ namespace RealisticFiring.Core
 
         public string Pressure(float bar, string format = "F1") => bar.ToString(format) + " bar";
         public string Mass(float kg, string format = "F1") => kg.ToString(format) + " kg";
-        public string Volume(float liters) => liters.ToString("F1") + " L";
+        public string Volume(float liters, string format = "F1") => liters.ToString(format) + " L";
         public string Temperature(float celsius) => $"{celsius:F0} °C";
         public string TemperatureRise(float degrees) => $"{degrees:F0} °C";
         public string TrainMass(float kg) => $"{kg / 1000f:F0} t";
         public string Distance(float meters) => $"{meters / 1000f:F1} km";
+
+        /// <summary>A distance in <see cref="DistanceUnit"/>s, for a figure per one of them.</summary>
+        public float DistanceValue(float meters) => meters / 1000f;
+        public string DistanceUnit => "km";
+
+        /// <summary>A place ahead on the road: to the hundred meters under a kilometer, never none.</summary>
+        public string RoadDistance(float meters) => meters < 950f
+            ? $"{System.Math.Max(1d, System.Math.Round(meters / 100f)) * 100d:F0} m" : Distance(meters);
     }
 #else
     public enum UnitMode { Auto, Metric, Imperial }
@@ -54,11 +62,19 @@ namespace RealisticFiring.Core
 
         public string Pressure(float bar, string format = "F1") => PressureValue(bar).ToString(format) + (Imperial ? " psi" : " bar");
         public string Mass(float kg, string format = "F1") => MassValue(kg).ToString(format) + (Imperial ? " lb" : " kg");
-        public string Volume(float liters) => VolumeValue(liters).ToString("F1") + (Imperial ? " gal" : " L");
+        public string Volume(float liters, string format = "F1") => VolumeValue(liters).ToString(format) + (Imperial ? " gal" : " L");
         public string Temperature(float celsius) => Imperial ? $"{TemperatureValue(celsius):F0} °F" : $"{celsius:F0} °C";
         public string TemperatureRise(float degrees) => Imperial ? $"{degrees * 1.8f:F0} °F" : $"{degrees:F0} °C";
         public string TrainMass(float kg) => Imperial ? $"{kg / 907.18474f:F0} tons" : $"{kg / 1000f:F0} t";
         public string Distance(float meters) => Imperial ? $"{meters / 1609.344f:F1} mi" : $"{meters / 1000f:F1} km";
+
+        /// <summary>A distance in <see cref="DistanceUnit"/>s, for a figure per one of them.</summary>
+        public float DistanceValue(float meters) => meters / (Imperial ? 1609.344f : 1000f);
+        public string DistanceUnit => Imperial ? "mi" : "km";
+
+        /// <summary>A place ahead on the road: to the hundred meters under a kilometer, or the tenth of a mile, never none.</summary>
+        public string RoadDistance(float meters) => Imperial ? Distance(System.Math.Max(160.9344f, meters))
+            : meters < 950f ? $"{System.Math.Max(1d, System.Math.Round(meters / 100f)) * 100d:F0} m" : Distance(meters);
     }
 #endif
 }

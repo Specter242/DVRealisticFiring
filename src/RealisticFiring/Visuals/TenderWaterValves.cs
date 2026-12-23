@@ -70,6 +70,8 @@ namespace RealisticFiring.Visuals
                 return $"tender water valves: no '{SourceHolder}' to copy";
             var root = new GameObject(RootName).transform;
             root.SetParent(interactables, false);
+            // The slides are placed by the car, and hang from its interior: as one, moving or not (CabFrame).
+            CabRay.Settle(car);
             return "tender water valves: " + string.Join("; ", handles.Select(h => Build(car, root, source, h)));
         }
 

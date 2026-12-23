@@ -143,7 +143,7 @@ namespace RealisticFiring.Visuals
                             : Build(car, interior, root, feeder, circuit, valve));
                 }
             }
-            CabWaterRegulators.Finish(regulators);
+            CabWaterRegulators.Finish(regulators, root);
             return (rig.Circuits.Any(c => c.OwnLeverIsSteam) ? "injector water regulators: " : "injector steam levers: ") + string.Join("; ", notes);
         }
 
@@ -287,10 +287,11 @@ namespace RealisticFiring.Visuals
             control.gameObject.AddComponent<HoverName>().Source = () => SteamHover(circuit, valve);
             if (feeder.GetComponent<HoverName>() == null)
                 feeder.gameObject.AddComponent<HoverName>().Source = () => WaterHover(circuit);
-            if (car.carLivery.id == SantaFeBr95Fittings.SantaFe
-                && SantaFeBr95Fittings.Get("injector2901") is S282CabFittingsModel.Fitting stays
+            if (LocomotiveProfiles.For(car)?.Cab.Fittings?.InjectorWheel is ModeledFitting iw
+                && iw.Source == FittingModelSource.SantaFeBr95
+                && SantaFeBr95Fittings.Get(iw.Key) is S282CabFittingsModel.Fitting stays
                 && Globals.G.Types.TryGetLivery(SourceLivery, out var donor) && donor.interiorPrefab != null)
-                SantaFeBr95Fittings.Mount(car, frame, "injector2901", stays, donor.interiorPrefab.transform);
+                SantaFeBr95Fittings.Mount(car, frame, iw.Key, stays, donor.interiorPrefab.transform);
             frame.gameObject.SetActive(true);
             var move = dummyAt - stockAt;
             var plates = Plates(interior, stock, root, FeedPumpCab.InjectorPlate(interior, stock) is TextMeshPro water
@@ -360,14 +361,16 @@ namespace RealisticFiring.Visuals
             // it is copied switched off, to wake once set up: a lever reads
             // whether it steps as it wakes.
             var byHand = SpringFollowsHand.HandsTurnByForce;
-            var cock = car.carLivery.id == SantaFeBr95Fittings.Br95
+            var profileCab = LocomotiveProfiles.For(car.carLivery.id)?.Cab;
+            var steamFit = profileCab?.Fittings?.InjectorSteam;
+            var cock = steamFit is ModeledFitting sf && sf.Source == FittingModelSource.SantaFeBr95
 #if !PUBLIC_RELEASE
-                && !DevSeats.ContainsKey(car.carLivery.id)
+                && (!sf.HonorDevOverride || !DevSeats.ContainsKey(car.carLivery.id))
 #endif
-                ? SantaFeBr95Fittings.Get("injector95") : null;
+                ? SantaFeBr95Fittings.Get(sf.Key) : null;
             Transform waking = null;
             var modeled = BoringCabFittings.TryGet(car.carLivery.id, "steam", out var boringCock);
-            if (byHand || cock != null || modeled)
+            if (byHand || cock != null || modeled || profileCab?.InjectorSteamMount != null)
             {
                 waking = new GameObject(valve.Id).transform;
                 waking.gameObject.SetActive(false);
@@ -375,8 +378,30 @@ namespace RealisticFiring.Visuals
             }
             var holder = Object.Instantiate(source.Holder.gameObject, waking != null ? waking : root, false).transform;
             CopiedMaterials.Own(holder.gameObject);
-            holder.name = valve.Id;
+            holder.name = profileCab?.InjectorSteamMount != null ? source.Holder.name : valve.Id;
             var control = holder.Find(source.Control.name);
+            if (profileCab?.InjectorSteamMount is { } mount)
+            {
+                // Conversions replace the cab. Recreate the assembly before the joint wakes,
+                // independent of the water handle, physics pose and active colliders.
+                var cab = CabFrame.Of(car);
+                waking.SetPositionAndRotation(cab.TransformPoint(mount.Pivot), cab.rotation * Quaternion.Euler(mount.Face));
+                var joint = control.GetComponent<DV.CabControls.Spec.Lever>();
+                if (joint == null || !BindSteam(control, feeder, circuit, valve, byHand))
+                {
+                    Object.Destroy(waking.gameObject);
+                    return $"no working lever to copy beside '{feeder.name}'";
+                }
+                // Aim the +X spindle aft and center the full sweep on the gap between the pipes.
+                var midpoint = (joint.jointLimitMin + joint.jointLimitMax) / 2f;
+                holder.localRotation = Quaternion.Euler(0f, 90f, 0f) * Quaternion.AngleAxis(-midpoint, joint.jointAxis)
+                                       * Quaternion.Inverse(control.localRotation);
+                holder.localPosition = -(holder.localRotation * Vector3.Scale(holder.localScale, control.localPosition));
+                var label = Plates(interior, feeder.transform, waking, waking.TransformPoint(mount.Plate),
+                    waking.rotation * Quaternion.Inverse(cab.rotation));
+                waking.gameObject.SetActive(true);
+                return $"'{valve.Id}' on its cab mount by '{feeder.name}'" + label;
+            }
             holder.rotation = facing;
 
             var stock = feeder.transform;
@@ -394,7 +419,6 @@ namespace RealisticFiring.Visuals
 #endif
             var aim = stock.position + middle * (Across + seat.Move.x) + up * (Up + seat.Move.y);
             var proud = seat.Move.z;
-            var profileCab = LocomotiveProfiles.For(car.carLivery.id)?.Cab;
             var fixedSeat = profileCab?.InjectorSteamFixedSeat != null || MakerFitRegistry.TryGetInjectorSteamFixedOffset(car.carLivery.id, out _);
             var fromHandle = profileCab?.InjectorSteamFixedSeat
                 ?? (MakerFitRegistry.TryGetInjectorSteamFixedOffset(car.carLivery.id, out var makerFixed) ? makerFixed : Vector3.zero);
@@ -431,7 +455,7 @@ namespace RealisticFiring.Visuals
             if (cock != null)
             {
                 var donor = source.Holder.parent.parent; // Right/Sand in the S282 interior prefab
-                var stand = SantaFeBr95Fittings.Mount(car, root, "injector95", cock, donor);
+                var stand = SantaFeBr95Fittings.Mount(car, root, steamFit.Value.Key, cock, donor);
                 // Sander lever swings about local +X. Point it aft so the handle
                 // travels inboard in front of the gland, away from the blower.
                 holder.rotation = stand.rotation * Quaternion.Euler(0f, 90f, 0f);
@@ -440,38 +464,11 @@ namespace RealisticFiring.Visuals
                     target.radius = .065f;
                 SantaFeBr95Fittings.Label(stand, donor, cock.Plate);
             }
-            var move = holder.position - stock.position;
-
-            foreach (var input in control.GetComponents<MonoBehaviour>()
-                         .Where(c => StokerCab.InputComponents.Contains(c.GetType().Name)
-                                     || c.GetType().Name == "PercentageControlNames" || c.GetType().Name == "NotchedControlCustomNames")
-                         .ToList())
-                Object.DestroyImmediate(input);
-            var spec = control.GetComponent<DV.CabControls.Spec.Lever>();
-            if (spec != null)
-            {
-                spec.notches = InjectorValves.Notches.Length;
-                spec.useSteppedJoint = true;
-                spec.steppedValueUpdate = true;
-                spec.scrollWheelHoverScroll = 1f;
-                if (byHand)
-                {
-                    SpringFollowsHand.Unnotch(spec);
-                    SpringFollowsHand.HoldNotched(control.gameObject, InjectorSpec.SteamNotch);
-                }
-            }
-            control.gameObject.AddComponent<DV.HUD.NotchedControlCustomNames>().customNames = InjectorValves.Notches;
-            var cloneFeeder = control.GetComponent<InteractablePortFeeder>();
-            if (cloneFeeder == null)
+            if (!BindSteam(control, feeder, circuit, valve, byHand))
             {
                 Object.Destroy(waking != null ? waking.gameObject : holder.gameObject);
                 return $"the copied lever beside '{feeder.name}' has no feeder";
             }
-            cloneFeeder.portId = valve.PortId;
-            control.gameObject.AddComponent<SimControlBinder>().Bind(cloneFeeder, circuit.Added);
-            control.gameObject.AddComponent<HoverName>().Source = () => SteamHover(circuit, valve);
-            if (feeder.GetComponent<HoverName>() == null)
-                feeder.gameObject.AddComponent<HoverName>().Source = () => WaterHover(circuit);
             if (waking != null)
                 waking.gameObject.SetActive(true);
 
@@ -503,13 +500,46 @@ namespace RealisticFiring.Visuals
                     Quaternion.AngleAxis(turns.x - SeatTurns.x, upOnFace) * Quaternion.FromToRotation(-forward, normal));
             }
             // Add the fixed bearing after measuring the moving handle and its label.
-            if (car.carLivery.id == QjStokerCab.Livery && onBoiler)
-                QjStokerCab.Mount(holder, source.Holder.root, "qjInjector", control.localPosition);
+            if (steamFit is ModeledFitting qjFit && qjFit.Source == FittingModelSource.Qj && onBoiler)
+                QjStokerCab.Mount(holder, source.Holder.root, qjFit.Key, control.localPosition);
             var at = car.transform.InverseTransformPoint(control.position);
             var handle = car.transform.InverseTransformPoint(stock.position);
             return $"'{valve.Id}' {(onBoiler ? $"on the backhead ('{surfaceName}')" : fixedSeat ? "on its fixed seat" : sideSeat ? "on the side of its handle's fitting" : "beside (no backhead found)")} by '{feeder.name}' (its handle at ({handle.x:F2}, {handle.y:F2}, {handle.z:F2}) m) " +
                    $"at ({at.x:F2}, {at.y:F2}, {at.z:F2}) m, " +
                    $"a copy of the S282's sander lever" + plates;
+        }
+
+        private static bool BindSteam(Transform control, InteractablePortFeeder feeder, InjectorCircuit circuit,
+            StokerJetControls.Valve valve, bool byHand)
+        {
+            foreach (var input in control.GetComponents<MonoBehaviour>()
+                         .Where(c => StokerCab.InputComponents.Contains(c.GetType().Name)
+                                     || c.GetType().Name == "PercentageControlNames" || c.GetType().Name == "NotchedControlCustomNames")
+                         .ToList())
+                Object.DestroyImmediate(input);
+            var spec = control.GetComponent<DV.CabControls.Spec.Lever>();
+            if (spec != null)
+            {
+                spec.notches = InjectorValves.Notches.Length;
+                spec.useSteppedJoint = true;
+                spec.steppedValueUpdate = true;
+                spec.scrollWheelHoverScroll = 1f;
+                if (byHand)
+                {
+                    SpringFollowsHand.Unnotch(spec);
+                    SpringFollowsHand.HoldNotched(control.gameObject, InjectorSpec.SteamNotch);
+                }
+            }
+            control.gameObject.AddComponent<DV.HUD.NotchedControlCustomNames>().customNames = InjectorValves.Notches;
+            var cloneFeeder = control.GetComponent<InteractablePortFeeder>();
+            if (cloneFeeder == null)
+                return false;
+            cloneFeeder.portId = valve.PortId;
+            control.gameObject.AddComponent<SimControlBinder>().Bind(cloneFeeder, circuit.Added);
+            control.gameObject.AddComponent<HoverName>().Source = () => SteamHover(circuit, valve);
+            if (feeder.GetComponent<HoverName>() == null)
+                feeder.gameObject.AddComponent<HoverName>().Source = () => WaterHover(circuit);
+            return true;
         }
 
         // Where a cab's own lever is the injector's steam valve, up on the

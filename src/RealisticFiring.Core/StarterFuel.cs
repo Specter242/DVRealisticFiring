@@ -256,7 +256,9 @@ namespace RealisticFiring.Core
             coalCover = RagFuel.Positive(coalCover);
             coalFlux = RagFuel.Positive(coalFlux);
             neighborFlux = RagFuel.Positive(neighborFlux);
-            var steps = (int)Math.Ceiling(dt / MaxStep);
+            // A zone with no wood, char or rag in it has nothing to divide up:
+            // one step settles it, however long (a clock skip's are half a minute).
+            var steps = Mass > 0f ? (int)Math.Ceiling(dt / MaxStep) : 1;
             var h = dt / steps;
             float heat = 0f, air = 0f, support = 0f, smoke = 0f, flux = 0f;
             for (var s = 0; s < steps; s++)

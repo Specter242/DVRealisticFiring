@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.Serialization;
 using HarmonyLib;
 using RealisticFiring.Patches;
 
@@ -58,6 +59,41 @@ namespace RealisticFiring.AdapterCheck
                     "a patch inside a class with a missing game field is left off and named, and the next still applies");
                 harmony.UnpatchAll(id);
 
+                // #450: a core patch out leaves its part stock, and only its part; a fitting's leaves none.
+                var savedSettings = Main.Settings;
+                try
+                {
+                    Main.Settings = new Settings { RealisticCylinders = true };
+                    var fitting = CorePatches.Note(new[] { typeof(CabRopePatch).FullName });
+                    var on = Sim.EngineCylinders.Enabled && CorePatches.Fireboxes && CorePatches.Injectors;
+                    var cylinders = CorePatches.Note(new[] { typeof(CylinderMeanTorquePatch).FullName });
+                    var off = !Sim.EngineCylinders.Enabled && CorePatches.Fireboxes && CorePatches.Injectors;
+                    CorePatches.Note(new string[0]);
+                    var hosted = Session.From(new Settings()).CaptureHostGameplay(new Settings());
+                    CorePatches.Note(new[] { typeof(StockOilBurnerPatch).FullName });
+                    var oil = Session.From(new Settings());
+                    var oilOff = !oil.RealisticOilBurners && !oil.S282OilBurner && !oil.S060OilBurner && oil.RealisticFireboxes && oil.RealisticInjectors;
+                    CorePatches.Note(new[] { typeof(OilControlsPatch).FullName });
+                    oilOff &= !Session.From(new Settings()).RealisticOilBurners;
+                    CorePatches.Note(new[] { typeof(FireboxDefinitionPatch).FullName });
+                    var coal = Session.From(new Settings());
+                    var guest = Session.FromHost(hosted, null);
+                    var coalOff = !coal.RealisticFireboxes && !coal.RealisticSmoke && !coal.RealisticOilBurners && !coal.S282OilBurner
+                                  && !guest.RealisticFireboxes && !guest.RealisticOilBurners && !guest.S282OilBurner && guest.RealisticInjectors;
+                    check(oilOff && coalOff, "with an oil burner's or the fireboxes' patch out no oil fire is built either, whatever the settings or a host say");
+                    CorePatches.Note(new[] { typeof(SimControllerPatch).FullName });
+                    var all = !CorePatches.Cylinders && !CorePatches.Fireboxes && !CorePatches.Injectors;
+                    check(fitting == null && on && cylinders == "the cylinders" && off && all,
+                        "a failed core patch leaves its own part of the simulation stock, and a failed fitting's leaves none");
+                }
+                finally
+                {
+                    Main.Settings = savedSettings;
+                    CorePatches.Note(new string[0]);
+                }
+                CylinderCockLeakPatch.Transpiler(new[] { new CodeInstruction(System.Reflection.Emit.OpCodes.Ret) }).ToList();
+                check(!CylinderCockLeakPatch.TakenOut, "an engine tick without the stock's cylinder-cock loss leaves the leaks to the stock too");
+
                 errors.Clear();
                 var guarded = TickGuard.Guarded(types).ToList();
                 var unguarded = TickGuard.Install(harmony, types, errors.Add);
@@ -80,6 +116,24 @@ namespace RealisticFiring.AdapterCheck
                 catch (Exception) { escaped++; }
                 check(escaped == 0 && ThrowingStep.Ran == 6 && Faults.CountAt("ThrowingStep.Tick") == 5 && Faults.CountAt("ThrowingStep.GetSaveStateData") == 1 && saved == null && Faults.Places == 2,
                     $"a step that throws every tick is ended by its guard and counted ({Faults.CountAt("ThrowingStep.Tick")} of 5), and a save hook that throws returns nothing");
+                Faults.Report("ThrowingStep.Tick", null, new ArithmeticException("another"));
+                check(Faults.Places == 2 && Faults.CountAt("ThrowingStep.Tick") == 6 && Faults.Summary().Contains("ArithmeticException, 1 times") && !Faults.Summary().Contains("another") && Faults.Summary().Split('\n').Length == 3,
+                    "a different failure at the same place is kept apart, and a bug report lists each by its kind, without its message");
+                // A car half built: the game gives it no number.
+                var unnumbered = (TrainCar)FormatterServices.GetUninitializedObject(typeof(TrainCar));
+                AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr").SetValue(unnumbered, new IntPtr(1));
+                var number = AccessTools.Field(typeof(TrainCar), "logicCar");
+                var none = FormatterServices.GetUninitializedObject(number.FieldType);
+                AccessTools.Field(number.FieldType, "ID").SetValue(none, "");
+                number.SetValue(unnumbered, none);
+                Faults.Report("a half-built car", unnumbered, new ArithmeticException());
+                check(Faults.Summary().Contains("\n  a half-built car: "), "a failure on a car with no number is listed by its place alone");
+                var installed = new Settings();
+                installed.MoveOldKeys();
+                installed.ApplyNewDefaults();
+                check(BugReport.Changed(new Settings()) == "all as they come" && BugReport.Changed(installed) == "all as they come"
+                      && BugReport.Changed(new Settings { ClinkerTendency = 0.3f, GiveFireIron = true, ToldFirstSteps = true }) == "ClinkerTendency=0.3",
+                    "a bug report names the settings that were changed, and no pressed button or shown notice");
             }
             finally
             {

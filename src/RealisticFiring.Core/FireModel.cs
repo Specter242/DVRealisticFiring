@@ -42,11 +42,11 @@ namespace RealisticFiring.Core
         private const float EmberMass = 0.05f;
         private const float EmberBurnRate = 0.0005f;
 
-        private readonly FireboxParameters parameters;
+        private FireboxParameters parameters;
         private readonly FireTuning tuning;
         private readonly ZoneState[] zones = new ZoneState[GrateLayout.ZoneCount];
         private readonly float zoneArea = 1f / GrateLayout.ZoneCount;
-        private readonly float referenceZoneMass;
+        private float referenceZoneMass;
         private readonly float ignitionTime;
         private readonly float carbonBurnTime;
 
@@ -71,6 +71,19 @@ namespace RealisticFiring.Core
 
             Temperature = 100f;
             WeighDraft();
+        }
+
+        /// <summary>Follow a maker's live resize without relighting the bed or clearing ash and clinker.</summary>
+        public void SetCapacity(float capacity)
+        {
+            if (capacity == parameters.MaxCoalCapacity)
+                return;
+            if (!(capacity > 0f) || float.IsInfinity(capacity))
+                throw new ArgumentOutOfRangeException(nameof(capacity));
+            parameters = new FireboxParameters(capacity, parameters.BurnTime, parameters.EfficiencyAtMaxCombustion,
+                parameters.CoalDumpRate, parameters.CombustionRateSmoothTime, parameters.TemperatureSmoothTime);
+            referenceZoneMass = capacity * zoneArea * tuning.ReferenceDepthFraction;
+            RemoveCoal(CoalMass - capacity);
         }
 
         public FireboxParameters Parameters => parameters;

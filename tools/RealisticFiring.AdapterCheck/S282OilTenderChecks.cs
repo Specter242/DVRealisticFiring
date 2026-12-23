@@ -13,7 +13,7 @@ namespace RealisticFiring.AdapterCheck
         {
             var path = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "../../../../../fx/models/S282OilTender.json"));
             var bunker = Newtonsoft.Json.JsonConvert.DeserializeObject<S282OilTenderData>(
-                File.ReadAllText(Path.Combine(Path.GetDirectoryName(path), S282OilTender.BunkerFile)));
+                File.ReadAllText(Path.Combine(Path.GetDirectoryName(path), S282OilTenderData.BunkerFile)));
             bunker.Validate(tankEngine: true);
             check(Enumerable.Range(0, 4).All(l => bunker.Meshes.Any(p => p.Lod == l && p.Name == "bunker tank" && p.Material == "LocoS060_Body"))
                 && bunker.Fillers.Select(f => f.Side).OrderBy(s => s).SequenceEqual(new[] { -1, 1 })

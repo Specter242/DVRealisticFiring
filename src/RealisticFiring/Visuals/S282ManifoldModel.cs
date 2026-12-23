@@ -46,9 +46,9 @@ namespace RealisticFiring.Visuals
             public string Name { get; set; }
             public string Material { get; set; }
             public int Lod { get; set; }
-            public float[][] Vertices { get; set; }
-            public float[][] Normals { get; set; }
-            public float[][] Uv { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector3[] Vertices { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector3[] Normals { get; set; }
+            [JsonConverter(typeof(VectorRows))] public Vector2[] Uv { get; set; }
             public int[] Triangles { get; set; }
         }
 
@@ -78,8 +78,7 @@ namespace RealisticFiring.Visuals
         private static readonly Dictionary<string, S282ManifoldModel> Models = new Dictionary<string, S282ManifoldModel>();
 
         internal static string FileFor(string livery, bool twoPerson) =>
-            livery == "FEF-3" ? FefFile : livery == "S484-840A" ? S484File :
-            livery == Hudson ? HudsonFile : livery == Livery ? (twoPerson ? ModelFile : OnePersonModelFile) : null;
+            Sim.LocomotiveProfiles.For(livery)?.Cab.StokerModel?.FileFor(twoPerson);
 
         internal static bool TryLoad(out S282ManifoldModel model) => TryLoad(Livery, true, out model);
 
@@ -94,7 +93,7 @@ namespace RealisticFiring.Visuals
             {
                 try
                 {
-                    var loaded = LoadFromFile(Path.Combine(Main.Mod.Path, file));
+                    var loaded = ModelFiles.Take(file, LoadFromFile);
                     if ((file == FefFile || file == S484File || loaded.IsNorthern) && loaded.Place != livery)
                         throw new InvalidDataException("wrong cab");
                     model = loaded;
@@ -115,7 +114,7 @@ namespace RealisticFiring.Visuals
                 throw new FileNotFoundException("not in the mod's folder", path);
             if (new FileInfo(path).Length > 8 * 1024 * 1024)
                 throw new InvalidDataException("the model file is too large");
-            var data = JsonConvert.DeserializeObject<S282ManifoldModel>(File.ReadAllText(path));
+            var data = ModelFiles.Parse<S282ManifoldModel>(path);
             if (data == null)
                 throw new InvalidDataException("empty manifold model");
             data.Validate();
@@ -187,9 +186,9 @@ namespace RealisticFiring.Visuals
             var mesh = new Mesh { name = $"RealisticFiring {p.Name} ({Place}) LOD{p.Lod}" };
             if (p.Vertices.Length > 65000)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-            mesh.vertices = p.Vertices.Select(V).ToArray();
-            mesh.normals = p.Normals.Select(V).ToArray();
-            mesh.uv = p.Uv.Select(v => new Vector2(v[0], v[1])).ToArray();
+            mesh.vertices = p.Vertices;
+            mesh.normals = p.Normals;
+            mesh.uv = p.Uv;
             mesh.triangles = p.Triangles;
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();

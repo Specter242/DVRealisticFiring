@@ -7,7 +7,12 @@ namespace RealisticFiring.Sim
         public static readonly StokerJetControls.Valve Steam = new StokerJetControls.Valve("rfInjectorSteam", "Injector steam", null, 0f);
         public static readonly StokerJetControls.Valve SteamLeft = new StokerJetControls.Valve("rfInjectorSteam2", "Left injector steam", null, 0f);
 
- public static readonly StokerJetControls.Valve Water = new StokerJetControls.Valve("rfInjectorWater", "Injector water", null, 0f);
+        /// <summary>
+        /// The water regulators where the cab's own injector levers are the
+        /// steam valves. The JK3 has inlet levers on the injector bodies.
+        /// The LMS 8F has regulators under the seats.
+        /// </summary>
+        public static readonly StokerJetControls.Valve Water = new StokerJetControls.Valve("rfInjectorWater", "Injector water", null, 0f);
         public static readonly StokerJetControls.Valve WaterLeft = new StokerJetControls.Valve("rfInjectorWater2", "Left injector water", null, 0f);
 
  public static readonly StokerJetControls.Valve TenderWater = new StokerJetControls.Valve("rfTenderWater", "Right tender water valve", null, 1f);

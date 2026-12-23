@@ -26,12 +26,22 @@ namespace RealisticFiring.Sim
 
         /// <summary>Town smoke's fee: on the stock meter, or at the career manager on an owned engine.</summary>
         internal OwnedEngineFees Fees { get; }
+        internal WatchOrder Order { get; }
+
+        // A burner the watchman shut between firings still needs his
+        // attention on the next skip. One left cold by the player does not.
+        internal bool BetweenFirings { get; private set; }
+        private const string SpotKey = "rfBetweenFirings";
+
+        /// <summary>How the engine was fired on its current or last run.</summary>
+        internal EngineRun Run { get; } = new EngineRun(oil: true);
 
         private const string BrickSaveKey = "rfBrick";
         private const string OilTemperatureSaveKey = "rfOilTemp";
         private const string FlueSootSaveKey = "rfFlueSoot";
         private const string VaporSaveKey = "rfVapor";
         private const string ValveStopSaveKey = "rfValveStop";
+        private const string OwedSaveKey = "rfOilOwed";
 
         private const float StartupMultiplierBase = 25f;
 
@@ -116,6 +126,7 @@ namespace RealisticFiring.Sim
         {
             Car = car;
             Fees = new OwnedEngineFees(car);
+            Order = new WatchOrder(car);
             SmokeFees.Fees = Fees;
             blankedDoor = StockOilConversion.IsOil(car);
             peepHoleShare = blankedDoor ? LocomotiveProfiles.For(car)?.OilPeepholeAreaShare ?? PeepHoleShare : 0f;
@@ -170,10 +181,56 @@ namespace RealisticFiring.Sim
         public OilFire Model { get; }
 
         /// <summary>The feed standing in for the loco's stoker, once it has made itself known.</summary>
-        public OilFeed Feed { get; set; }
+        public OilFeed Feed
+        {
+            get => feed;
+            set
+            {
+                feed = value;
+                SettleOwed();
+            }
+        }
+
+        private OilFeed feed;
+
+        // Oil a time skip burned that the save's tender had not yet given, firebox kg, until the feed is there to draw it.
+        private float savedOwed;
+
+        private void SettleOwed()
+        {
+            if (feed == null || !(savedOwed > 0f))
+                return;
+            feed.Owed = savedOwed;
+            savedOwed = 0f;
+        }
 
         /// <summary>The firing valve's stop for the drifting fire, set and taken out by a click on the valve; kept in the save.</summary>
         public FiringValveStop Stop { get; } = new FiringValveStop();
+
+        internal FiringValveGrab ValveGrab { get; } = new FiringValveGrab();
+
+        /// <summary>Only the game simulating this burner changes its saved stop.
+        /// Repeating a click made against an older view must not toggle it twice.</summary>
+        internal string SetValveStop(float at, bool remote = false)
+        {
+            var wasIn = Stop.In;
+            // A guest's click may arrive after the driver has shut the valve.
+            // Never reopen it on the strength of an old setting. A release is always safe.
+            if (remote && !wasIn && at >= FiringValveStop.LeastStop)
+            {
+                var opening = Feed?.ControlPort?.Value ?? 0f;
+                if (opening < FiringValveStop.LeastStop || !(Mathf.Abs(opening - at) < 0.02f))
+                    return "Firing valve moved. Click again to set the stop.";
+                at = opening;
+            }
+            if (wasIn != (at >= FiringValveStop.LeastStop))
+                Stop.Toggle(at);
+            if (Stop.In)
+                return $"Firing valve stop set at {Stop.At:P0}: the valve won't close past it. Click the valve again to take it out";
+            return wasIn
+                ? "Firing valve stop out: the valve closes all the way"
+                : "Open the firing valve to where the stop should go, then click it";
+        }
 
         /// <summary>A flareback's cloud at the stack, 0 to 1.</summary>
         public float FlarebackSmoke { get; private set; }
@@ -325,6 +382,14 @@ namespace RealisticFiring.Sim
 
         public override void Tick(float delta)
         {
+            if (Order.InCharge)
+            {
+                // The crew have already accounted for steam in the boiler.
+                // A forwarded tender port still needs its draw, including
+                // zero on the following tick, even while the crew hold steam.
+                Feed?.Draw(0f, 0f, delta);
+                return;
+            }
             if (!found)
                 FindParts();
             // Whether a stand's line reaches, for the lighting steps, looked for once a second.
@@ -342,6 +407,8 @@ namespace RealisticFiring.Sim
             }
             if (!resolved)
                 Resolve();
+            if (Model.FireOn || extinguishExtIn.Value == 1f || Order.Duty == WatchDuty.Leave || boilerPressure.Value <= 1f)
+                BetweenFirings = false;
             if (ignitionExtIn.Value == 1f)
             {
                 ignitionExtIn.Value = 0f;
@@ -394,6 +461,7 @@ namespace RealisticFiring.Sim
             SmokeFees.Tick(delta, coalEnvDamage, Car, SmokeNuisance.OilSmoke(Model), Model.FireOn && Model.BurnRate > 0f,
                 boilerPressure.Value < startupMaxPressure && Mathf.Abs(forwardSpeed.Value) < 1f);
             Fees.Tick(delta);
+            Run.Tick(Car, delta, Model.FireOn, forwardSpeed.Value, drawn, SmokeNuisance.OilSmoke(Model), Model.Parameters.MaxCombustionRate);
             combustionRateNormalizedReadOut.Value = Model.CombustionRateNormalized;
             temperatureReadOut.Value = Model.Temperature;
             oxygenAvailabilityReadOut.Value = Model.FireOn ? Mathf.Clamp01(Model.ExcessAir / OilFire.BestExcessAir) : 1f;
@@ -401,6 +469,63 @@ namespace RealisticFiring.Sim
             coalLevelReadOut.Value = Model.PooledOil;
             coalLevelNormalizedReadOut.Value = Model.PooledOil / Model.Parameters.MaxCoalCapacity;
             Fireman?.Step(delta);
+        }
+
+        /// <summary>
+        /// Leaves the fire standing over a clock skip of <paramref name="seconds"/>
+        /// (<see cref="StandingEngines"/>). An oil burner has no bed to bank:
+        /// sleeping shuts it off, as the game's power off does (the coal fire's
+        /// takes that back), and the engine cools. Fast travel leaves it burning
+        /// as it was, on the tender's oil. A fire that is out leaves its firing
+        /// valve shut, so no oil gathers in the pan to flare back. A watchman
+        /// spot-fires when pressure falls, using the same burner and feed.
+        /// </summary>
+        internal bool StandThroughSkip(float seconds, BoilerWaterRig water, System.Func<float, StandingDraft> draft, out StandingResult result, EngineWatch watch = null)
+        {
+            result = default;
+            if (!water.CanStandThroughSkip)
+                return false;
+            var shutOff = KeepFire();
+            if (shutOff)
+                Model.Extinguish();
+            var tender = Feed != null ? Feed.TenderFuel : 0f;
+            var drawn = 0f;
+            if (!water.StandThroughSkip(new StandingConditions { Watch = watch, Draft = draft, Door = DoorOpening },
+                    (boiler, steel, left) => StandingEngine.Stand(seconds, Model, () => new OilFireInputs
+                    {
+                        FiringValve = Feed != null ? Feed.FiringValve : 0f,
+                        Atomizer = AtomizerValve,
+                        Heater = HeaterValve,
+                        AirTemperature = Ambient.TenderOil,
+                        TenderFuel = tender - drawn,
+                        IntakeWater = intakeWaterContent.Value,
+                        SteamLinePressure = LinePressure,
+                    }, oil => drawn += oil, steel, boiler, left), out result))
+                return false;
+            BetweenFirings = !Model.FireOn && (watch != null || BetweenFirings) && Order.Duty != WatchDuty.Leave
+                && result.Fire != StandingFire.LowWater && tender > drawn && water.BoilerPressure > 1f;
+            if (BetweenFirings || shutOff && watch == null)
+                result.Fire = StandingFire.ShutOff;
+            if (watch != null)
+            {
+                Feed?.Shut();
+                if (Model.FireOn) Feed?.ControlPort?.ExternalValueUpdate(watch.Valve);
+                AtomizerPort?.ExternalValueUpdate(Model.FireOn ? watch.Atomizer : 0f);
+                HeaterPort?.ExternalValueUpdate(watch.Heater);
+            }
+            else if (!Model.FireOn)
+                Feed?.Shut();
+            Feed?.Owe(drawn);
+            if (drawn > 0f && !Patches.ServiceGrace.Holds(Car))
+                coalEnvDamage.Value += drawn;
+            fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
+            heatReadOut.Value = Model.Heat;
+            smokeDensityReadOut.Value = StackDarkness;
+            combustionRateNormalizedReadOut.Value = Model.CombustionRateNormalized;
+            temperatureReadOut.Value = Model.Temperature;
+            coalLevelReadOut.Value = Model.PooledOil;
+            coalLevelNormalizedReadOut.Value = Model.PooledOil / Model.Parameters.MaxCoalCapacity;
+            return true;
         }
 
         /// <summary>The automatic fireman on this loco, once its cab is set up.</summary>
@@ -459,6 +584,9 @@ namespace RealisticFiring.Sim
             var data = new JObject();
             SmokeFees.Save(data);
             Fees.Save(data);
+            Run.Save(data);
+            Order.Save(data);
+            if (BetweenFirings) data[SpotKey] = true;
             if (Model.FireOn)
                 data.SetBool(RealisticFirebox.FireOnSaveKey, true);
             data.SetFloat(RealisticFirebox.CoalMassSaveKey, Model.PooledOil);
@@ -472,6 +600,9 @@ namespace RealisticFiring.Sim
                 data.SetFloat(VaporSaveKey, Model.Vapor);
             if (Stop.In)
                 data.SetFloat(ValveStopSaveKey, Stop.At);
+            var owed = savedOwed + (Feed?.Owed ?? 0f);
+            if (owed > 0f)
+                data.SetFloat(OwedSaveKey, owed);
             (Fireman?.Save() ?? SavedFireman).Write(data);
             return data;
         }
@@ -481,8 +612,8 @@ namespace RealisticFiring.Sim
         internal static JObject ReturnToCoal(JObject oil)
         {
             var cold = (JObject)oil.DeepClone();
-            foreach (var key in new[] { RealisticFirebox.FireOnSaveKey, BrickSaveKey, OilTemperatureSaveKey,
-                                       FlueSootSaveKey, VaporSaveKey, ValveStopSaveKey })
+            foreach (var key in new[] { RealisticFirebox.FireOnSaveKey, BrickSaveKey, OilTemperatureSaveKey, SpotKey,
+                                       FlueSootSaveKey, VaporSaveKey, ValveStopSaveKey, OwedSaveKey })
                 cold.Remove(key);
             cold.SetFloat(RealisticFirebox.CoalMassSaveKey, 0f);
             return cold;
@@ -494,6 +625,9 @@ namespace RealisticFiring.Sim
         {
             SmokeFees.Restore(savedData);
             Fees.Restore(savedData);
+            Run.Restore(savedData);
+            Order.Restore(savedData);
+            BetweenFirings = savedData?[SpotKey]?.Type == JTokenType.Boolean && (bool)savedData[SpotKey];
             var envDamage = savedData.GetFloat(RealisticFirebox.CoalEnvDamageSaveKey);
             if (envDamage.HasValue)
                 coalEnvDamage.Value = envDamage.Value;
@@ -518,6 +652,11 @@ namespace RealisticFiring.Sim
                 savedData.GetFloat(RealisticFirebox.CoalMassSaveKey) ?? 0f,
                 savedData.GetFloat(VaporSaveKey) ?? 0f);
             Stop.Restore(savedData.GetFloat(ValveStopSaveKey) ?? 0f);
+            var owed = savedData.GetFloat(OwedSaveKey) ?? 0f;
+            savedOwed = owed > 0f && !float.IsInfinity(owed) ? owed : 0f;
+            if (Feed != null)
+                Feed.Owed = 0f;
+            SettleOwed();
             SavedFireman = FiremanSave.Read(savedData);
             Fireman?.Restore(SavedFireman);
             restored = true;

@@ -173,6 +173,8 @@ namespace RealisticFiring.Items
             if (!VRManager.IsVREnabled() && iron.GetComponent<ItemScrollingNonVR>() == null)
                 iron.AddComponent<ItemScrollingNonVR>();
             iron.AddComponent<FireIronUse>();
+            if (VRManager.IsVREnabled())
+                iron.AddComponent<VrFireIronController>();
 
             Main.Mod.Logger.Log($"Fire iron made from the '{SourcePrefab}' prefab: components " +
                                 string.Join(", ", iron.GetComponents<Component>().Select(c => c.GetType().Name)) +

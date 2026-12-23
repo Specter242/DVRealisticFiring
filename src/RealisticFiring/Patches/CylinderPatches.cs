@@ -184,12 +184,19 @@ namespace RealisticFiring.Patches
         private static readonly MethodInfo Lerp = AccessTools.Method(typeof(Mathf), nameof(Mathf.Lerp), new[] { typeof(float), typeof(float), typeof(float) });
         private static readonly MethodInfo Flat = AccessTools.Method(typeof(CylinderCockLeakPatch), nameof(FlatLoss));
 
+        /// <summary>
+        /// Whether the stock's flat loss is out of the engine's tick as it is patched now (another mod's patch of it
+        /// has Harmony build it again): only then are the leaks worked out, or the cocks would be counted twice (#450).
+        /// </summary>
+        internal static bool TakenOut { get; private set; }
+
         /// <summary>The share of the gauge pressure the cocks take off the pistons: the stock's, or none where the diagram has it.</summary>
         internal static float FlatLoss(float from, float to, float cocks, ReciprocatingSteamEngine engine) =>
             EngineCylinders.Leaky(engine) ? 0f : Mathf.Lerp(from, to, cocks);
 
         internal static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
+            TakenOut = false;
             var code = new List<CodeInstruction>(instructions);
             var found = -1;
             for (var i = 2; i < code.Count; i++)
@@ -210,6 +217,7 @@ namespace RealisticFiring.Patches
             }
             code[found] = new CodeInstruction(OpCodes.Call, Flat).MoveLabelsFrom(code[found]);
             code.Insert(found, new CodeInstruction(OpCodes.Ldarg_0));
+            TakenOut = true;
             return code;
         }
     }

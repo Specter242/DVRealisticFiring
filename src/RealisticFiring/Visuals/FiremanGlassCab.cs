@@ -86,7 +86,9 @@ namespace RealisticFiring.Visuals
             if (sourceValve == null || sourceValve.Find(StokerCab.SourceControl) == null)
                 return "no fireman's glass: no valve to make its cocks of";
 
-            // The stock glass's middle, about which the copy and its cocks are moved and turned.
+            // The stock glass's middle, about which the copy and its cocks are moved and turned. The cab first where
+            // the car is, or a moving engine's travel in a frame stays in the pipes (#379).
+            CabRay.Settle(car);
             var frame = car.transform;
             var renderers = stock.GetComponentsInChildren<Renderer>(true);
             var bounds = renderers.Length > 0 ? renderers[0].bounds : new Bounds(stock.position, Vector3.zero);

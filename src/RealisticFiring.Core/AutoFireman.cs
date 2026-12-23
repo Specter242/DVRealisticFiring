@@ -231,6 +231,15 @@ namespace RealisticFiring.Core
         private const float LeastJet = 0.15f;
         private static readonly float[] LaneReach = { 0.5f, 1f, 1.5f };
 
+        public override void AfterWatch()
+        {
+            base.AfterWatch();
+            roundLeft = 0;
+            crackLeft = jetsLeft = firedThisRound = seenBurn = 0f;
+            sinceRound = float.PositiveInfinity;
+            jetsOpen = false;
+        }
+
         private int roundLeft;
         private float roundClock;
         private float roundInterval;

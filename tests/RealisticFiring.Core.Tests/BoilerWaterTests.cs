@@ -455,6 +455,28 @@ public class FusiblePlugTests
     }
 
     [Fact]
+    public void OverATimeSkipItLagsTheCoolingCrownAsItDoesInPlay()
+    {
+        // A crown just bared and hot, the plug not yet: a short skip leaves it cooler than the sheet.
+        Assert.InRange(FusiblePlug.CoolingWith(WaterTemperature, 260f, 60f, WaterTemperature, true, 1f), WaterTemperature + 3f, WaterTemperature + 7f);
+        // As step by step, whichever way it goes.
+        foreach (var bared in new[] { true, false })
+        {
+            var plug = new FusiblePlug(210f);
+            var crown = 230f;
+            for (var t = 0f; t < 20f; t += Dt)
+            {
+                crown = Crown(crown, bared: false);
+                plug.Step(Dt, bared, crown, WaterTemperature);
+            }
+            Assert.InRange(FusiblePlug.CoolingWith(210f, 230f, 60f, WaterTemperature, bared, 20f) - plug.CoreTemperature, -0.5f, 0.5f);
+        }
+        // One that would have melted is left to, and eight hours leave both at the water's temperature.
+        Assert.True(FusiblePlug.CoolingWith(225f, 600f, 60f, WaterTemperature, true, 28800f) >= FusiblePlug.MeltingPoint);
+        Assert.InRange(FusiblePlug.CoolingWith(225f, 230f, 60f, WaterTemperature, true, 28800f), WaterTemperature - 0.1f, WaterTemperature + 0.1f);
+    }
+
+    [Fact]
     public void AMeltedPlugDrownsTheFireWhileTheBoilerHasPressure()
     {
         var plug = new FusiblePlug(WaterTemperature);

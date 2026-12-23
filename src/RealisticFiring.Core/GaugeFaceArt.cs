@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace RealisticFiring.Core
 {
@@ -18,8 +19,11 @@ namespace RealisticFiring.Core
         /// soot/rust weathering, rim vignette, and major/medium/minor graduation hatch marks
         /// spanning [<paramref name="startAngleRad"/>, <paramref name="startAngleRad"/> + <paramref name="sweepAngleRad"/>]
         /// in standard math polar coordinates (0 = +X right, +pi/2 = +Y up).
+        /// <paramref name="everyCore"/> shares the rows out over the processor's
+        /// cores, for a face wanted at once; each pixel is its own, so the
+        /// picture is the same to the byte.
         /// </summary>
-        public static byte[] RenderPixels(int size, float fullScale, float step, float startAngleRad, float sweepAngleRad, int seed)
+        public static byte[] RenderPixels(int size, float fullScale, float step, float startAngleRad, float sweepAngleRad, int seed, bool everyCore = false)
         {
             if (size < 32)
                 throw new ArgumentOutOfRangeException(nameof(size), "Gauge dial texture must be at least 32 px.");
@@ -58,7 +62,7 @@ namespace RealisticFiring.Core
             var biasX = (float)Math.Cos(biasAng);
             var biasY = (float)Math.Sin(biasAng);
 
-            for (var py = 0; py < size; py++)
+            void Row(int py)
             {
                 var ny = (py + 0.5f) / size * 2f - 1f;
                 var rowBase = py * size * 4;
@@ -200,6 +204,12 @@ namespace RealisticFiring.Core
                     pixels[idxPx + 3] = 255;
                 }
             }
+
+            if (everyCore)
+                Parallel.For(0, size, Row);
+            else
+                for (var py = 0; py < size; py++)
+                    Row(py);
 
             return pixels;
         }

@@ -268,7 +268,8 @@ namespace RealisticFiring.Sim
  public static float NozzleSteam(SteamExhaust exhaust, SteamDraft draft, out float fromBoiler)
         {
             var cab = draft.BlowerSteam(exhaust.boilerPressure.Value, exhaust.blowerControl.Value);
-            var line = Shed.ShedConnections.BlowerLine(exhaust);
+            // A shed crew bring their own line.
+            var line = WatchOrder.AtWork(SimCars.Of(exhaust))?.Drawing == true ? 1f : Shed.ShedConnections.BlowerLine(exhaust);
             var house = line > 0f ? draft.BlowerSteam(Shed.ShedConnections.HousePressure, line) : 0f;
             fromBoiler = house > cab ? 0f : cab;
             return Mathf.Max(cab, house);

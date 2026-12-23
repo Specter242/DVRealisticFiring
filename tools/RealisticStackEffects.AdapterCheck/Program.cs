@@ -1018,6 +1018,29 @@ namespace RealisticStackEffects.AdapterCheck
             Check(onCar != null && onCar.FieldType == expectedTable,
                 "ChimneyPlume tracks every stack on a car in a per-car CarPlumes<ChimneyPlume> registry");
 
+            // Rearranged adds a separate reader per bank and reparents the outlets away from the reader.
+            T Shell<T>() where T : class => (T)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(T));
+            CylinderCockParticlePortReader Bank()
+            {
+                var bank = Shell<CylinderCockParticlePortReader>();
+                CylinderCockParticlePortReader.CylinderSetup Side() => new CylinderCockParticlePortReader.CylinderSetup
+                {
+                    frontParticlesParent = Shell<UnityEngine.GameObject>(),
+                    rearParticlesParent = Shell<UnityEngine.GameObject>(),
+                };
+                bank.cylinderSetups = new[] { Side(), Side() };
+                return bank;
+            }
+            var firstBank = Bank();
+            var secondBank = Bank();
+            var single = new AParticlePortReader[] { firstBank };
+            var pair = new AParticlePortReader[] { firstBank, null, Shell<SteamSmokeParticlePortReader>(), secondBank };
+            var jets = SteamVents.CockOutlets(pair).ToArray();
+            Check(jets.Length == 8 && ReferenceEquals(jets[4], secondBank.cylinderSetups[0].frontParticlesParent)
+                  && ReferenceEquals(jets[7], secondBank.cylinderSetups[1].rearParticlesParent)
+                  && SteamVents.CockOutlets(single).Count() == 4 && !SteamVents.CockOutlets(null).Any(),
+                "cylinder jets follow both sides of both banks and return to four when the rear reader is removed");
+
             var attachVents = HarmonyLib.AccessTools.Method(plumeType, "AttachVents");
             var release = HarmonyLib.AccessTools.Method(plumeType, "Release");
             var updatePlume = HarmonyLib.AccessTools.Method(plumeType, "UpdatePlume");

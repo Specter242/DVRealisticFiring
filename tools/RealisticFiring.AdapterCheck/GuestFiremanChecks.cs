@@ -174,6 +174,29 @@ namespace RealisticFiring.AdapterCheck
                 $"a control just taken from the host's fireman is sent within the time he leaves one, though the sum rounds past it ({raw:R} s), and his section is taken");
         }
 
+        /// <summary>The road is followed for a player looking at the fire whatever it wants, so it is known once the fire is right.</summary>
+        internal static void RoadFollowed(SimGameParams gameParams, Action<bool, string> check)
+        {
+            var rig = Rig(gameParams, oil: false);
+            var byCar = (System.Collections.IDictionary)AccessTools.Field(typeof(FiremanRig), "ByCar").GetValue(null);
+            var lookedAt = AccessTools.Field(typeof(FiremanRig), "lookedAt");
+            var here = Net.SimulatedHereCheck;
+            byCar[rig.Car] = rig;
+            try
+            {
+                Net.SimulatedHereCheck = null;
+                AccessTools.Field(typeof(FiremanRig), "clock").SetValue(rig, 100f);
+                var said = FireOverlay.ThenRoad(new Advice(AdviceLevel.Watch, "Fire the bright spots"), rig.Car);
+                check(said.Text == "Fire the bright spots" && (float)lookedAt.GetValue(rig) == 100f,
+                    "the road ahead is followed on while the fire wants something, which is said first");
+            }
+            finally
+            {
+                Net.SimulatedHereCheck = here;
+                byCar.Remove(rig.Car);
+            }
+        }
+
         private static FiremanRig Rig(SimGameParams gameParams, bool oil)
         {
             var car = (TrainCar)FormatterServices.GetUninitializedObject(typeof(TrainCar));

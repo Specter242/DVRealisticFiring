@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RealisticFiring.Core;
+using RealisticFiring.Sim;
 using RealisticFiring.Upgrades;
 using UnityEngine;
 
@@ -10,21 +11,7 @@ namespace RealisticFiring.Visuals
     /// and mount share meshes with other instruments and the cab itself.</summary>
     internal sealed class SpeedometerCab : MonoBehaviour
     {
-        // Contiguous vertex ranges of complete, disconnected parts in the stock meshes.
-        // The injector and two-person cab preserve vertex indices when they edit Things.
-        // The five fixed lenses are on the locomotive body, outside the loaded interior.
-        private static readonly (int, int)[] TankGlass = { (97, 193) };
-        private static readonly (int, int)[] RoadGlass = { (0, 90) };
-        private static readonly (int, int)[] TankCab = { (10895, 11047), (32389, 32890), (39882, 40083), (57178, 57497) };
-        private static readonly (int, int)[] TankDial = { (0, 33), (170, 219) };
-        private static readonly (int, int)[] RoadCab =
-        {
-            (20138, 20209), (25119, 25712), (38556, 38559), (38572, 38579),
-            (39197, 39421), (47374, 47389),
-            (51553, 51585), (55192, 55223), (58306, 58369),
-        };
-        private static readonly (int, int)[] RoadDial = { (512, 545), (746, 795) };
-
+        // Per-locomotive mesh paths and cut ranges live in LocomotiveProfiles (Cab.Speedometer).
         // Close the cable slot on top, underneath and along the outside edge. Reusing
         // the shelf vertices keeps the original paint, UVs, normals and thickness.
         private static readonly int[] Shelf =
@@ -38,6 +25,7 @@ namespace RealisticFiring.Visuals
         internal static Mesh Original(Mesh mesh) => mesh != null && Sources.TryGetValue(mesh, out var source) ? source : mesh;
 
         private TrainCar car;
+        private SpeedometerCabSpec spec;
         private MeshFilter cab, dial, glass;
         private Mesh bareCab, bareDial, bareGlass;
         private GameObject needle, label;
@@ -46,29 +34,32 @@ namespace RealisticFiring.Visuals
         private MeshRenderer hiddenFace;
         private int indicatorChildren = -1;
 #endif
-        private bool tank, needleActive, labelActive;
+        private bool needleActive, labelActive;
         private int version = -1;
         private float nextCheck;
 
         internal static void Attach(TrainCar car, Transform interior)
         {
             if (interior == null || car.carLivery == null || !UpgradeKeys.Allows(car.carLivery.id, UpgradeMask.Speedometer)
-                || interior.GetComponent<SpeedometerCab>() != null)
+                || interior.GetComponent<SpeedometerCab>() != null
+                || !(LocomotiveProfiles.For(car)?.Cab.Speedometer is SpeedometerCabSpec spec))
                 return;
             var view = interior.gameObject.AddComponent<SpeedometerCab>();
             view.car = car;
-            view.tank = car.carLivery.id == "LocoS060";
-            view.cab = interior.Find(view.tank ? "Static/s060_cab" : "Static/Things")?.GetComponent<MeshFilter>();
-            view.dial = interior.Find(view.tank ? "Static/s060_gauge_labels" : "Static/Gauges")?.GetComponent<MeshFilter>();
+            view.spec = spec;
+            view.cab = interior.Find(spec.CabPath)?.GetComponent<MeshFilter>();
+            view.dial = interior.Find(spec.DialPath)?.GetComponent<MeshFilter>();
             view.glass = FindGlass(car);
             view.indicator = interior.Find("Indicators/I_Speedometer");
-            view.needle = view.indicator?.Find("pivot/" + (view.tank ? "s060_needle_speedometer" : "model"))?.gameObject;
-            view.label = interior.Find(car.carLivery.id + "_Interior_Labels/Speedometer")?.gameObject;
+            view.needle = view.indicator?.Find("pivot/" + spec.NeedleName)?.gameObject;
+            view.label = interior.Find(spec.LabelPath)?.gameObject;
         }
 
         internal static MeshFilter FindGlass(TrainCar car)
         {
-            var name = car.carLivery.id == "LocoS060" ? "s060_gauge_glass" : "s282_glass";
+            var name = LocomotiveProfiles.For(car)?.Cab.Speedometer?.GlassName;
+            if (name == null)
+                return null;
             foreach (var filter in car.GetComponentsInChildren<MeshFilter>(true))
                 if (filter.name == name)
                     return filter;
@@ -104,10 +95,10 @@ namespace RealisticFiring.Visuals
                 // Prepare both before changing either. Leave a complete gauge on unknown cabs.
                 needleActive = needle.activeSelf;
                 labelActive = label.activeSelf;
-                bareCab = tank ? Cut(cab, 60912, 1192, TankCab) : Cut(cab, 61056, 1148, RoadCab, true);
-                bareDial = tank ? Cut(dial, 420, 80, TankDial) : Cut(dial, 796, 80, RoadDial);
+                bareCab = Cut(cab, spec.Cab.VertexCount, spec.Cab.ExpectedRemoved, spec.Cab.Ranges, spec.Cab.CloseShelf);
+                bareDial = Cut(dial, spec.Dial.VertexCount, spec.Dial.ExpectedRemoved, spec.Dial.Ranges);
                 if (glass != null)
-                    bareGlass = tank ? Cut(glass, 485, 160, TankGlass) : Cut(glass, 455, 160, RoadGlass);
+                    bareGlass = Cut(glass, spec.Glass.VertexCount, spec.Glass.ExpectedRemoved, spec.Glass.Ranges);
                 cab.sharedMesh = bareCab;
                 dial.sharedMesh = bareDial;
                 if (bareGlass != null) glass.sharedMesh = bareGlass;

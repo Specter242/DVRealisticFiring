@@ -181,8 +181,7 @@ namespace RealisticFiring.Sim
             boiler.injectorFlowNormalizedReadOut.Value = workingValve;
             if (drawn > 0f)
             {
-                var gameParams = GameParams(boiler);
-                boiler.waterConsumption.Value = drawn * multiplier * (gameParams != null ? gameParams.ResourceConsumptionModifier : 1f);
+                boiler.waterConsumption.Value = drawn * TenderPerKg(boiler);
             }
         }
 

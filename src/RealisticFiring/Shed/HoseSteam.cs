@@ -163,7 +163,7 @@ namespace RealisticFiring.Shed
         private AudioSource Hiss()
         {
             if (hissClip == null)
-                hissClip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == HissClipName);
+                hissClip = Visuals.GameClips.Named(HissClipName);
             if (hissClip == null)
                 return null;
             var mixer = plug.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null);

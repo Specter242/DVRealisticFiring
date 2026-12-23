@@ -34,6 +34,13 @@ namespace RealisticFiring.Patches
         private static readonly AccessTools.FieldRef<GrabHandlerHingeJoint, float> Start =
             AccessTools.FieldRefAccess<GrabHandlerHingeJoint, float>("startTargetPosition");
 
+        // At release a mouse drag may still be waiting for its first physics step.
+        internal static float RequestedTravel(GrabHandlerHingeJoint handler, HingeJoint hinge)
+        {
+            var range = hinge.useLimits ? hinge.limits.max - hinge.limits.min : 90f;
+            return range > 0f ? Mathf.DeltaAngle(Start(handler), Target(handler)) / range : 0f;
+        }
+
         // Screen-space dragging adds to the target each frame.
         [HarmonyPatch(nameof(GrabHandlerHingeJoint.FeedValue))]
         [HarmonyPrefix]

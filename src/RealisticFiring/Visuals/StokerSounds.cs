@@ -87,7 +87,7 @@ namespace RealisticFiring.Visuals
             engineSource.dopplerLevel = 0f;
             engineSource.volume = 1f;
 
-            var jetClip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == JetClipName);
+            var jetClip = GameClips.Named(JetClipName);
             if (jetClip != null)
             {
                 var jetGo = new GameObject("stoker jet hiss");

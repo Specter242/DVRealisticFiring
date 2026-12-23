@@ -13,6 +13,8 @@ namespace RealisticFiring.Visuals
         private const float FloorBelow = 0.03f;
         private const int FloorAcross = 8;
         private const int FloorAlong = 12;
+        // A triangle this far or more to the side of a ray isn't tried against it, in m: far over what a float rounds by.
+        private const float FloorBeside = 0.01f;
 
         // Each zone's cover and the height of its coal where it lies.
         private readonly float[] thinCover = new float[GrateLayout.ZoneCount];
@@ -130,7 +132,10 @@ namespace RealisticFiring.Visuals
             var nearName = "";
             var nearCover = 0f;
             var unreadable = 0;
-            var hits = new List<float>();
+            var from = new Vector3[FloorAcross * FloorAlong];
+            for (var j = 0; j < FloorAlong; j++)
+            for (var i = 0; i < FloorAcross; i++)
+                from[j * FloorAcross + i] = BedPoint((i + 0.5f) / FloorAcross, (j + 0.5f) / FloorAlong, 1f) - down * FloorAbove;
             foreach (var filter in FloorMeshes(fire))
             {
                 var mesh = filter.sharedMesh;
@@ -147,20 +152,8 @@ namespace RealisticFiring.Visuals
                     continue;
                 }
                 var points = mesh.vertices.Select(filter.transform.TransformPoint).ToArray();
-                var triangles = mesh.triangles;
-                var found = new float[FloorAcross * FloorAlong];
-                for (var j = 0; j < FloorAlong; j++)
-                for (var i = 0; i < FloorAcross; i++)
-                {
-                    var from = BedPoint((i + 0.5f) / FloorAcross, (j + 0.5f) / FloorAlong, 1f) - down * FloorAbove;
-                    hits.Clear();
-                    for (var t = 0; t + 2 < triangles.Length; t += 3)
-                    {
-                        if (Meets(from, down, points[triangles[t]], points[triangles[t + 1]], points[triangles[t + 2]], out var at) && at < FloorAbove + reach + FloorBelow)
-                            hits.Add(FloorAbove + reach - at);
-                    }
-                    found[j * FloorAcross + i] = ThinCoal.FloorOf(hits) / reach ?? float.NaN;
-                }
+                var found = Met(from, down, points, mesh.triangles, FloorAbove + reach + FloorBelow)
+                    .Select(at => ThinCoal.FloorOf(at.ConvertAll(d => FloorAbove + reach - d)) / reach ?? float.NaN).ToArray();
                 var covers = found.Count(f => !float.IsNaN(f)) / (float)found.Length;
                 if (covers > nearCover)
                 {
@@ -215,6 +208,44 @@ namespace RealisticFiring.Visuals
             while (top.parent != null && top.GetComponent<TrainCarInteriorObject>() == null && top.parent.GetComponent<TrainCar>() == null)
                 top = top.parent;
             return (top.GetComponent<TrainCarInteriorObject>() != null ? top : pivot.parent).GetComponentsInChildren<MeshFilter>();
+        }
+
+        // How far down each ray meets the triangles, nearer than 'within'. Only
+        // the triangles a ray passes are worked out: every ray against every
+        // triangle of the S282's cab took 700 ms each time one loaded (#436).
+        internal static List<float>[] Met(Vector3[] from, Vector3 down, Vector3[] points, int[] triangles, float within)
+        {
+            // Both seen along the rays, from the first one: flat, and small numbers.
+            var side = Vector3.Cross(down, Mathf.Abs(down.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            var other = Vector3.Cross(down, side);
+            Vector2 Flat(Vector3 p) => new Vector2(Vector3.Dot(p - from[0], side), Vector3.Dot(p - from[0], other));
+            var rays = System.Array.ConvertAll(from, Flat);
+            var flat = System.Array.ConvertAll(points, Flat);
+            var left = rays.Min(p => p.x) - FloorBeside;
+            var right = rays.Max(p => p.x) + FloorBeside;
+            var low = rays.Min(p => p.y) - FloorBeside;
+            var high = rays.Max(p => p.y) + FloorBeside;
+            var met = System.Array.ConvertAll(from, _ => new List<float>());
+            for (var t = 0; t + 2 < triangles.Length; t += 3)
+            {
+                var a = flat[triangles[t]];
+                var b = flat[triangles[t + 1]];
+                var c = flat[triangles[t + 2]];
+                if (a.x < left && b.x < left && c.x < left || a.x > right && b.x > right && c.x > right
+                    || a.y < low && b.y < low && c.y < low || a.y > high && b.y > high && c.y > high)
+                    continue;
+                var min = Vector2.Min(a, Vector2.Min(b, c)) - Vector2.one * FloorBeside;
+                var max = Vector2.Max(a, Vector2.Max(b, c)) + Vector2.one * FloorBeside;
+                for (var r = 0; r < rays.Length; r++)
+                {
+                    var ray = rays[r];
+                    if (ray.x < min.x || ray.x > max.x || ray.y < min.y || ray.y > max.y)
+                        continue;
+                    if (Meets(from[r], down, points[triangles[t]], points[triangles[t + 1]], points[triangles[t + 2]], out var at) && at < within)
+                        met[r].Add(at);
+                }
+            }
+            return met;
         }
 
         private static bool Meets(Vector3 from, Vector3 along, Vector3 a, Vector3 b, Vector3 c, out float at)

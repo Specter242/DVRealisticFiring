@@ -57,6 +57,10 @@ namespace RealisticFiring.Visuals
         // frame, it cost about 0.65 ms while the fire was looked at (audit
         // V4, 2026-11-09); now a few times a second.
         private const float UnderLumpsInterval = 0.25f;
+        // This bed's own material instance. The hint follows the tool every
+        // frame, independently of the slower upload of the coal's state.
+        internal Material LumpMaterial { private get; set; }
+
         private bool lumpSurface;
         private float nextUnderLumpsAt;
 
@@ -195,19 +199,22 @@ namespace RealisticFiring.Visuals
                 emberProperties.SetFloat(GlowStrengthId, FireboxLighting.EmberGlow);
                 emberRenderer.SetPropertyBlock(emberProperties);
             }
+            var tint = Color.clear;
             if (aimed is GrateZone zone)
             {
                 var c = GrateLayout.Column(zone);
                 var r = GrateLayout.Row(zone);
-                properties.SetVector(AimRectId, new Vector4(
+                var rect = new Vector4(
                     (float)c / GrateLayout.Columns, (float)r / GrateLayout.Rows,
-                    (float)(c + 1) / GrateLayout.Columns, (float)(r + 1) / GrateLayout.Rows));
-                properties.SetColor(AimColorId, new Color(AimColor.r, AimColor.g, AimColor.b, 1.5f * pulse));
+                    (float)(c + 1) / GrateLayout.Columns, (float)(r + 1) / GrateLayout.Rows);
+                properties.SetVector(AimRectId, rect);
+                if (LumpMaterial != null)
+                    LumpMaterial.SetVector(AimRectId, rect);
+                tint = new Color(AimColor.r, AimColor.g, AimColor.b, 1.5f * pulse);
             }
-            else
-            {
-                properties.SetColor(AimColorId, new Color(0f, 0f, 0f, 0f));
-            }
+            properties.SetColor(AimColorId, tint);
+            if (LumpMaterial != null)
+                LumpMaterial.SetColor(AimColorId, tint);
             bedRenderer.SetPropertyBlock(properties);
         }
 

@@ -575,11 +575,49 @@ namespace RealisticFiring.AdapterCheck
                 var shapeB = Multiplayer.Integration.Shape();
 
                 var parts = shapeA.Split(';');
-                check(shapeA == shapeB && parts.Length == 3
+                check(shapeA == shapeB && parts.Length == 4
                       && parts[0] == $"mirror layout {ClientMirror.LayoutSignature} wire {Multiplayer.PacketWire.Version}"
                       && parts[1] == SessionHudPolicy.Protocol
-                      && parts[2].StartsWith("maker fits ", StringComparison.Ordinal),
-                    "Integration.Shape() contains only wire/mirror layout, HUD protocol, and maker fits so differing gameplay settings do not kick guests");
+                      && parts[2].StartsWith("maker fits ", StringComparison.Ordinal)
+                      && parts[3] == "parts left stock none",
+                    "Integration.Shape() contains only wire/mirror layout, HUD protocol, maker fits, and parts left stock so differing gameplay settings do not kick guests");
+
+                // #450: a game whose own patches failed is told apart from the host's, both ways and in both add-ons.
+                try
+                {
+                    Patches.CorePatches.Note(new[] { typeof(Patches.InjectorPatch).FullName });
+                    var failed = Multiplayer.Integration.Shape();
+                    var dvMp = SessionShape.Text();
+                    var named = (string)typeof(Multiplayer.Integration).GetMethod("Differences", Hidden).Invoke(null, new object[] { failed, shapeA });
+                    string Compared(Type failing)
+                    {
+                        Patches.CorePatches.Note(new[] { failing.FullName });
+                        return Multiplayer.Integration.Shape();
+                    }
+                    check(Compared(typeof(Patches.StokerDefinitionPatch)) != Compared(typeof(Patches.StockOilBurnerPatch))
+                          && Compared(typeof(Patches.BlowerPatch)) != shapeA && Compared(typeof(Patches.CabRopePatch)) == shapeA,
+                        "games that leave the same part stock for different patches are told apart, as is one without any other of the engine's, and one without a cab fitting is not");
+                    foreach (var spawn in StockOilConversion.SpawnPatches)
+                        check(Compared(spawn) != shapeA && spawn.IsDefined(typeof(HarmonyLib.HarmonyPatch), false),
+                            $"a game that can't tell which engine is being built, and may build coal for its host's oil, is told apart ({spawn.Name})");
+                    var many = typeof(Patches.CorePatches).Assembly.GetTypes().Where(t => t.Namespace == typeof(Patches.CorePatches).Namespace && t.IsDefined(typeof(HarmonyLib.HarmonyPatch), false))
+                        .Select(t => t.FullName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+                    string AllBut(string one)
+                    {
+                        Patches.CorePatches.Note(many.Where(n => n != one).Concat(one == null ? new string[0] : new[] { typeof(StockOilConversion).FullName + "+SpawningLoaded" }));
+                        return Multiplayer.Integration.Shape();
+                    }
+                    var last = many.Last(n => Compared(typeof(Patches.CorePatches).Assembly.GetType(n)) != shapeA);
+                    check(AllBut(null) != AllBut(last) && AllBut(null) == AllBut(null) && AllBut(null).Length <= Multiplayer.HelloPacket.MaxShape,
+                        "two games whose lists of failed patches differ only past what is sent of them are told apart");
+                    Patches.CorePatches.Note(new string[0]);
+                    check(named == "parts left stock the injectors (1 failed: InjectorPatch), host parts left stock none" && dvMp.Contains("parts left stock the injectors") && SessionShape.Text() != dvMp,
+                        $"a player whose injector patches failed differs from a host whose are in, and is told so ({named})");
+                }
+                finally
+                {
+                    Patches.CorePatches.Note(new string[0]);
+                }
 
                 var oldWire2Shape = $"mirror layout {ClientMirror.LayoutSignature} wire 2;{SessionHudPolicy.Protocol};realistic fireboxes True;maker fits none";
                 var differences = (string)typeof(Multiplayer.Integration)

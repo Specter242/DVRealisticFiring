@@ -57,7 +57,7 @@ namespace RealisticFiring.Core
         public const float CallTime = 180f;
 
         // A heavy call ends once the engine has worked this hard this long.
-        protected const float HeavyWorkShare = 0.4f;
+        public const float HeavyWorkShare = 0.4f;
         private const float HeavyWorkTime = 60f;
 
         // An easing call ends when the engine opens up again past this much
@@ -308,6 +308,14 @@ namespace RealisticFiring.Core
 
         /// <summary>Which way the gauge's needle moves, in bar/s.</summary>
         protected float PressureTrend { get; private set; }
+
+        /// <summary>Take a fresh reading after standing. The overnight fall is no rate to fire by.</summary>
+        public virtual void AfterWatch()
+        {
+            lastPressure = seenGlass = float.NaN;
+            PressureTrend = glassTrend = HeardWork = HeardBooster = roadPlan = reserveAhead = 0f;
+            Call = FiremanCall.None;
+        }
 
         private FiremanMode mode;
         public FiremanMode Mode
@@ -567,6 +575,20 @@ namespace RealisticFiring.Core
             if (!float.IsNaN(lastPressure))
                 PressureTrend += ((r.Pressure - lastPressure) / dt - PressureTrend) * Math.Min(1f, dt / GaugeTrendTime);
             lastPressure = r.Pressure;
+        }
+
+        /// <summary>
+        /// While he is off: a call to the player firing in his place lapses
+        /// after <see cref="CallTime"/>, as one to him does, so the next
+        /// press makes a new call rather than taking an old one back.
+        /// </summary>
+        public void StandBy(float dt)
+        {
+            if (Mode != FiremanMode.Off || call == FiremanCall.None || !(dt > 0f))
+                return;
+            callAge += dt;
+            if (callAge >= CallTime)
+                Call = FiremanCall.None;
         }
 
         private void AgeCall(float dt)

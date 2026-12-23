@@ -73,14 +73,13 @@ namespace RealisticFiring.Sim
             }
 
             var ports = controls.Length > 1 ? components.SelectMany(c => c.GetAllPorts()).ToList() : null;
-            var fixedAll = profile?.Injector.FixedLifting == true;
-            var fixedLeft = !fixedAll && controls.Length == 2 && profile?.Injector.FixedLiftingLeft == true;
+            var fixedLeft = controls.Length == 2 && profile?.Injector.FixedLiftingLeft == true;
             var circuits = controls.Select((port, i) =>
             {
                 var spec = new InjectorSpec(maxRate / controls.Length, rated)
                 {
                     LeastScale = (profile?.Injector.OneLeverForTwo == true || MakerFitRegistry.IsOneLeverForTwo(livery)) ? OneOfTwoLeast : 1f,
-                    Lifting = fixedAll || (fixedLeft && i == 1) || InjectorValves.Lifting(livery),
+                    Lifting = (fixedLeft && i == 1) || InjectorValves.Lifting(livery),
                 };
                 if (profile?.Injector.CrackOpening is float crack
                     && boiler.id == "boiler" && controls.Length == 1 && port.id == "injector.EXT_IN")
@@ -92,7 +91,7 @@ namespace RealisticFiring.Sim
                     ports?.SingleOrDefault(p => p.id == $"injectorParticles.INJECTOR_{(i == 0 ? "R" : "L")}_PARTICLES_CLAMP"));
             })
                 .ToList().AsReadOnly();
-            // Bind each injector independently. On British cabs the native handle supplies steam.
+            // Bind each injector independently, including cabs where the native handle supplies steam.
             var steamValves = 0;
             if (components != null && InjectorValves.Fits(livery))
             {
@@ -100,7 +99,7 @@ namespace RealisticFiring.Sim
                 for (var i = 0; i < circuits.Count; i++)
                 {
                     // Keep legacy added valve IDs in the graph for old saves, but never read them or give them cab targets.
-                    if (fixedAll || (fixedLeft && i == 1))
+                    if (fixedLeft && i == 1)
                     {
                         circuits[i].OwnLeverIsSteam = true;
                         continue;
@@ -125,12 +124,12 @@ namespace RealisticFiring.Sim
                    $": {maxRate / controls.Length:F1} kg/s{(controls.Length > 1 ? " each" : "")} at {rated:F1} bar" +
                    (resized ? $" (a period size; the game's is {stockRate:F1})" : "") +
                    $", picks up from {InjectorSpec.DefaultStartPressure:F1} bar";
-            if (fixedAll)
-                note += "; fixed lifting on their native steam handles";
-            else if (fixedLeft)
+            if (fixedLeft)
                 note += circuits[0].WaterValve != null
                     ? "; right non-lifting with adjustable water, left fixed lifting on steam alone"
                     : "; right non-lifting, left lifting";
+            else if (steamValves > 0 && InjectorValves.OwnLeverIsSteam(livery))
+                note += $"; {(InjectorValves.Lifting(livery) ? "lifting" : "non-lifting")} with native steam handles and adjustable water";
             else if (steamValves > 0)
                 note += $"; {(InjectorValves.Lifting(livery) ? "lifting" : "non-lifting")}, its own steam valve{(steamValves > 1 ? "s" : "")}, the lever its water valve";
             return true;

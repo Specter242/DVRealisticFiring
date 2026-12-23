@@ -62,8 +62,10 @@ namespace RealisticFiring.Sim
             new LocomotiveProfile
             {
                 Id = "LocoS282A",
+                ShortName = "S282",
                 Liveries = new[] { "LocoS282A" },
                 CoalFirebox = true,
+                RetrofitStoker = true,
                 PrototypeCylinders = (0.660f, 0.762f),
                 // Its drawn arch covers about the front half of the grate (BrickArch): a full arch, as the tested engines'.
                 // A road engine's fire (about 150 lb/sq ft/h at its most): BE's 3-1/4-in tubes with 0.150-in nozzles,
@@ -106,6 +108,7 @@ namespace RealisticFiring.Sim
                 Shed = new ShedProfile
                 {
                     BlowerSeat = new ShedSeat(new Vector3(-0.48f, 1.93f, 10.32f), 0f, 44f, 90f, 0.03f),
+                    BlowerSeatOverSecondPump = new ShedSeat(Shed.ShedConnections.OverSecondPump.At, 0f, Shed.ShedConnections.OverSecondPump.Down, 0f, Shed.ShedConnections.OverSecondPump.Out),
                     WaterSeat = new ShedSeat(new Vector3(-0.22f, 1.15f, 2.28f)),
                     BlowerHint = "low on the left side of the smokebox",
                     WaterHint = "low on the left behind the last driving wheel, just ahead of the cab",
@@ -117,11 +120,14 @@ namespace RealisticFiring.Sim
                     InjectorSteamSeat = (new Vector3(0.11f, 0.03f, 0.14f), StandardInjectorTurns), 
                     InjectorSteamFixedSeat = new Vector3(0.26f, 0.13f, 0.21f),
                     StokerManifold = new StokerCab.Placement(new Vector3(88f, 25f, 9f), -9f, 0f),
+                    StokerModel = new StokerManifoldModelSpec(S282ManifoldModel.OnePersonModelFile, S282ManifoldModel.ModelFile),
                     StokerLeverMove = new Vector3(0f, 0f, -0.3f), 
                     StokerAnchorPort = "blower.EXT_IN",
                     StokerManifoldTwoPerson = new StokerCab.Placement(new Vector3(-19.4f, -44.8f, -1.8f), 0f, 0f),
                     StokerLeverMoveTwoPerson = new Vector3(-0.18f, 0f, -0.02f),
                     DropGrateOffsetTwoPerson = new Vector3(0f, 0f, -0.5f),
+                    // Second socket on the deck plate beside the fire-dump lever, 6.9 cm right (2026-12-09).
+                    DropGrateSocket = new Vector3(0.069f, 0f, 0f),
                     FeedPumpSpotTwoPerson = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0f, 0.137f), new Vector3(-0.86f, 1.948f, 0.188f)),
                     BoosterCarSeat = new Vector3(1.45f, 1.60f, -0.24f),
                     JetsValveSeat = new CabValve.Seat(new Vector3(-0.11f, 2.41f, 0.11f), Vector3.zero, new Vector3(0.10f, 0.21f, -0.045f), 0f, 180f, plateSquare: true, inCar: true),
@@ -135,6 +141,50 @@ namespace RealisticFiring.Sim
                     // throat sheet under chamber and covers front half of grate, lip 0.9 m over grate and 0.65 m under
                     // crown; two tubes and three rows of bricks span the box, as the footage's.
                     BrickArch = new BrickArchShape(2.59f, 1.9f, 1.25f, 15f, 2),
+                    Fittings = new CabFittingModels
+                    {
+                        Jets = new ModeledFitting(FittingModelSource.S282, "jets"),
+                        Drifting = new ModeledFitting(FittingModelSource.S282, "drifting"),
+                        Booster = new ModeledFitting(FittingModelSource.S282, "booster"),
+                        FeedPump = new ModeledFitting(FittingModelSource.S282, "feedPumpOnePerson"),
+                        FeedPumpTwoPerson = new ModeledFitting(FittingModelSource.S282, "feedPumpTwoPerson"),
+                        FeedPumpTwoPersonFloor = new ModeledFitting(FittingModelSource.S282, "feedPumpTwoPersonFloor"),
+                    },
+                    // Stock speedometer meshes and vertex ranges to cut when the upgrade is not fitted.
+                    Speedometer = new SpeedometerCabSpec
+                    {
+                        CabPath = "Static/Things",
+                        DialPath = "Static/Gauges",
+                        GlassName = "s282_glass",
+                        NeedleName = "model",
+                        LabelPath = "LocoS282A_Interior_Labels/Speedometer",
+                        Cab = new SpeedometerMeshCut(61056, 1148, new[]
+                        {
+                            (20138, 20209), (25119, 25712), (38556, 38559), (38572, 38579),
+                            (39197, 39421), (47374, 47389),
+                            (51553, 51585), (55192, 55223), (58306, 58369),
+                        }, closeShelf: true),
+                        Dial = new SpeedometerMeshCut(796, 80, new[] { (512, 545), (746, 795) }),
+                        Glass = new SpeedometerMeshCut(455, 160, new[] { (0, 90) }),
+                    },
+                    // Six 3-1/4-in tubes: left 16, 40, 64 in from the door sheet, right 28, 52, 76;
+                    // the first each side at the sill's height (raised clear of the heel), the rest 18 in up.
+                    JetTubes = new JetTubeLayout
+                    {
+                        Mesh = "s282_firebox",
+                        Sheets = new FireboxSheets
+                        {
+                            ZDoor = 1.576f,
+                            ZFront = 3.56f,
+                            YDoor = new[] { 1.328f, 1.616f, 2.097f, 2.953f },
+                            YFront = new[] { 1.112f, 1.385f, 2.097f, 3.094f },
+                            X = new[] { 0.412f, 0.502f, 0.513f, 0.431f },
+                            RightWider = 0.002f,
+                        },
+                        DoorSheet = 0.21f,
+                        Radius = 0.036f,
+                        Jets = new[] { (-1f, 0.41f, 0.51f), (1f, 0.71f, 0.51f), (-1f, 1.02f, 0.46f), (1f, 1.32f, 0.46f), (-1f, 1.63f, 0.46f), (1f, 1.93f, 0.41f) },
+                    },
                 },
             },
 
@@ -144,6 +194,7 @@ namespace RealisticFiring.Sim
             new LocomotiveProfile
             {
                 Id = "LocoS060",
+                ShortName = "S060",
                 // 84 mm bore through a 526 mm round door. OilFire takes the feed and
                 // atomizing steam from this engine's own 60 kg / 180 s firebox.
                 OilPeepholeAreaShare = (84f / 526f) * (84f / 526f),
@@ -187,6 +238,7 @@ namespace RealisticFiring.Sim
                     OneLeverForTwo = true,
                     HasSteamValves = true,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(0.009f, 1.752f, 0.450f, 0.456f, -2.002f),
                 Shed = new ShedProfile
                 {
@@ -199,7 +251,11 @@ namespace RealisticFiring.Sim
                 Cab = new CabProfile
                 {
                     AshpanPull = new Vector3(-0.73f, 1.11f, -2.26f), 
-                    InjectorSteamSeat = (new Vector3(-0.09f, -0.37f, 0.02f), StandardInjectorTurns), 
+                    DropGrateSocket = new Vector3(-0.0737f, -0.0088f, 0f),
+                    // On the curved shoulder of s060_cab, below the water wheel and above the horizontal pipe.
+                    // The sheet at the spindle is z -1.8984. Allow 1 mm for the moving key. The label's
+                    // 16.6 mm mounting pin reaches the sheet below it. Coal and oil share this metalwork.
+                    InjectorSteamMount = (new Vector3(-.468f, 2.484f, -1.8995f), new Vector3(.9f, 5.5f, 0f), new Vector3(0f, -.05f, -.015f)),
                     JetsValveSeat = new CabValve.Seat(new Vector3(-0.204f, 3.205f, -1.973f), Vector3.zero, inCar: true),
                     JetsValveOwnHandle = true,
                     DriftingValveSeat = new CabValve.Seat(new Vector3(0.310f, 3.206f, -1.990f), Vector3.zero, Vector3.zero, 0f, 0f, plateSquare: false, inCar: true),
@@ -212,6 +268,34 @@ namespace RealisticFiring.Sim
                     // lip 0.55 m under crown.
                     BrickArch = new BrickArchShape(-0.12f, 1.93f, -0.8f, 15f, 0),
                     FireboxLightGain = 1.6f,
+                    // Stock speedometer meshes and vertex ranges to cut when the upgrade is not fitted.
+                    Speedometer = new SpeedometerCabSpec
+                    {
+                        CabPath = "Static/s060_cab",
+                        DialPath = "Static/s060_gauge_labels",
+                        GlassName = "s060_gauge_glass",
+                        NeedleName = "s060_needle_speedometer",
+                        LabelPath = "LocoS060_Interior_Labels/Speedometer",
+                        Cab = new SpeedometerMeshCut(60912, 1192, new[] { (10895, 11047), (32389, 32890), (39882, 40083), (57178, 57497) }),
+                        Dial = new SpeedometerMeshCut(420, 80, new[] { (0, 33), (170, 219) }),
+                        Glass = new SpeedometerMeshCut(485, 160, new[] { (97, 193) }),
+                    },
+                    // Four 2-1/4-in tubes: left 16 and 40 in, right 28 and 52.
+                    JetTubes = new JetTubeLayout
+                    {
+                        Mesh = "s060_firebox",
+                        Sheets = new FireboxSheets
+                        {
+                            ZDoor = -1.82f,
+                            ZFront = -0.17f,
+                            YDoor = new[] { 1.328f, 1.616f, 2.775f },
+                            YFront = new[] { 1.328f, 1.616f, 2.775f },
+                            X = new[] { 0.232f, 0.448f, 0.448f },
+                        },
+                        DoorSheet = -1.82f,
+                        Radius = 0.025f,
+                        Jets = new[] { (-1f, 0.41f, 0.48f), (1f, 0.71f, 0.48f), (-1f, 1.02f, 0.43f), (1f, 1.32f, 0.43f) },
+                    },
                 },
             },
 
@@ -243,7 +327,12 @@ namespace RealisticFiring.Sim
                     PeriodDelivery = 5f,
                     HasSteamValves = true,
                     Lifting = true,
-                    FixedLifting = true,
+                    // The long handles admit steam. Each short lever below a handwheel
+                    // regulates water at the injector inlet (JK3 1.0.1).
+                    OwnLeverIsSteam = true,
+                    // Older JK3 saves contain the retired steam controls. Keep their IDs
+                    // separate so a saved steam position never opens a water valve.
+                    KeepLegacySteamControlIds = true,
                     // JK3 1.0.1 two-valve averaging graph.
                     TwoValveGraph = new TwoValveInjectorGraph
                     {
@@ -251,6 +340,7 @@ namespace RealisticFiring.Sim
                         Factor = "injectorDivisor", FactorPort = "injectorDivisor.DIVISOR", Right = "injector", Left = "injector2",
                     },
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(0.000f, 1.448f, 0.450f, 0.365f, -2.351f),
                 Shed = new ShedProfile
                 {
@@ -261,6 +351,17 @@ namespace RealisticFiring.Sim
                 },
                 Cab = new CabProfile
                 {
+                    // JK3 1.0.1: both short levers swing down about the transverse
+                    // inlet spindles. X is the middle of each bent handle.
+                    WaterLevers = new CabWaterRegulators.Levers
+                    {
+                        Left = new Vector3(-.567f, 2.13711f, -2.601065f),
+                        Right = new Vector3(.567f, 2.13711f, -2.601065f),
+                        Axis = Vector3.left, Reach = .060f, Turn = 118f,
+                        RotaryPath = "Left/Blower/C_Blower",
+                        FullHeightGrip = true,
+                    },
+                    CompactCab = new CompactCabSpec(deck: 1.222f, sideFrame: -.579f),
                     AshpanPull = new Vector3(-0.86f, 1.01f, -0.87f), 
                     AshpanNoHanger = true,
                     // Keep the grate clear of the shaker's swept grip.
@@ -328,12 +429,17 @@ namespace RealisticFiring.Sim
                     FeedPumpSpot = new FeedPumpCab.Spot(Vector2.zero, new Vector2(0.12f, 0f), new Vector3(-1.1638f, 3.217f, 0.0438f)),
                     InjectorSteamSeat = (new Vector3(0f, -0.22f, 0f), StandardInjectorTurns), // 2026-10-11
                     StokerManifold = new StokerCab.Placement(new Vector3(19.2f, -8.1f, -11.5f), 8f, -1f), 
+                    StokerModel = new StokerManifoldModelSpec(S282ManifoldModel.HudsonFile, followsNativeMount: true, usesModeledLever: true),
                     StokerLeverMove = Vector3.zero, 
                     StokerSupplyPipeAt = -0.08f,
                     // Dreyfuss interior wall x=1.57608, deck y=1.96935. Seat the casting's 28.8 mm
                     // backplate offset and 196.6 mm risers here, 26 cm aft of the reverser.
                     BoosterCarSeat = new Vector3(1.54728f, 2.16595f, -0.4162f),
                     BoosterPlacement = new Vector3(-26f, 15f, 0f),
+                    Fittings = new CabFittingModels
+                    {
+                        Booster = new ModeledFitting(FittingModelSource.S282, "booster", useDonorMaterial: true, usesCarSeat: true, honorDevOverride: false),
+                    },
                 },
             },
 
@@ -396,6 +502,7 @@ namespace RealisticFiring.Sim
                     InjectorSteamSeat = (new Vector3(-0.14f, -0.48f, -0.03f), StandardInjectorTurns), // 2026-10-11
                     // The 844's stoker valve sits low beside its blower valve; the manifold stands 80 cm above it.
                     StokerManifold = new StokerCab.Placement(new Vector3(-34f, 80f, 8f), 0f, 0f),
+                    StokerModel = new StokerManifoldModelSpec(S282ManifoldModel.FefFile, usesModeledLever: true),
                     StokerValveCopyPath = "Controllers/Left/automaticStoker",
                 },
             },
@@ -447,6 +554,7 @@ namespace RealisticFiring.Sim
                     InjectorSteamSeat = (new Vector3(-0.25f, -0.19f, -0.01f), StandardInjectorTurns), // 2026-10-11
                     // The S484-840 has one stoker valve, on the right beside the injector.
                     StokerManifold = new StokerCab.Placement(new Vector3(-1f, -20f, 0f), -6f, 0f),
+                    StokerModel = new StokerManifoldModelSpec(S282ManifoldModel.S484File),
                 },
                 // Stack piece ('smoke box.002') is unreadable in game; rises 0.37 m above both smoke emitters.
                 StackGeometry = new RealisticStackEffects.Core.StackGeometryHint { LipHeight = 0.37f },
@@ -523,6 +631,8 @@ namespace RealisticFiring.Sim
                     InjectorWaterSeats = (new Vector2(0.55f, 0.95f), new Vector2(0.4f, 1.3f)),
                     // Regulators cut from CAB.113: handwheel nearly a whole turn (354°), handle as far as cab side lets it (150°).
                     WaterRegulatorMesh = ("CAB.113", 354f, 150f),
+                    CompactCab = new CompactCabSpec(deck: 1.6745f, sideFrame: -.620f, waterBase: true),
+                    PressureGaugeFix = new PressureGaugeFixSpec(SteamPressureGaugeFix.Lms375PsiAbsMaxBar, boiler: true, chest: true),
                 },
             },
 
@@ -576,6 +686,7 @@ namespace RealisticFiring.Sim
                     FixedLiftingLeft = true,
                     TwoValveGraph = EmeraldTwoValveGraph,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(0.000f, 1.946f, 0.423f, 0.432f, -2.773f),
                 Shed = new ShedProfile
                 {
@@ -591,6 +702,8 @@ namespace RealisticFiring.Sim
                     // On the flat deck inboard of the raised housing and behind the shaker.
                     DropGrateOffset = new Vector3(-.18f, 0f, -.366f),
                     RightWaterWheel = ("Valve (OOU)", new Vector3(.68725f, 2.810f, -3.0095f)),
+                    CompactCab = new CompactCabSpec(deck: 1.6611f, sideFrame: -.6519f, narrowAshpanTarget: true),
+                    PressureGaugeFix = new PressureGaugeFixSpec(SteamPressureGaugeFix.Lms375PsiAbsMaxBar, boiler: false, chest: true),
                 },
             },
 
@@ -642,10 +755,12 @@ namespace RealisticFiring.Sim
                     HasSteamValves = true,
                 },
                 Firehole = new FireholeSeat(0.000f, 2.407f, 0.650f, 0.350f, -0.358f),
+                NativeFireholeDoorPath = "fireboxdoor ",
                 Shed = new ShedProfile
                 {
                     BlowerSeat = new ShedSeat(new Vector3(-1.25f, 2.11f, 11.69f), 0f, -15f, 0f, 0f), 
                     WaterSeat = new ShedSeat(QjWaterMouth), 
+                    NativeWaterFittingPath = Shed.ShedConnections.QjWaterFitting,
                     BlowerHint = "low on the left side of the smokebox, tilted upward",
                     WaterHint = "on the left at the plain gray spigot ahead of the cab",
                 },
@@ -661,8 +776,15 @@ namespace RealisticFiring.Sim
                     // Instrument bracket above the triangle, below the speedometer, standing clear of the cladding;
                     // existing six-wheel bank stays in place and needs no manifold; pump sits to the bank's right.
                     StokerManifold = new StokerCab.Placement(new Vector3(0f, 10f, -4f), 0f, 0f),
+                    StokerModel = new StokerManifoldModelSpec(usesQjBank: true),
                     StokerLeverMove = new Vector3(-0.38f, 0f, 0f), 
                     QjStokerSeat = new Vector3(0.12f, 0.17f, 0.012f),
+                    SprayPlateFromFirehole = true,
+                    Fittings = new CabFittingModels
+                    {
+                        InjectorSteam = new ModeledFitting(FittingModelSource.Qj, "qjInjector"),
+                        FloorLeverPedestal = new ModeledFitting(FittingModelSource.Qj, "qjPedestal"),
+                    },
                 },
             },
 
@@ -724,6 +846,13 @@ namespace RealisticFiring.Sim
                     InjectorSteamSeat = (new Vector3(.27507f, -.22089f, -.096f), new Vector3(-180f, 0f, 0f)),
                     PlainFireboxWallTone = new Color(0.30f, 0.24f, 0.20f),
                     CoalFloor = (0.199f, 0.011f), // from its bundle, 2026-12-03
+                    Fittings = new CabFittingModels
+                    {
+                        FeedPump = new ModeledFitting(FittingModelSource.SantaFeBr95, "knorr95", useDonorMaterial: true),
+                        DropGrate = new ModeledFitting(FittingModelSource.SantaFeBr95, "grate95"),
+                        Ashpan = new ModeledFitting(FittingModelSource.SantaFeBr95, "ashpan95"),
+                        InjectorSteam = new ModeledFitting(FittingModelSource.SantaFeBr95, "injector95"),
+                    },
                 },
             },
 
@@ -751,6 +880,7 @@ namespace RealisticFiring.Sim
                     HasSteamValves = true,
                     Lifting = true,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(-0.006f, 1.307f, 0.335f, 0.355f, -0.449f),
                 Shed = new ShedProfile
                 {
@@ -789,6 +919,7 @@ namespace RealisticFiring.Sim
                     HasSteamValves = true,
                     Lifting = true,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(-0.002f, 0.788f, 0.260f, 0.235f, -1.316f),
                 Shed = new ShedProfile
                 {
@@ -828,6 +959,7 @@ namespace RealisticFiring.Sim
                     HasSteamValves = true,
                     Lifting = true,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(0.004f, 1.404f, 0.450f, 0.428f, -1.144f),
                 Shed = new ShedProfile
                 {
@@ -870,6 +1002,7 @@ namespace RealisticFiring.Sim
                     HasSteamValves = true,
                     Lifting = true,
                 },
+                NarrowFirebox = true,
                 Firehole = new FireholeSeat(0.001f, 1.183f, 0.450f, 0.324f, -1.408f),
                 Shed = new ShedProfile
                 {
@@ -893,6 +1026,7 @@ namespace RealisticFiring.Sim
                 Id = "A.T.&S.F. 2901-A",
                 Liveries = new[] { "A.T.&S.F. 2901-A" },
                 CoalFirebox = false,
+                OilFirebox = true,
                 // Santa Fe 3766, 82,000 lb/h (AT&SF Test Report 87312, in Stagner, Trains, Feb 1987); no 2900 was tested.
                 PrototypeEvaporation = 82000f * LbPerHour,
                 // Two 8 1/2-in. cross-compounds on the Santa Fe 4-8-4s (the 1941 order's, RME Sept 1942 p.371), inferred.
@@ -936,6 +1070,15 @@ namespace RealisticFiring.Sim
                     {
                         [OilBurnerFit.Atomizer.Id] = "HW.014",
                         [OilBurnerFit.Heater.Id] = "HW.017",
+                    },
+                    FeedPumpLeverGaugeSeat = new Vector3(0f, .16994f, .071f),
+                    OilLooseWheelRim = (0.047f, 0.064f),
+                    TenderFlueSandLivery = TenderFlueSandBox.TenderId,
+                    Fittings = new CabFittingModels
+                    {
+                        FeedPumpLeverGauge = new ModeledFitting(FittingModelSource.SantaFeBr95, "worthington2901", useDonorMaterial: true),
+                        InjectorWheel = new ModeledFitting(FittingModelSource.SantaFeBr95, "injector2901"),
+                        OilHeader = new ModeledFitting(FittingModelSource.SantaFeBr95, "oil2901"),
                     },
                 },
             },

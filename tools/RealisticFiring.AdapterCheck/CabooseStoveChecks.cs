@@ -459,14 +459,14 @@ namespace RealisticFiring.AdapterCheck
             // Multiplayer GuestActions sanitizes & rate-limits all stove actions including StoveDoorToggle.
             var actions = new GuestActions();
             const uint rate = 24;
-            var w1 = actions.Accept(1, FireAction.StoveWood, 0f, 1, 100, rate);
-            var wFast = actions.Accept(1, FireAction.StoveWood, 0f, 2, 101, rate);
-            var rNan = actions.Accept(1, FireAction.StoveRag, float.NaN, 3, 200, rate);
-            var rOk = actions.Accept(1, FireAction.StoveRag, RagFuel.OilCapacity, 4, 200, rate);
-            var iOk = actions.Accept(1, FireAction.StoveIgnite, 0f, 5, 200, rate);
-            var iFast = actions.Accept(1, FireAction.StoveIgnite, 0f, 6, 201, rate);
-            var dOk = actions.Accept(1, FireAction.StoveDoorToggle, 0f, 7, 200, rate);
-            var dFast = actions.Accept(1, FireAction.StoveDoorToggle, 0f, 8, 201, rate);
+            var w1 = actions.Accept(1, 5, FireAction.StoveWood, 0f, 1, 100, rate);
+            var wFast = actions.Accept(1, 5, FireAction.StoveWood, 0f, 2, 101, rate);
+            var rNan = actions.Accept(1, 5, FireAction.StoveRag, float.NaN, 3, 200, rate);
+            var rOk = actions.Accept(1, 5, FireAction.StoveRag, RagFuel.OilCapacity, 4, 200, rate);
+            var iOk = actions.Accept(1, 5, FireAction.StoveIgnite, 0f, 5, 200, rate);
+            var iFast = actions.Accept(1, 5, FireAction.StoveIgnite, 0f, 6, 201, rate);
+            var dOk = actions.Accept(1, 5, FireAction.StoveDoorToggle, 0f, 7, 200, rate);
+            var dFast = actions.Accept(1, 5, FireAction.StoveDoorToggle, 0f, 8, 201, rate);
             check(w1 && !wFast && !rNan && rOk && iOk && !iFast && dOk && !dFast,
                 "multiplayer GuestActions rate-limits StoveWood, StoveRag, StoveIgnite, and StoveDoorToggle and drops NaN values");
         }

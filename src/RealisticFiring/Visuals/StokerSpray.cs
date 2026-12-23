@@ -508,9 +508,9 @@ namespace RealisticFiring.Visuals
         {
             var car = firebox.Car;
 #if PUBLIC_RELEASE
-            if (car != null && (car.carLivery.id == QjStokerCab.Livery)
+            if (car != null && (LocomotiveProfiles.For(car)?.Cab.SprayPlateFromFirehole == true)
 #else
-            if (car != null && (car.carLivery.id == QjStokerCab.Livery || FireholeOpening.DevHoles.ContainsKey(car.carLivery.id))
+            if (car != null && (LocomotiveProfiles.For(car)?.Cab.SprayPlateFromFirehole == true || FireholeOpening.DevHoles.ContainsKey(car.carLivery.id))
 #endif
                 && FireholeOpening.SeedForBench(car) && FireholeOpening.TryHole(car.carLivery.id, out var fitted))
             {

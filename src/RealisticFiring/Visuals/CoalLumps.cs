@@ -116,6 +116,7 @@ namespace RealisticFiring.Visuals
             };
             lumps.material.SetTexture(LumpZonesId, lumps.zones);
             var count = lumps.Build();
+            bed.LumpMaterial = lumps.material;
             return $"{count} coal lumps laid over the bed";
         }
 

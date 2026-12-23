@@ -68,7 +68,7 @@ namespace RealisticFiring.Visuals
                     door.Next = 0f;
                     var at = door.Reader != null && door.Reader.spawnAnchor != null ? door.Reader.spawnAnchor.position : car.transform.position + car.transform.up * 2f;
                     if (clip == null)
-                        clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == ClipName);
+                        clip = GameClips.Named(ClipName);
                     if (clip != null)
                         AudioSource.PlayClipAtPoint(clip, at, Mathf.Lerp(Quietest, Loudest, Mathf.Clamp01(blowback / Full)));
                     if (car == PlayerManager.Car)

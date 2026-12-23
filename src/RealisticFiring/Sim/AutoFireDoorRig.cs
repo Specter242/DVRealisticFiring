@@ -143,8 +143,8 @@ namespace RealisticFiring.Sim
             }
             else
             {
-                ShovelInHand.ReadVrTrigger(out var triggerDown, out var useModified, out var stickDeflected);
-                signal = VrPedal.Step(triggerDown, useModified, stickDeflected, InventoryViewVR.IsPointingAtUI, now);
+                var input = ShovelInHand.ReadVrTrigger(VrPedal.Owner);
+                signal = VrPedal.Step(input, InventoryViewVR.IsPointingAtUI, now);
             }
             if (signal.Pressed && CanWork(out var reached))
                 Press(reached, now);
@@ -327,11 +327,9 @@ namespace RealisticFiring.Sim
         /// Reads VR trigger and stick state across every hand currently grabbing
         /// a held shovel (supporting both one-handed and two-handed holds).
         /// </summary>
-        internal static void ReadVrTrigger(out bool triggerDown, out bool useModified, out bool stickDeflected)
+        internal static VrShovelInput ReadVrTrigger(int owner)
         {
-            triggerDown = false;
-            useModified = false;
-            stickDeflected = false;
+            var input = new VrShovelInput();
             foreach (var shovel in Shovels)
             {
                 if (shovel.item == null || !shovel.item.IsGrabbed())
@@ -340,28 +338,24 @@ namespace RealisticFiring.Sim
                     shovel.interactable = shovel.GetComponent<VRTK_InteractableObject_DV>();
                 if (shovel.interactable == null)
                     continue;
-                InspectHand(shovel.interactable.GetGrabbingObject(), ref triggerDown, ref useModified, ref stickDeflected);
+                InspectHand(shovel.interactable.GetGrabbingObject(), owner, ref input);
                 var secondary = shovel.interactable.GetSecondaryGrabbingObject();
                 if (secondary != null && secondary != shovel.interactable.GetGrabbingObject())
-                    InspectHand(secondary, ref triggerDown, ref useModified, ref stickDeflected);
+                    InspectHand(secondary, owner, ref input);
             }
+            return input;
         }
 
-        private static void InspectHand(GameObject hand, ref bool triggerDown, ref bool useModified, ref bool stickDeflected)
+        private static void InspectHand(GameObject hand, int owner, ref VrShovelInput input)
         {
             if (hand == null)
                 return;
             var use = hand.GetComponent<VRTK_InteractUse_DV>();
             if (use == null)
                 return;
-            if (use.UseModified)
-                useModified = true;
-            if (!use.UsePressed)
-                return;
-            triggerDown = true;
-            var touchpad = use.GetComponent<TouchpadInputInterpreter>();
-            if (touchpad != null && touchpad.AxisValue.sqrMagnitude > StickDeadzoneSq)
-                stickDeflected = true;
+            var touchpad = use.UsePressed ? hand.GetComponent<TouchpadInputInterpreter>() : null;
+            input.Include(hand.GetInstanceID(), use.UsePressed, use.UseModified,
+                touchpad != null && touchpad.AxisValue.sqrMagnitude > StickDeadzoneSq, owner);
         }
 
         private void Awake()

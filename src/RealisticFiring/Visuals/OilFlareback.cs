@@ -56,7 +56,7 @@ namespace RealisticFiring.Visuals
         {
             var at = DoorPosition(car) ?? car.transform.position + car.transform.up * 2f;
             if (clip == null)
-                clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == ClipName);
+                clip = GameClips.Named(ClipName);
             if (clip != null)
                 AudioSource.PlayClipAtPoint(clip, at, Mathf.Lerp(0.6f, 1f, strength));
 

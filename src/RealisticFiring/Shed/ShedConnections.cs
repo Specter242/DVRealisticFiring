@@ -82,6 +82,7 @@ namespace RealisticFiring.Shed
             public HoseKind Kind;
             public PlugSocket Socket;
             public Transform Fitting;
+            public HighlightTag Outline;
             public Vector3 Guessed;
             public bool NativeFitting;
         }
@@ -179,6 +180,38 @@ namespace RealisticFiring.Shed
             var place = Describe(livery, kind == HoseKind.Water, local, nearest.Car.Bounds.extents.z);
             return $"{name}: it goes in the connection {place} on {Sim.CarNames.LogName(nearest.Car)}";
         }
+
+        /// <summary>
+        /// The outlines of the engines' free connections for a hose of
+        /// <paramref name="kind"/> within <paramref name="reach"/> m of
+        /// <paramref name="from"/>, into <paramref name="found"/>, emptied first.
+        /// </summary>
+        public static void InReach(HoseKind kind, Vector3 from, float reach, List<HighlightTag> found)
+        {
+            found.Clear();
+            // Each kept by its own key, so neither loop allocates.
+            if (kind == HoseKind.Water)
+            {
+                foreach (var connection in WaterSockets.Values)
+                    AddInReach(connection, from, reach, found);
+            }
+            else
+            {
+                foreach (var connection in BlowerSockets.Values)
+                    AddInReach(connection, from, reach, found);
+            }
+        }
+
+        private static void AddInReach(Connection connection, Vector3 from, float reach, List<HighlightTag> found)
+        {
+            var socket = connection.Socket;
+            if (connection.Outline != null && connection.Car != null && socket != null && socket.isActiveAndEnabled && socket.IsFree
+                && (socket.transform.position - from).sqrMagnitude <= reach * reach)
+                found.Add(connection.Outline);
+        }
+
+        // The tag listing the fitting's renderers (BlowerFittings.Outline).
+        private static HighlightTag OutlineOf(PlugSocket socket) => socket.GetComponentInChildren<HighlightTag>(true);
 
         // The landmarks in the readme and booklet's socket table, held in
         // Sim.LocomotiveProfiles. Water and direct steam share the filling
@@ -286,9 +319,10 @@ namespace RealisticFiring.Shed
                 at = connection.Guessed;
                 how = water ? "guessed low on the firebox" : "guessed under the stack";
             }
-            if (!water && livery == Visuals.S282SecondAirPump.Livery && Upgrades.Fittings.HasS282SecondAirPump(connection.Car))
+            if (!water && Sim.LocomotiveProfiles.For(livery)?.Shed.BlowerSeatOverSecondPump is Sim.ShedSeat raised
+                && Upgrades.Fittings.HasS282SecondAirPump(connection.Car))
             {
-                (at, down, further) = OverSecondPump;
+                (at, down, further) = (raised.At, raised.Down, raised.Out);
                 how += ", raised over the second air pump";
             }
             var side = at.x > 0f ? 1f : -1f;
@@ -373,7 +407,8 @@ namespace RealisticFiring.Shed
                 var z = stackGuess.HasValue ? stackGuess.Value.z - BehindSmokebox : 0f;
                 local = new Vector3(-Side(car, new Vector3(0f, FallbackFirebox, z), false), FallbackFirebox, z);
             }
-            var native = car.carLivery.id == QjStokerCab.Livery ? car.transform.Find(QjWaterFitting) : null;
+            var nativePath = car.carLivery != null ? Sim.LocomotiveProfiles.For(car.carLivery.id)?.Shed.NativeWaterFittingPath : null;
+            var native = nativePath != null ? car.transform.Find(nativePath) : null;
             if (native != null && native.GetComponent<MeshRenderer>() == null) native = null;
             var socket = Fitting(car, HoseKind.Water, native);
             if (socket == null)
@@ -396,7 +431,7 @@ namespace RealisticFiring.Shed
                     : ""));
             };
             WaterFittings.Cock(fitting, socket.IsPluggedIn);
-            var connection = new Connection { Car = car, Kind = HoseKind.Water, Socket = socket, Fitting = fitting, Guessed = local, NativeFitting = native != null };
+            var connection = new Connection { Car = car, Kind = HoseKind.Water, Socket = socket, Fitting = fitting, Outline = OutlineOf(socket), Guessed = local, NativeFitting = native != null };
             WaterSockets[car] = connection;
             return Place(connection);
         }
@@ -462,7 +497,7 @@ namespace RealisticFiring.Shed
                 HoseGrip.Let(plug);
                 Said(car, socket, $"{HoseKind.BlowerLine.Name} off");
             };
-            var connection = new Connection { Car = car, Kind = HoseKind.BlowerLine, Socket = socket, Fitting = socket.transform.Find(FittingName), Guessed = local };
+            var connection = new Connection { Car = car, Kind = HoseKind.BlowerLine, Socket = socket, Fitting = socket.transform.Find(FittingName), Outline = OutlineOf(socket), Guessed = local };
             BlowerSockets[exhaust] = connection;
             return Place(connection) + " (prototype)";
         }

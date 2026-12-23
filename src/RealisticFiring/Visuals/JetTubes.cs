@@ -7,100 +7,7 @@ namespace RealisticFiring.Visuals
 {
  internal sealed class JetTubes : MonoBehaviour
     {
-        /// <summary>
-        /// A box's side sheets as drawn, in its mesh's own frame: their
-        /// distance from the middle, m, at heights, m, that run down from the
-        /// door sheet to the throat as the grate does (the knee where the
-        /// sheet turns in to the mud ring follows the grate). The sheet on the
-        /// mesh's +x side is <see cref="RightWider"/> further out than the other.
-        /// </summary>
-        private sealed class Sheets
-        {
-            public float ZDoor, ZFront;
-            public float[] YDoor, YFront, X;
-            public float RightWider;
-
-            /// <summary>The sheet's distance from the middle on <paramref name="side"/> (-1 left, +1 right) at a height and place along the car.</summary>
-            public float At(float side, float y, float z)
-            {
-                var t = Mathf.Clamp01((z - ZDoor) / (ZFront - ZDoor));
-                var x = X[X.Length - 1];
-                if (y <= Mathf.Lerp(YDoor[0], YFront[0], t))
-                    x = X[0];
-                else
-                {
-                    for (var i = 1; i < X.Length; i++)
-                    {
-                        var below = Mathf.Lerp(YDoor[i - 1], YFront[i - 1], t);
-                        var above = Mathf.Lerp(YDoor[i], YFront[i], t);
-                        if (y <= above)
-                        {
-                            x = Mathf.Lerp(X[i - 1], X[i], (y - below) / Mathf.Max(1e-4f, above - below));
-                            break;
-                        }
-                    }
-                }
-                return side > 0f ? x + RightWider : x;
-            }
-        }
-
-        /// <summary>A box's jets: its drawn mesh and side sheets; the door sheet's place along the car, m; the tubes' bore radius, m; and each jet.</summary>
-        private sealed class Layout
-        {
-            public string Mesh;
-            public Sheets Sheets;
-            public float DoorSheet;
-            public float Radius;
-            // Side (-1 left, +1 right), m from the door sheet, m over the grate.
-            public (float Side, float FromDoor, float Over)[] Jets;
-        }
-
-        // The drawn boxes, as BrickArch's notes measure them (mesh
-        // 's282_firebox', 's060_firebox'), in the car's frame; their side
-        // sheets measured from the meshes in the meshes' own frames
-        // (2026-11-14; the S282's is 1.37 m further back than the car's,
-        // the S060's the car's): the S282's flare
-        // in below a knee to the mud ring, stand nearly upright, leaning out
-        // 11 mm, to 2.10 m, then lean in to the crown; the S060's stand
-        // upright over a flare.
-        private static readonly Dictionary<string, Layout> Layouts = new Dictionary<string, Layout>
-        {
-            // Six 3-1/4-in tubes: left 16, 40, 64 in from the door sheet,
-            // right 28, 52, 76; the first each side at the sill's height
-            // (raised clear of the heel), the rest 18 in up.
-            ["LocoS282A"] = new Layout
-            {
-                Mesh = "s282_firebox",
-                Sheets = new Sheets
-                {
-                    ZDoor = 1.576f,
-                    ZFront = 3.56f,
-                    YDoor = new[] { 1.328f, 1.616f, 2.097f, 2.953f },
-                    YFront = new[] { 1.112f, 1.385f, 2.097f, 3.094f },
-                    X = new[] { 0.412f, 0.502f, 0.513f, 0.431f },
-                    RightWider = 0.002f,
-                },
-                DoorSheet = 0.21f,
-                Radius = 0.036f,
-                Jets = new[] { (-1f, 0.41f, 0.51f), (1f, 0.71f, 0.51f), (-1f, 1.02f, 0.46f), (1f, 1.32f, 0.46f), (-1f, 1.63f, 0.46f), (1f, 1.93f, 0.41f) },
-            },
-            // Four 2-1/4-in tubes: left 16 and 40 in, right 28 and 52.
-            ["LocoS060"] = new Layout
-            {
-                Mesh = "s060_firebox",
-                Sheets = new Sheets
-                {
-                    ZDoor = -1.82f,
-                    ZFront = -0.17f,
-                    YDoor = new[] { 1.328f, 1.616f, 2.775f },
-                    YFront = new[] { 1.328f, 1.616f, 2.775f },
-                    X = new[] { 0.232f, 0.448f, 0.448f },
-                },
-                DoorSheet = -1.82f,
-                Radius = 0.025f,
-                Jets = new[] { (-1f, 0.41f, 0.48f), (1f, 0.71f, 0.48f), (-1f, 1.02f, 0.43f), (1f, 1.32f, 0.43f) },
-            },
-        };
+        // Per-locomotive jet tube layouts and side sheets live in LocomotiveProfiles (Cab.JetTubes).
 
         private const float Proud = 0.008f;
         private const float Rim = 0.007f;
@@ -123,7 +30,8 @@ namespace RealisticFiring.Visuals
         private RealisticFirebox firebox;
         private ZonedCoalBed bed;
         private MeshRenderer tubeRenderer;
-        private Transform carTransform;
+        // The cab's frame as the tubes were placed, kept in the loaded cab.
+        private Transform frame;
         private bool shown;
         private readonly List<(Vector3 Mouth, Vector3 Inward)> mouths = new List<(Vector3, Vector3)>();
 
@@ -141,10 +49,10 @@ namespace RealisticFiring.Visuals
         {
             get
             {
-                if (carTransform == null)
+                if (frame == null)
                     yield break;
                 foreach (var (mouth, inward) in mouths)
-                    yield return (carTransform.TransformPoint(mouth), carTransform.TransformDirection(inward));
+                    yield return (frame.TransformPoint(mouth), frame.TransformDirection(inward));
             }
         }
 
@@ -155,7 +63,7 @@ namespace RealisticFiring.Visuals
             var car = firebox != null ? firebox.Car : null;
             var livery = car != null && car.carLivery != null ? car.carLivery.id : null;
             if (wall == null || bed == null || !bed.Ready || livery == null || firebox.Character.Jets == null
-                || !Layouts.TryGetValue(livery, out var layout) || fire.GetComponent<JetTubes>() != null)
+                || !(LocomotiveProfiles.For(livery)?.Cab.JetTubes is JetTubeLayout layout) || fire.GetComponent<JetTubes>() != null)
                 return null;
             // The drawn box's own frame, for its side sheets.
             var box = (fire.emissiveRenderersAffectedByFire ?? new Renderer[0]).Concat(fire.GetComponentsInChildren<MeshRenderer>(true))
@@ -177,15 +85,20 @@ namespace RealisticFiring.Visuals
             var tubes = fire.gameObject.AddComponent<JetTubes>();
             tubes.firebox = firebox;
             tubes.bed = bed;
-            tubes.carTransform = car.transform;
             tubes.Radius = layout.Radius;
             var holder = new GameObject("[RealisticFiring over-fire jet tubes]").transform;
-            holder.SetParent(car.transform, false);
+            // By the cab's frame, moved with a cab another mod has moved, and in
+            // the loaded cab, which the box is in, so they move with it (by the
+            // car's, Rearranged S282's other bodies left them at the stock
+            // cab's place along the box: tracker #399).
+            var cab = CabFrame.Of(car);
+            holder.SetParent(car.loadedInterior != null ? car.loadedInterior.transform : cab, false);
+            holder.SetPositionAndRotation(cab.position, cab.rotation);
+            tubes.frame = holder;
 
-            // The bed's middle and its grate along the car: its door end and front end.
-            var carT = car.transform;
-            var back = carT.InverseTransformPoint(bed.BedPoint(0.5f, 0f, 0f));
-            var ahead = carT.InverseTransformPoint(bed.BedPoint(0.5f, 1f, 0f));
+            // The bed's middle and its grate along the cab: its door end and front end.
+            var back = cab.InverseTransformPoint(bed.BedPoint(0.5f, 0f, 0f));
+            var ahead = cab.InverseTransformPoint(bed.BedPoint(0.5f, 1f, 0f));
             var forward = Mathf.Sign(ahead.z - back.z);
             float GrateAt(float z)
             {
@@ -203,10 +116,10 @@ namespace RealisticFiring.Visuals
             {
                 var z = layout.DoorSheet + forward * fromDoor;
                 var y = GrateAt(z) + over;
-                var near = OnSheet(carT.TransformPoint(new Vector3(side * 0.4f, y, z)), out _);
+                var near = OnSheet(cab.TransformPoint(new Vector3(side * 0.4f, y, z)), out _);
                 // On the sheet where the staybolt is, square to it: it leans.
-                var sheet = carT.InverseTransformPoint(OnSheet(OnStaybolt(near, gridOrigin, gridAlong, gridUp), out var facing));
-                Tube(build, sheet, carT.InverseTransformDirection(facing), layout.Radius);
+                var sheet = cab.InverseTransformPoint(OnSheet(OnStaybolt(near, gridOrigin, gridAlong, gridUp), out var facing));
+                Tube(build, sheet, cab.InverseTransformDirection(facing), layout.Radius);
                 // It blows level across the box.
                 tubes.mouths.Add((sheet, new Vector3(-side, 0f, 0f)));
             }
@@ -256,7 +169,7 @@ namespace RealisticFiring.Visuals
             tubes.shown = firebox.JetsFitted;
             renderer.enabled = tubes.shown && (bed.DoorOpen || HideBehindClosedDoor < 0.5f);
             return $"{layout.Jets.Length} over-fire jet tubes, {2f * layout.Radius * 1000f:F0} mm bore, at " +
-                   string.Join(", ", tubes.mouths.Select(m => $"({m.Mouth.x:F3}, {m.Mouth.y:F2}, {m.Mouth.z:F2})")) + " m in the car";
+                   string.Join(", ", tubes.mouths.Select(m => $"({m.Mouth.x:F3}, {m.Mouth.y:F2}, {m.Mouth.z:F2})")) + " m in the cab's frame";
         }
 
         // Without the sheet's relief: laid on the tubes' small rounds, its

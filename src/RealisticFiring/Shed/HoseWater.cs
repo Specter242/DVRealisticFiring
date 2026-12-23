@@ -157,7 +157,7 @@ namespace RealisticFiring.Shed
         private AudioSource Sound()
         {
             if (soundClip == null)
-                soundClip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == SoundClipName);
+                soundClip = Visuals.GameClips.Named(SoundClipName);
             if (soundClip == null)
                 return null;
             var mixer = plug.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null);

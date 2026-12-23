@@ -17,7 +17,7 @@ namespace RealisticFiring.Visuals
             livery => LocomotiveProfiles.For(livery)?.Cab.DriftingValveOwnHandle == true || MakerFitRegistry.DriftingValveOwnHandle(livery),
             DriftingFittings.Valve,
             (root, car, interior) => root.AddComponent<DriftingHiss>().Init(car, interior),
-            byThrottle: true, throttleOffset: new Vector3(0f, -0.25f, 0f), s282FittingKey: "drifting");
+            byThrottle: true, throttleOffset: new Vector3(0f, -0.25f, 0f), fittingLookup: livery => LocomotiveProfiles.For(livery)?.Cab.Fittings?.Drifting);
 
         /// <summary>Adds or removes the drifting valve in loaded cabs whose fitted state or car GUID changed.</summary>
         public static void EnsureFitted() => Valve.EnsureFitted();
@@ -44,7 +44,7 @@ namespace RealisticFiring.Visuals
         {
             this.car = car;
             full = Core.Drifting.ValveSteam(1f, 14f);
-            var clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == ClipName);
+            var clip = GameClips.Named(ClipName);
             if (clip == null || !(full > 0f))
                 return;
             source = gameObject.AddComponent<AudioSource>();

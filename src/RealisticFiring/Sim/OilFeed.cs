@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
+using LocoSim.Definitions;
 using LocoSim.Implementations;
 using UnityEngine;
 
@@ -43,6 +44,10 @@ namespace RealisticFiring.Sim
         private Boiler boiler;
         private bool resolved;
         private float pendingSteam;
+
+        // Under half a 2.5% notch. Return the lever at most twice a second.
+        private const float UnderStop = 0.01f;
+        private float stopCooldown;
 
         // A tender pile holds tonnes, where a float steps by a gram or so; the
         // feed's few grams a tick are taken from it in lots of this size, in
@@ -93,24 +98,22 @@ namespace RealisticFiring.Sim
             get
             {
                 if (coalAmount.IsConnected)
-                    return Mathf.Max(0f, coalAmount.Value) / (multiplier * Modifier);
+                    return Mathf.Max(0f, Mathf.Max(0f, coalAmount.Value) / (multiplier * Modifier) - Owed);
                 // The pile's own reading takes the game's consumption modifier off.
                 var pile = StockOilConversion.TenderPile(car);
-                return pile != null ? Mathf.Max(0f, pile.CoalAvailable() - pendingPile) / multiplier : 0f;
+                return pile != null ? Mathf.Max(0f, Mathf.Max(0f, pile.CoalAvailable() - pendingPile) / multiplier - Owed) : 0f;
             }
         }
 
         /// <summary>Whether the oil comes from the tender's coal pile (no tender ports on the engine).</summary>
         public bool FromPile => !coalAmount.IsConnected;
 
-        private float Modifier
-        {
-            get
-            {
-                var modifier = gameParams != null ? gameParams.ResourceConsumptionModifier : 1f;
-                return modifier > 0f ? modifier : 1f;
-            }
-        }
+        /// <summary>What the tender gives up, in its own liters, for a firebox kg of oil.</summary>
+        internal float TenderPerFireboxKg => multiplier * Modifier;
+
+        // The game's consumption modifier, for what a store is worth; and as it is, for what it gives up: nothing at 0.
+        private float Modifier => Consumption > 0f ? Consumption : 1f;
+        private float Consumption => gameParams != null ? Mathf.Max(0f, gameParams.ResourceConsumptionModifier) : 1f;
 
         public override void Tick(float delta)
         {
@@ -119,12 +122,79 @@ namespace RealisticFiring.Sim
                 return;
             if (!resolved)
                 Resolve();
+            // Only the simulator corrects the port, even when only a guest
+            // has the cab loaded. A lagging handle cannot undo a newer opening.
+            stopCooldown -= delta;
+            if (firebox != null && firebox.Stop.In && !firebox.ValveGrab.Held && stopCooldown <= 0f
+                && control.Value < firebox.Stop.At - UnderStop)
+            {
+                ControlPort?.ExternalValueUpdate(firebox.Stop.At);
+                stopCooldown = 0.5f;
+            }
             stokingNormalized.Value = FiringValve;
+        }
+
+        // Oil a clock skip burned, firebox kg, that waits for the next tick's
+        // draw: only where the tender's port is passed on, and read as it ticks.
+        // Saved with the fire until then.
+        internal float Owed { get; set; }
+
+        // A tender coupled again after a load passes its first draws on to nothing: what is owed waits until its oil
+        // has been read for this many ticks running, a second.
+        internal const int TicksRead = 50;
+        private int ticksRead;
+
+        /// <summary>
+        /// Takes <paramref name="fireboxKg"/> of oil a clock skip burned from the
+        /// tender: at once from its pile or its own container, so that a save
+        /// made before the next tick has it gone; else with the next draw.
+        /// </summary>
+        internal void Owe(float fireboxKg)
+        {
+            if (!(fireboxKg > 0f) || float.IsInfinity(fireboxKg))
+                return;
+            if (FromPile)
+            {
+                pendingPile += fireboxKg * multiplier;
+                var pile = StockOilConversion.TenderPile(car);
+                if (pile == null)
+                    return;
+                pile.TryRemoveCoal(pendingPile);
+                pendingPile = 0f;
+                return;
+            }
+            if (Consumption <= 0f)
+                return;
+            // A container takes a draw as it is written, and sets it back to nothing.
+            if (coalConsume.Value == 0f)
+            {
+                coalConsume.Value = fireboxKg * multiplier * Consumption;
+                if (coalConsume.Value == 0f)
+                    return;
+                coalConsume.Value = 0f;
+            }
+            Owed += fireboxKg;
+        }
+
+        /// <summary>Shuts the firing valve and takes its stop out, as whoever leaves the engine would.</summary>
+        internal void Shut()
+        {
+            firebox?.Stop.Restore(0f);
+            var valve = ControlPort;
+            if (valve != null && valve.type == PortType.EXTERNAL_IN)
+                valve.ExternalValueUpdate(0f);
         }
 
         /// <summary>Takes <paramref name="fireboxKg"/> of oil from the tender, and the burner's steam.</summary>
         public void Draw(float fireboxKg, float steamPerSecond, float delta)
         {
+            fireboxKg = Mathf.Max(0f, fireboxKg);
+            ticksRead = !FromPile && coalAmount.Value > 0f ? Mathf.Min(ticksRead + 1, TicksRead) : 0;
+            if (Owed > 0f && (FromPile || ticksRead >= TicksRead))
+            {
+                fireboxKg += Owed;
+                Owed = 0f;
+            }
             if (FromPile)
             {
                 // The pile, as the shovel takes from it; Multiplayer carries its amount.
@@ -140,7 +210,7 @@ namespace RealisticFiring.Sim
             {
                 // Every tick, nothing included, as CCL's stoker writes it: a fuel
                 // container takes and resets it, a tender's forwarded port is read.
-                coalConsume.Value = Mathf.Max(0f, fireboxKg) * multiplier * Modifier;
+                coalConsume.Value = Mathf.Max(0f, fireboxKg) * multiplier * Consumption;
             }
             steamConsumption.Value = steamPerSecond;
             if (steamWired || !(delta > 0f))

@@ -231,6 +231,7 @@ internal sealed class Footplate
 
     // What happened.
     public float CoalFired;
+    public float CoalBurned;
     public float SteamMade;
     public float BlownOff;
     public readonly List<float> Throws = new List<float>();
@@ -372,6 +373,7 @@ internal sealed class Footplate
             JetOpening = JetValve,
             BoilerPressure = Pressure,
         });
+        CoalBurned += burned;
 
         var flow = Injector.Step(Dt, new InjectorInputs
         {
@@ -486,6 +488,14 @@ internal sealed record FootplateEngine(FireboxParameters Firebox, float BlowerSt
 
     /// <summary>The test footplate's S282-like engine.</summary>
     public static FootplateEngine S282Like => new(Footplate.S282, 0.5f, 0.5f, 1.6e8f, 15f);
+
+    /// <summary>Stock S060 as the mod fits it: 60 kg / 180 s firebox, blower 0.4, natural draft 0.3, 15.5 bar valve, 2.2 kg/s full work.</summary>
+    public static FootplateEngine S060 => new(new FireboxParameters(60f, 180f, 0.5f, 6f, 5f, 15f), 0.4f, 0.3f, 8.5e7f, 15.5f)
+    {
+        Character = new GrateCharacter { BackRowDraft = 1.04f, FrontRowDraft = 0.96f, SideDraft = 1.04f, OverFireMixing = 0.8f },
+        GrateArea = 1.67f,
+        FullWorkSteam = 2.2f,
+    };
 
  public static FootplateEngine Fef3 => new(new FireboxParameters(200f, 140f, 0.5f, 10f, 5f, 15f), 0.85f, 0.9f, 4e8f, 21.7f)
     {

@@ -101,6 +101,9 @@ namespace RealisticFiring.Visuals
 
         private static string Fit(TrainCar car, Transform interior)
         {
+            // The places are in the car's frame and the gauges in the cab's, a frame's travel behind it on a moving
+            // engine (CabFrame): unsettled, that travel stayed in the gauges until the cab next loaded (#379).
+            CabRay.Settle(car);
             var root = new GameObject(RootName);
             root.transform.SetParent(interior, false);
             var record = root.AddComponent<MovedParts>();

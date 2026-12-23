@@ -65,7 +65,7 @@ namespace RealisticFiring.Visuals
         private readonly Action<GameObject, TrainCar, Transform> built;
         private readonly bool byThrottle;
         private readonly Vector3 throttleOffset;
-        private readonly string s282FittingKey;
+        private readonly Func<string, ModeledFitting?> fittingLookup;
         private readonly Dictionary<TrainCar, LoadedCab> interiors = new Dictionary<TrainCar, LoadedCab>();
 
         /// <summary>Optional hook used by offline checks to observe sync decisions without Unity scene calls.</summary>
@@ -73,11 +73,11 @@ namespace RealisticFiring.Visuals
 
  public CabValve(string what, string rootName, string plate, StokerJetControls.Valve control, Func<string, Seat?> seatLookup, Seat fallback,
             Func<string, bool> ownHandle, Func<TrainCar, bool> fitted, Action<GameObject, TrainCar, Transform> built = null,
-            bool byThrottle = false, Vector3 throttleOffset = default, string s282FittingKey = null)
+            bool byThrottle = false, Vector3 throttleOffset = default, Func<string, ModeledFitting?> fittingLookup = null)
         {
             this.byThrottle = byThrottle;
             this.throttleOffset = throttleOffset;
-            this.s282FittingKey = s282FittingKey;
+            this.fittingLookup = fittingLookup ?? (_ => null);
             this.what = what;
             RootName = rootName;
             Plate = plate;
@@ -332,15 +332,15 @@ namespace RealisticFiring.Visuals
 #else
             const bool devOverride = false;
 #endif
-            if (!devOverride && !string.IsNullOrEmpty(s282FittingKey) && car.carLivery.id == S282CabFittingsModel.Livery
-                && S282CabFittingsModel.TryGet(s282FittingKey, out var fitting) && fitting.Wheel != null)
+            if (!devOverride && fittingLookup(car.carLivery.id) is ModeledFitting mf && mf.Source == FittingModelSource.S282
+                && S282CabFittingsModel.TryGet(mf.Key, out var fitting) && fitting.Wheel != null)
             {
                 var modeledRoot = new GameObject(RootName);
                 modeledRoot.SetActive(false);
                 modeledRoot.transform.SetParent(interior, false);
                 var modeledFrame = modeledRoot.transform;
                 modeledFrame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
-                fitting.AttachMeshes(modeledRoot, modeledFrame, interior, s282FittingKey);
+                fitting.AttachMeshes(modeledRoot, modeledFrame, interior, mf.Key);
 
                 var wheelSeat = new GameObject("wheel seat").transform;
                 wheelSeat.SetParent(modeledFrame, false);
@@ -361,7 +361,7 @@ namespace RealisticFiring.Visuals
                 built?.Invoke(modeledRoot, car, interior);
                 modeledRoot.SetActive(true);
                 var modeledLocal = car.transform.InverseTransformPoint(modeledWheel.position);
-                return $"{what} (modeled stand '{s282FittingKey}') at ({modeledLocal.x:F2}, {modeledLocal.y:F2}, {modeledLocal.z:F2}) m in the car";
+                return $"{what} (modeled stand '{mf.Key}') at ({modeledLocal.x:F2}, {modeledLocal.y:F2}, {modeledLocal.z:F2}) m in the car";
             }
 
             var seat = SeatFor(car.carLivery.id);

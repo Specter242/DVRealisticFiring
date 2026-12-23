@@ -336,7 +336,7 @@ namespace RealisticFiring.Visuals
         private AudioSource BuildRoar(TrainCar car)
         {
             if (roarClip == null)
-                roarClip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == RoarClip);
+                roarClip = GameClips.Named(RoarClip);
             if (roarClip == null)
                 return null;
             var source = gameObject.AddComponent<AudioSource>();

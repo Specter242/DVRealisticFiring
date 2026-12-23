@@ -128,10 +128,11 @@ namespace RealisticFiring.Visuals
                 (OilBurnerFit.Heater, heaterPort, "OIL HEATER", () => HeaterHover(firebox)),
             };
             var loose = cabProfile?.OilBurnerLooseWheels;
-            var header = car.carLivery.id == SantaFeBr95Fittings.SantaFe && loose != null
-                ? SantaFeBr95Fittings.Get("oil2901") : null;
+            var oilHeaderFit = cabProfile?.Fittings?.OilHeader;
+            var header = oilHeaderFit is ModeledFitting oh && oh.Source == FittingModelSource.SantaFeBr95 && loose != null
+                ? SantaFeBr95Fittings.Get(oh.Key) : null;
             var manifold = header?.Plates?.Length == 2
-                ? SantaFeBr95Fittings.Mount(car, root.transform, "oil2901", header, cabPrefab) : null;
+                ? SantaFeBr95Fittings.Mount(car, root.transform, oilHeaderFit.Value.Key, header, cabPrefab) : null;
             var inRow = 0;
             var placed = new List<Transform>();
             foreach (var (valve, port, plate, hover) in valves)
@@ -204,16 +205,17 @@ namespace RealisticFiring.Visuals
             HandwheelLook.Seat(control, loose);
             // Its hover and grip spheres are the S282 valve's, 8 and 12 cm
             // across: as wide as the wheel drawn, so its rim takes a click.
+            var rim = LocomotiveProfiles.For(car)?.Cab.OilLooseWheelRim;
             foreach (var sphere in control.parent.GetComponentsInChildren<SphereCollider>(true))
             {
                 var scale = sphere.transform.lossyScale;
                 var world = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
                 // These meshes include the whole spindle. Center both targets on the
-                // turning rim, 47 mm aft of the bounds center.
-                if (world > 0f && car.carLivery.id == SantaFeBr95Fittings.SantaFe)
+                // turning rim, aft of the bounds center.
+                if (world > 0f && rim is (float aftOffset, float rimRadius))
                 {
-                    sphere.center = sphere.transform.InverseTransformPoint(center - intoBackhead * .047f);
-                    sphere.radius = .064f / world;
+                    sphere.center = sphere.transform.InverseTransformPoint(center - intoBackhead * aftOffset);
+                    sphere.radius = rimRadius / world;
                 }
                 else if (world > 0f && sphere.radius * world < wheelLook.Diameter / 2f)
                     sphere.radius = wheelLook.Diameter / 2f / world;

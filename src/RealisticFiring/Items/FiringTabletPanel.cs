@@ -10,7 +10,7 @@ using static RealisticFiring.ShownUnits;
 
 namespace RealisticFiring.Items
 {
- internal sealed class FiringTabletPanel
+ internal sealed partial class FiringTabletPanel
     {
         /// <summary>The panel's size in the firing tablet's canvas units, before <c>scale</c>.</summary>
         internal const int Width = 540, Height = 462;
@@ -20,8 +20,9 @@ namespace RealisticFiring.Items
         internal const int UpgradesPage = FiringTabletGadget.UpgradesPage;
         /// <summary>The fireman's four modes, then the engineer's two calls.</summary>
         internal const int Orders = 6;
-        /// <summary>The checklist page's four action buttons: Prev, Auto, Next, and Cab Controls spotlight.</summary>
-        internal const int ChecklistActions = 4;
+        /// <summary>The checklist page's action buttons: Prev, Auto, Next, Cab Controls spotlight, and the firing report.</summary>
+        internal const int ChecklistActions = 5;
+        private const int ReportAction = 4;
         /// <summary>The panel's buttons: a tab for each page (0 to 5), then up to 6 page action buttons (6 to 11).</summary>
         internal const int Buttons = Pages + Orders;
         /// <summary>Both tablets' canvases count 100 reference pixels a unit; the panels' sprites follow it.</summary>
@@ -32,7 +33,7 @@ namespace RealisticFiring.Items
         /// <summary>Each tab's left edge and width: as wide as its word needs.</summary>
         private static readonly int[] TabLeft = { 16, 75, 132, 192, 259, 317 }, TabWidth = { 56, 54, 57, 64, 55, 80 };
         private static readonly string[] OrderNames = { "OFF", "KEEP IT ALIVE", "SHUNTING", "ROAD", "HEAVY WORK AHEAD", "EASING OFF" };
-        private static readonly string[] ChecklistActionNames = { "◀ PREV", "AUTO", "NEXT ▶", "CAB" };
+        private static readonly string[] ChecklistActionNames = { "◀ PREV", "AUTO", "NEXT ▶", "CAB", "FIRING REPORT" };
 
         private readonly RectTransform root;
         private readonly float scale;
@@ -61,7 +62,8 @@ namespace RealisticFiring.Items
         private readonly bool[] buttonOn = new bool[Buttons];
 
         private readonly Text[] upgradeNames = new Text[MaxUpgrades], upgradeValues = new Text[MaxUpgrades];
-        private bool onChecklistPage, onUpgradesPage;
+        private bool onChecklistPage, onUpgradesPage, reportChosen;
+        private TabletRunReport report;
         private TabletUpgrades upgrades;
         private string upgradesOf;
         private ChecklistId? manualChecklist;
@@ -181,13 +183,14 @@ namespace RealisticFiring.Items
             return new Rect(order == 4 ? 16 : 274, 138, 250, 40);
         }
 
-        /// <summary>Where checklist action <paramref name="action"/> lies on the Check page (0 Prev, 1 Auto, 2 Next, 3 Cab controls).</summary>
+        /// <summary>Where checklist action <paramref name="action"/> lies on the Check page (0 Prev, 1 Auto, 2 Next, 3 Cab controls, 4 the firing report).</summary>
         internal static Rect ChecklistButtonArea(int action)
         {
             if (action == 0) return new Rect(16, 46, 56, 30);
             if (action == 1) return new Rect(336, 46, 62, 30);
             if (action == 2) return new Rect(404, 46, 56, 30);
-            return new Rect(466, 46, 58, 30);
+            if (action == 3) return new Rect(466, 46, 58, 30);
+            return new Rect(364, 354, 160, 28);
         }
 
         /// <summary>
@@ -200,6 +203,7 @@ namespace RealisticFiring.Items
             for (var i = 0; i < Buttons; i++)
             {
                 var area = i < Pages ? ButtonArea(i)
+                    : WatchPage ? WatchArea(i - Pages)
                     : (onChecklistPage || onUpgradesPage) && i - Pages < ChecklistActions ? ChecklistButtonArea(i - Pages)
                     : OrderArea(i - Pages);
                 place(i, Scaled(area), buttonOn[i]);
@@ -213,7 +217,7 @@ namespace RealisticFiring.Items
                 buttonOn[i] = false;
         }
 
-        /// <summary>Handles an action button pressed on the Check page (0 Prev, 1 Auto, 2 Next, 3 Cab controls spotlight).</summary>
+        /// <summary>Handles an action button pressed on the Check page (0 Prev, 1 Auto, 2 Next, 3 Cab controls spotlight, 4 the firing report or back to the checklists).</summary>
         internal void HandleChecklistAction(TrainCar car, int action)
         {
             switch (action)
@@ -236,12 +240,17 @@ namespace RealisticFiring.Items
                         FireController.Announce(notice);
                     break;
                 }
+                case ReportAction:
+                    reportChosen = !reportChosen;
+                    break;
             }
         }
 
         /// <summary>Handles Prev (0) or Next (2) on the Upgrades page: the player's engine before or after.</summary>
         internal void HandleUpgradesAction(int action)
         {
+            if (!showFittings) { WatchAction(action); return; }
+            if (action == 3) { showFittings = false; return; }
             if (upgrades != null && (action == 0 || action == 2))
                 upgradesOf = TabletUpgrades.Turned(upgrades.Guids, upgrades.Guid, action == 0 ? -1 : 1);
         }
@@ -277,8 +286,11 @@ namespace RealisticFiring.Items
             FiremanRig fireman = null;
             Checklist checklist = null;
             shownCoal = null;
-            upgrades = page == UpgradesPage ? TabletUpgrades.Read(car, upgradesOf) : null;
+            upgrades = page == UpgradesPage && showFittings ? TabletUpgrades.Read(car, upgradesOf) : null;
+            report = page == ChecklistPage && reportChosen ? TabletRunReport.Read(car) : null;
             if (page == UpgradesPage) { }
+            else if (page == ChecklistPage && reportChosen)
+                card = report?.Card;
             else if (page == ChecklistPage)
             {
                 if (ChecklistReader.TryRead(car, manualChecklist, out var snapshot, out checklist))
@@ -304,6 +316,7 @@ namespace RealisticFiring.Items
             else if (RealisticOilFirebox.TryGetTended(car, out var oil))
                 card = FireOverlay.Read(oil, page);
             Show(card, page, fireman, checklist, mounted);
+            if (WatchPage) ShowWatch(car);
             UpdateAim();
         }
 
@@ -338,10 +351,10 @@ namespace RealisticFiring.Items
             var orders = page == FiremanPage;
             var checkView = page == ChecklistPage;
             onChecklistPage = checkView;
-            onUpgradesPage = upgrades != null;
+            onUpgradesPage = page == UpgradesPage;
 
-            waiting.gameObject.SetActive(upgrades != null ? upgrades.Empty != null : !hasData);
-            waiting.text = upgrades != null ? upgrades.Empty : mounted
+            waiting.gameObject.SetActive(upgrades != null ? upgrades.Empty != null : !hasData || report?.Empty != null);
+            waiting.text = upgrades != null ? upgrades.Empty : hasData ? report?.Empty : mounted
                 ? "No supported steam engine\nThis car has no firing readings."
                 : "No supported steam engine\nCarry the tablet aboard a locomotive to read its fire.";
             loco.text = hasData ? card.Loco : title;
@@ -350,7 +363,7 @@ namespace RealisticFiring.Items
                 tabs[i].sprite = PanelSprite(i == page ? OverlayArt.PlateOn : OverlayArt.PlateOff);
                 tabNames[i].color = i == page ? OverlayArt.Cream : OverlayArt.Dim;
                 tabNames[i].text = i == 0 ? (hasData && card.Oil ? "BURNER" : "FIRE")
-                    : i == 1 ? "WATER" : i == 2 ? "ENGINE" : i == 3 ? "FIREMAN" : i == 4 ? "CHECK" : "UPGRADES";
+                    : i == 1 ? "WATER" : i == 2 ? "ENGINE" : i == 3 ? "FIREMAN" : i == 4 ? "CHECK" : "FLEET";
             }
 
             // Fireman orders UI
@@ -359,6 +372,8 @@ namespace RealisticFiring.Items
             firemanInfo.gameObject.SetActive(orders && hasData && card.Rows.Count == 0);
             firemanInfo.text = Net.Follows(fireman != null ? fireman.Car : null) ? $"Orders go to the {Net.Simulator}'s fireman.\nLive readings are on the other tabs."
                 : "The fire and controls are yours.\nChoose an order to have the fireman take over.";
+            if (Net.InSession)
+                firemanInfo.text += "\nEveryone aboard hears the engineer's calls.";
             for (var i = 0; i < orderPlates.Length; i++)
             {
                 var show = orders && fireman != null;
@@ -367,6 +382,8 @@ namespace RealisticFiring.Items
                 if (!checkView && !onUpgradesPage)
                     buttonOn[Pages + i] = show;
                 if (!show) continue;
+                Place(orderPlates[i].rectTransform, OrderArea(i));
+                Place(orderNames[i].rectTransform, OrderArea(i));
                 var active = i < 4 ? FiremanOrders.ModeOf(fireman) == (FiremanMode)i
                     : FiremanOrders.CallActive(fireman, i == 4 ? FiremanCall.HeavyAhead : FiremanCall.EasingOff);
                 orderPlates[i].sprite = PanelSprite(active ? OverlayArt.PlateOn : OverlayArt.PlateOff);
@@ -377,23 +394,27 @@ namespace RealisticFiring.Items
             // Checklist UI header & buttons
             var showChecklist = checkView && hasData && checklist != null;
             var showUpgrades = upgrades != null && upgrades.Empty == null;
-            checklistHeading.gameObject.SetActive(showChecklist || showUpgrades);
+            checklistHeading.gameObject.SetActive(showChecklist || showUpgrades || report != null);
             if (showChecklist)
                 checklistHeading.text = $"{checklist.Name} · {checklist.CompletedCount}/{checklist.Steps.Count}";
             else if (showUpgrades)
                 checklistHeading.text = upgrades.Heading;
-            Place(checklistHeading.rectTransform, new Rect(78, 46, showUpgrades ? 320 : 252, 30));
+            else if (report != null)
+                checklistHeading.text = report.Heading;
+            Place(checklistHeading.rectTransform, report != null ? new Rect(16, 46, 508, 30) : new Rect(78, 46, showUpgrades ? 320 : 252, 30));
             var showCabButton = ShowSpotlightButton;
             for (var i = 0; i < ChecklistActions; i++)
             {
-                var showAction = showUpgrades ? upgrades.Guids.Count > 1 && (i == 0 || i == 2)
-                    : showChecklist && (i != 3 || showCabButton);
+                checklistPlateNames[i].text = upgrades != null && i == 3 ? "WATCH" : ChecklistActionNames[i];
+                var showAction = upgrades != null && i == 3 || (showUpgrades ? upgrades.Guids.Count > 1 && (i == 0 || i == 2)
+                    : i == ReportAction ? showChecklist || report != null
+                    : showChecklist && (i != 3 || showCabButton));
                 checklistPlates[i].gameObject.SetActive(showAction);
                 checklistPlateNames[i].gameObject.SetActive(showAction);
                 if (checkView || onUpgradesPage)
                     buttonOn[Pages + i] = showAction;
                 if (!showAction) continue;
-                var highlighted = !showUpgrades && ((i == 1 && checklist.AutoSelected) || (i == 3 && CabControlSpotlight.Active));
+                var highlighted = !showUpgrades && ((i == 1 && showChecklist && checklist.AutoSelected) || (i == 3 && CabControlSpotlight.Active) || (i == ReportAction && report != null));
                 checklistPlates[i].sprite = PanelSprite(highlighted ? OverlayArt.PlateOn : OverlayArt.PlateOff);
                 checklistPlateNames[i].color = highlighted ? OverlayArt.Cream : OverlayArt.Dim;
             }
@@ -442,10 +463,15 @@ namespace RealisticFiring.Items
                 clinker[i].rectTransform.sizeDelta = new Vector2(54f * Mathf.Clamp(card.ZoneClinker[i], 0.15f, 1f), 4f) * scale;
             }
 
-            // Rows
-            var rows = hasData && !checkView ? card.Rows.Count : 0;
+            // Rows; the firing report's last, the faults left, may run to two lines
+            var rows = hasData && (!checkView || report != null) ? card.Rows.Count : 0;
             var rowHeight = Mathf.Min(32f, (orders ? 184f : 196f) / Mathf.Max(1, rows));
             var rowsTop = orders ? 194f : 180f;
+            if (report != null)
+            {
+                rowHeight = rows > 7 ? 29f : 31f;
+                rowsTop = 86f;
+            }
             var left = grate ? 238f : 16f;
             var width = 524f - left;
             for (var i = 0; i < MaxRows; i++)
@@ -455,8 +481,9 @@ namespace RealisticFiring.Items
                 if (i >= rows)
                     continue;
                 var row = card.Rows[i];
-                Place(labels[i].rectTransform, new Rect(left, rowsTop + i * rowHeight, width * 0.32f, rowHeight));
-                Place(values[i].rectTransform, new Rect(left + width * 0.33f, rowsTop + i * rowHeight, width * 0.67f, rowHeight));
+                var height = report != null && i == rows - 1 ? 2f * rowHeight : rowHeight;
+                Place(labels[i].rectTransform, new Rect(left, rowsTop + i * rowHeight, width * 0.32f, height));
+                Place(values[i].rectTransform, new Rect(left + width * 0.33f, rowsTop + i * rowHeight, width * 0.67f, height));
                 labels[i].text = row.Label;
                 values[i].text = row.Value;
                 values[i].color = row.Level.HasValue ? OverlayArt.LevelColor(row.Level.Value) : OverlayArt.Cream;

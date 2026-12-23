@@ -9,6 +9,27 @@ namespace RealisticFiring.AdapterCheck
 {
     internal static class ImperialChecks
     {
+        internal static void CheckHudReadings(Action<bool, string> check)
+        {
+            var units = new DisplayUnits(UnitMode.Imperial);
+            void Expect(string callback, float raw, float expected, string label)
+            {
+                var reading = Patches.HudUnits.Reading(callback, raw, units);
+                check(Math.Abs(reading.Number - expected) < 0.001f && reading.Unit == label,
+                    $"HUD {callback} shows {expected} {label} from {raw}");
+            }
+            Expect("SpeedometerUpdated", 80.4672f, 50f, "mph");
+            Expect("SteamMeterUpdated", 11f, 145.03774f, "psi");
+            Expect("BrakePipeMeterUpdated", 1f, 0f, "psi");
+            Expect("FireTemperatureUpdated", 100f, 212f, "°F");
+            Expect("TenderCoalLevelUpdated", 907.18474f, 1f, "tons");
+            var oil = Patches.HudUnits.Reading("TenderCoalLevelUpdated", 3785.4118f, units, fuelOil: true);
+            check(Math.Abs(oil.Number - 1000f) < 0.001f && oil.Unit == "gal", "converted tender shows fuel oil in gallons");
+            Expect("SandLevelMeterUpdated", 45.359237f, 100f, "lb");
+            Expect("OilLevelMeterUpdated", 37.854118f, 10f, "gal");
+            Expect("TenderWaterLevelUpdated", 3785.4118f, 1000f, "gal");
+        }
+
         internal static void CheckDialTextureUpload(Action<bool, string> check)
         {
             var method = AccessTools.Method(typeof(Visuals.StokerGauges), nameof(Visuals.StokerGauges.DialFaceMaterial));
@@ -84,7 +105,7 @@ namespace RealisticFiring.AdapterCheck
                 check(!ImperialLink.Readout.Imperial, "Auto stays metric on another custom map");
                 Main.Settings.Units = UnitMode.Imperial;
                 ImperialLink.MapName = () => null;
-                check(ImperialLink.Readout.Imperial && ImperialLink.Lengths.Imperial, "Imperial works on the stock map");
+                check(ImperialLink.Readout.Imperial && ImperialLink.Lengths.Imperial && ImperialLink.Speed.Imperial, "Imperial works on the stock map");
                 Main.Settings.Units = UnitMode.Auto;
                 ImperialLink.MapName = () => "MurphyBranchPoCRailroader";
                 Main.Settings.Units = UnitMode.Metric;
@@ -93,6 +114,13 @@ namespace RealisticFiring.AdapterCheck
                 enabled.SetValue(settings, false);
                 notify();
                 check(!ImperialLink.Readout.Imperial && ImperialLink.Lengths.Imperial, "Auto follows pressure independently of distance");
+                var speed = settings.GetType().GetField("ConvertSpeed");
+                speed.SetValue(settings, false);
+                notify();
+                check(!ImperialLink.Speed.Imperial && ImperialLink.Lengths.Imperial, "HUD speed is independent of distance");
+                speed.SetValue(settings, true);
+                notify();
+                check(ImperialLink.Speed.Imperial && !ImperialLink.Readout.Imperial, "HUD speed is independent of pressure");
                 active.SetValue(null, false);
                 enabled.SetValue(settings, true);
                 notify();

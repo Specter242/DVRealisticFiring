@@ -4,7 +4,11 @@ using UnityEngine;
 
 namespace RealisticFiring
 {
- internal static class AimKeypad
+    /// <summary>
+    /// Draw the same grid the shovel or fire iron used to pick its zone.
+    /// The top row reaches the front of the grate. Grate aim draws none.
+    /// </summary>
+    internal static class AimKeypad
     {
         private const float LineWidth = 2f;
         private static readonly Color Line = new Color(1f, 0.85f, 0.45f, 0.85f);
@@ -38,21 +42,26 @@ namespace RealisticFiring
                 return screen.z > 0f ? new Vector2(screen.x, Screen.height - screen.y) : (Vector2?)null;
             }
 
-            for (var i = 0; i <= 3; i++)
+            var keypad = aim.Keypad;
+            for (var i = 0; i <= keypad.Columns; i++)
             {
-                var t = i / 3f;
+                var t = (float)i / keypad.Columns;
                 DrawLine(Point(t, 0f), Point(t, 1f));
+            }
+            for (var i = 0; i <= GrateLayout.Rows; i++)
+            {
+                var t = (float)i / GrateLayout.Rows;
                 DrawLine(Point(0f, t), Point(1f, t));
             }
 
             label = label ?? new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 14, fontStyle = FontStyle.Bold, wordWrap = true };
             for (var row = 0; row < GrateLayout.Rows; row++)
-            for (var column = 0; column < GrateLayout.Columns; column++)
+            for (var column = 0; column < keypad.Columns; column++)
             {
-                var centre = Point((column + 0.5f) / 3f, (row + 0.5f) / 3f);
+                var centre = Point((column + 0.5f) / keypad.Columns, (row + 0.5f) / GrateLayout.Rows);
                 if (!centre.HasValue)
                     continue;
-                var zone = GrateLayout.At(row, column);
+                var zone = keypad.ZoneAt(row, column);
                 var area = new Rect(centre.Value.x - 60f, centre.Value.y - 18f, 120f, 36f);
                 label.normal.textColor = Color.black;
                 GUI.Label(new Rect(area.x + 1f, area.y + 1f, area.width, area.height), GrateLayout.Describe(zone), label);

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using Newtonsoft.Json;
 using RealisticFiring.Sim;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -14,14 +12,13 @@ namespace RealisticFiring.Visuals
         // One cache per drawing. Only the tender follows changes of coupling.
         private static readonly S282OilTender Tender = new S282OilTender(false);
         private static readonly S282OilTender Bunker = new S282OilTender(true);
-        internal const string BunkerFile = "S060OilBunker.json";
         private readonly bool tankEngine;
         private readonly string ModelFile, BodyPath, CoalPath, ShovelPilePath;
 
         private S282OilTender(bool tankEngine)
         {
             this.tankEngine = tankEngine;
-            ModelFile = tankEngine ? BunkerFile : "S282OilTender.json";
+            ModelFile = tankEngine ? S282OilTenderData.BunkerFile : S282OilTenderData.TenderFile;
             BodyPath = tankEngine ? "LocoS060_Body/Static" : "LocoS282B_Body";
             CoalPath = tankEngine ? "Indicators/I_CoalStorage" : "Coal&Water/I_TenderCoal";
             ShovelPilePath = tankEngine ? "Interactables/Coal/coal pile trigger" : "Coal&Water/coal pile trigger";
@@ -269,15 +266,9 @@ namespace RealisticFiring.Visuals
             if (attempted)
                 return data != null;
             attempted = true;
-            var path = Path.Combine(Main.Mod.Path, ModelFile);
             try
             {
-                if (!File.Exists(path)) throw new FileNotFoundException("no " + ModelFile + " beside the mod");
-                if (new FileInfo(path).Length > 4 * 1024 * 1024) throw new InvalidDataException("Model file is too large");
-                var loaded = JsonConvert.DeserializeObject<S282OilTenderData>(File.ReadAllText(path));
-                if (loaded == null) throw new InvalidDataException("Empty oil tender model");
-                loaded.Validate(tankEngine);
-                data = loaded;
+                data = ModelFiles.Take(ModelFile, path => S282OilTenderData.Read(path, tankEngine));
                 meshes = new Mesh[4][];
                 for (var lod = 0; lod < 4; lod++)
                     meshes[lod] = data.Meshes.Where(p => p.Lod == lod).Select(Create).ToArray();
@@ -293,11 +284,11 @@ namespace RealisticFiring.Visuals
         internal static Mesh Create(S282OilTenderData.Piece p)
         {
             var mesh = new Mesh { name = $"Oil conversion {p.Name} LOD{p.Lod}" };
-            mesh.vertices = p.Vertices.Select(v => new Vector3(v[0], v[1], v[2])).ToArray();
-            mesh.normals = p.Normals.Select(v => new Vector3(v[0], v[1], v[2])).ToArray();
-            mesh.uv = p.Uv.Select(v => new Vector2(v[0], v[1])).ToArray();
+            mesh.vertices = p.Vertices;
+            mesh.normals = p.Normals;
+            mesh.uv = p.Uv;
             if (p.Colors != null)
-                mesh.colors = p.Colors.Select(c => new Color(c[0], c[1], c[2], c[3])).ToArray();
+                mesh.colors = p.Colors;
             mesh.triangles = p.Triangles;
             mesh.RecalculateBounds();
             mesh.RecalculateTangents();

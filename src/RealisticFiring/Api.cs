@@ -343,7 +343,7 @@ namespace RealisticFiring
             if (oil.Stop.In)
                 burner["stopPct"] = oil.Stop.At * 100f;
             readings["burner"] = burner;
-            readings["advice"] = Said(FireOverlay.OilAdvice(reading, water));
+            readings["advice"] = Said(FireOverlay.OilAdvice(reading, water, oil.Car));
         }
 
         private static Dictionary<string, object> Boiler(InjectorRig rig, BoilerWaterRig water)

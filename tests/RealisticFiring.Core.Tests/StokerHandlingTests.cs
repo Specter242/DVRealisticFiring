@@ -370,9 +370,10 @@ public class StokerHandlingTests
     {
         var s = New(); var fire = FireTestKit.BurningFire(Box, 20f); var input = Input(.1f);
         for (int i = 0; i < 100; i++) { var f = s.Step(.02f, input, fire); fire.RemoveCoal(f.Fed); }
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 2000; i++) { var f = s.Step(.02f, input, fire); fire.RemoveCoal(f.Fed); }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, FireTestKit.Allocated(() =>
+        {
+            for (int i = 0; i < 500; i++) { var f = s.Step(.02f, input, fire); fire.RemoveCoal(f.Fed); }
+        }));
     }
 
     [Fact]

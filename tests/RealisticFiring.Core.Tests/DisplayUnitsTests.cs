@@ -60,6 +60,10 @@ namespace RealisticFiring.Core.Tests
             Assert.Equal("180 °F", units.TemperatureRise(100f));
             Assert.Equal("2 tons", units.TrainMass(1814.36948f));
             Assert.Equal($"{1f:F1} mi", units.Distance(1609.344f));
+            Assert.Equal(2f, units.DistanceValue(3218.688f), 5);
+            Assert.Equal("mi", units.DistanceUnit);
+            Assert.Equal(2f, default(DisplayUnits).DistanceValue(2000f));
+            Assert.Equal("km", default(DisplayUnits).DistanceUnit);
             Assert.Equal($"{1f:F1} gal", units.Volume(3.7854118f));
             Assert.Equal($"{14.5f:F1} psi", units.Pressure(1f));
             Assert.Equal($"{2.2f:F1} lb/s", HandPump.Row(HandPumpStop.None, 1f, 2f, units));

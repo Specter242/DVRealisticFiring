@@ -49,7 +49,7 @@ namespace RealisticFiring.AdapterCheck
                 .ToList();
             check(checkAreas.All(a => a.xMin >= screen.xMin && a.yMin >= screen.yMin && a.xMax <= screen.xMax && a.yMax <= screen.yMax)
                   && checkAreas.SelectMany((a, i) => checkAreas.Skip(i + 1), (a, b) => !a.Overlaps(b)).All(apart => apart),
-                "doubled for the Comms Tablet's screen, the six page tabs and four checklist action buttons fit inside it without overlap");
+                "doubled for the Comms Tablet's screen, the six page tabs and five checklist action buttons fit inside it without overlap");
 
             // CabControlSpotlight overlap resolution & safe toggle with null car.
             var boxes = new List<CabControlSpotlight.LabelBox>

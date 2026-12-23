@@ -40,6 +40,13 @@ namespace RealisticFiring.Core
         /// </summary>
         public const float DragDegreesPerFeedUnit = 3.6f;
 
+        /// <summary>
+        /// Degrees of wrist for each 1 % step when a VR hand twists a wheel
+        /// from a distance: one turn of the wrist, in as many grips as it
+        /// takes, from shut to open.
+        /// </summary>
+        public const float TwistDegreesPerStep = 3.6f;
+
         private readonly bool invertDirection;
         private readonly float totalDegrees;
         private readonly int notches;
@@ -128,6 +135,19 @@ namespace RealisticFiring.Core
             var current = Wrap180(Smoothing.Finite(currentHingeAngle));
             var deltaHinge = DeltaAngle(lastHingeAngle, current);
             lastHingeAngle = current;
+            return TurnHinge(deltaHinge, out hitStop);
+        }
+
+        /// <summary>
+        /// Turns the wheel by <paramref name="hingeDegrees"/> about its hinge
+        /// axis (a VR hand's twist), held at the end stops. Returns true if the
+        /// detent changed and sets <paramref name="hitStop"/> when the turn went
+        /// on past a stop; what went past is dropped, so turning back moves the
+        /// wheel at once.
+        /// </summary>
+        public bool TurnHinge(float hingeDegrees, out bool hitStop)
+        {
+            var deltaHinge = Smoothing.Finite(hingeDegrees);
             var deltaOpening = invertDirection ? -deltaHinge : deltaHinge;
             var raw = unwrapped + deltaOpening;
             hitStop = raw < 0f || raw > totalDegrees;
@@ -160,6 +180,18 @@ namespace RealisticFiring.Core
 
         /// <summary>Shortest signed angular difference from <paramref name="from"/> to <paramref name="to"/> in (-180°, +180°].</summary>
         public static float DeltaAngle(float from, float to) => Wrap180(to - from);
+
+        /// <summary>
+        /// The turn, in degrees in (-180°, +180°], that the rotation
+        /// (<paramref name="x"/>, <paramref name="y"/>, <paramref name="z"/>,
+        /// <paramref name="w"/>) makes about a unit axis; its tilt off the axis
+        /// is left out.
+        /// </summary>
+        public static float Twist(float x, float y, float z, float w, float axisX, float axisY, float axisZ)
+        {
+            var along = x * axisX + y * axisY + z * axisZ;
+            return along == 0f && w == 0f ? 0f : Wrap180((float)(2.0 * Math.Atan2(along, w) * 180.0 / Math.PI));
+        }
 
         private int Quantize(float degrees) =>
             Math.Max(0, Math.Min(notches - 1, (int)Math.Round(degrees / stepDegrees)));

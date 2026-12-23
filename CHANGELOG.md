@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.36.0 (2026-12-23)
+
+- Use Fleet on the tablet to bank a fire or hire a shed crew to raise steam. Parked engines use fuel and water while you sleep or fast travel.
+- Check your firing after a run, get advance notice of climbs and find matching hose connections at the shed.
+- Relaxed difficulty lets you light the first coal fire directly with the lighter.
+- In VR, aim throws with your swing, see the landing zone on the coal and use the fire iron by hand. Valve wheels stop at both ends.
+- Fixed the JK3 injector water levers, the S060 injector steam lever and firebox fittings on moved S282 cabs.
+- Fixed missing sounds around groups of steam engines and reduced hitches when loading or switching cabs.
+- Improved multiplayer crew calls and oil valve control. The General tab now includes Copy bug report.
+
 ## 1.35.0 (2026-12-16)
 
 - S060: an oil-burning conversion, bought at a career manager as the S282's is, with an oil bunker in place of the coal, and a firing valve, atomizer and oil heater in the cab.

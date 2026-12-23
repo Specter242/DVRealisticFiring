@@ -18,7 +18,6 @@ namespace RealisticFiring.Patches
     internal static class StokerControlsPatch
     {
         private const string CclStokerType = "SteamMechanicalStokerDefinitionInternal";
-        private const string RetrofitLivery = "LocoS282A";
 
         // A retrofitted stoker feeds a quarter more than the firebox can burn at most.
         private const float RetrofitFeedMargin = 1.25f;
@@ -57,9 +56,9 @@ namespace RealisticFiring.Patches
         private static bool Retrofit(SimController controller, TrainCar car, SimConnectionDefinition graph)
         {
             var livery = car != null && car.carLivery != null ? car.carLivery.id : null;
-            var s282 = Main.Session.RetrofitS282Stoker && livery == RetrofitLivery;
+            var retrofit = Main.Session.RetrofitS282Stoker && LocomotiveProfiles.For(livery)?.RetrofitStoker == true;
             var maker = MakerFitRegistry.ShouldRetrofitStoker(livery);
-            if (!s282 && !maker)
+            if (!retrofit && !maker)
                 return false;
             var firebox = graph.executionOrder.OfType<FireboxDefinition>().FirstOrDefault();
             var boiler = graph.executionOrder.OfType<BoilerDefinition>().FirstOrDefault();

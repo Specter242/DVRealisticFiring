@@ -58,8 +58,8 @@ namespace RealisticFiring.AdapterCheck
             {
                 CheckInjectors(gameParams, check, livery);
                 var cab = LocomotiveProfiles.For(livery).Cab;
-                check(CompactCabFittings.Fits(livery) && CompactCabFittings.Fowler(livery)
-                      && !CompactCabFittings.EightF(livery) && !DriftingFittings.CanHaveValve(livery)
+                check(CompactCabFittings.Fits(livery) && cab.CompactCab?.NarrowAshpanTarget == true
+                      && cab.CompactCab?.WaterBase != true && !DriftingFittings.CanHaveValve(livery)
                       && CompactCabFittings.Deck(livery) == 1.6611f
                       && DropGrateCab.SeatFor(livery) == new Vector3(-.18f, 0f, -.366f)
                       && cab.AshpanNoHanger && CompactCabFittings.SideFrame(livery) == -.6519f

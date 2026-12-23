@@ -30,8 +30,8 @@ namespace RealisticFiring.Core
         /// <param name="tenderWater">Water left in the tender.</param>
         /// <param name="crack">The one lever's opening the jet takes hold at.</param>
         /// <param name="fixedWater">
-        /// A notched steam valve over a fixed water passage (the JK3's lifting
-        /// injectors): primed on its priming notch and fed wide open, with no
+        /// A notched steam valve over a fixed water passage (the 4F's left
+        /// injector): primed on its priming notch and fed wide open, with no
         /// water to regulate.
         /// </param>
         /// <returns>The water valve (or one lever) and the steam valve (0 where it has none).</returns>

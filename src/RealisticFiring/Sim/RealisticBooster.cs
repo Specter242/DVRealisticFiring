@@ -175,6 +175,14 @@ namespace RealisticFiring.Sim
                 return;
             }
 
+            if (WatchOrder.AtWork(car) != null)
+            {
+                // No steam to it while the shed crew have her.
+                torqueOut.Value = main;
+                Flow = default;
+                return;
+            }
+
             var rev = reverser.Value;
             var cutoff = Mathf.Sign(rev) * Mathf.Lerp(def.MinCutoff, def.MaxCutoff, Mathf.Abs(rev));
             var sand = sandCoefficient.IsConnected ? Mathf.Clamp(sandCoefficient.Value, 1f, 2f) : 1f;

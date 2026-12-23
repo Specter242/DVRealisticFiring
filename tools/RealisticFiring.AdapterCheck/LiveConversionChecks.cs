@@ -49,6 +49,43 @@ namespace RealisticFiring.AdapterCheck
             StockLiveConversion.PutFireOut("firebox", saved);
             check(JToken.DeepEquals(expected, saved), "returning an S060 to coal clears only the fire, preserving bunker, boiler, debts, GUID and coupler state");
 
+            // An engine deleted that could not be spawned again goes into the save, once (#434).
+            var cars = JObject.Parse("{'trackHash':'h', 'carsData':[{'carGuid':'a'}, {'carGuid':'b'}]}");
+            HeldEngines.WithHeld(cars, new[] { JObject.Parse("{'carGuid':'b', 'id':'old'}"), JObject.Parse("{'carGuid':'lost', 'id':'L-022'}") });
+            check(string.Join(",", cars["carsData"].Select(c => (string)c["carGuid"])) == "a,b,lost" && cars["carsData"][1]["id"] == null
+                  && keys.Contains("carsData"),
+                "an engine a failed rebuild lost is saved with the cars, and one that stands there is saved as it stands");
+
+            var fees = HeldEngines.WithFees(new[] { JObject.Parse("{'id':'L-001', 't':1.0}") }, new[] { ("L-001", new DateTime(1999, 1, 1)), ("L-022", new DateTime(2000, 1, 1)) });
+            check(fees.Length == 2 && (double)fees[0]["t"] == 1.0 && (string)fees[1]["id"] == "L-022" && DateTime.FromOADate((double)fees[1]["t"]) == new DateTime(2000, 1, 1),
+                "a lost engine's fees keep the date they run from, in the game's own list");
+            var let = JObject.Parse("{'couplerStateF':8, 'airHoseF':true, 'airCockF':true, 'couplerStateR':8}");
+            HeldEngines.Uncouple(let, "F");
+            check((int)let["couplerStateF"] == (int)ChainCouplerInteraction.State.Parked && !(bool)let["airHoseF"] && !(bool)let["airCockF"] && (int)let["couplerStateR"] == 8,
+                "a coupling to a car that has gone is let go in the save, and the other end's kept");
+            var stood = new HeldEngines.Engine { Guid = "lost", Id = "L-022", Data = JObject.Parse("{'couplerStateF':8, 'position':{'x':1.0}}") };
+            var once = stood.ForOneSave();
+            HeldEngines.Uncouple(once.Data, "F");
+            once.Data["position"]["x"] = 2.0;
+            check(once.Guid == "lost" && (int)stood.Data["couplerStateF"] == 8 && (double)stood.Data["position"]["x"] == 1.0 && (int)stood.ForOneSave().Data["couplerStateF"] == 8,
+                "a save that lets a lost engine's coupling go or moves it leaves the next save the engine as it stood");
+            var alive = HarmonyLib.AccessTools.Field(typeof(UnityEngine.Object), "m_CachedPtr");
+            var cleared = (TrainCar)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(TrainCar));
+            var itsEnd = (Coupler)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Coupler));
+            alive.SetValue(cleared, new IntPtr(1));
+            alive.SetValue(itsEnd, new IntPtr(1));
+            itsEnd.train = cleared;
+            check(!HeldEngines.StillThere(new HeldEngines.End { Other = itsEnd }), "a car the game has cleared away and keeps for its next spawn is not taken for standing at a lost engine");
+            var beside = JObject.Parse("{'carsData':[{'carGuid':'a'}, {'carGuid':'tender', 'couplerStateF':0, 'airHoseF':false, 'airCockF':false, 'couplerStateR':8}]}");
+            HeldEngines.Recouple(beside, "tender", "F", 7, true, true);
+            HeldEngines.Recouple(beside, "gone", "F", 7, true, true);
+            var tender = beside["carsData"][1];
+            check((int)tender["couplerStateF"] == 7 && (bool)tender["airHoseF"] && (bool)tender["airCockF"] && (int)tender["couplerStateR"] == 8 && beside["carsData"][0]["couplerStateF"] == null,
+                "a car still standing at a lost engine has its end of the coupling saved as it was, chain, hose and cock");
+            check(HeldEngines.PatchesIn(new[] { typeof(Patches.CabRopePatch).FullName })
+                  && typeof(HeldEngines).GetNestedTypes(BindingFlags.NonPublic).Where(t => t.IsDefined(typeof(HarmonyLib.HarmonyPatch), false)).All(t => !HeldEngines.PatchesIn(new[] { t.FullName })),
+                "with a patch out that saves a lost engine, none is rebuilt where it stands");
+
             var pooling = typeof(CarSpawner).GetField("useCarPooling", BindingFlags.NonPublic | BindingFlags.Instance);
             check(pooling != null && pooling.FieldType == typeof(bool),
                 "the car spawner's pooling switch, turned off while the old engine is deleted so it is never reused, is there");

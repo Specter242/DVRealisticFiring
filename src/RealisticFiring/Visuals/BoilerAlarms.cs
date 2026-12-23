@@ -58,10 +58,9 @@ namespace RealisticFiring.Visuals
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(s => s.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
-            var clips = Resources.FindObjectsOfTypeAll<AudioClip>();
-            var steamClip = clips.FirstOrDefault(c => c.name == BlowClipName);
+            var steamClip = GameClips.Named(BlowClipName);
             if (rig.Alarm != null)
-                whistle = Sound("LowWaterAlarm", clips.FirstOrDefault(c => c.name == WhistleClipName), mixer, WhistlePitch, Vector3.up * WhistleAboveFire);
+                whistle = Sound("LowWaterAlarm", GameClips.Named(WhistleClipName), mixer, WhistlePitch, Vector3.up * WhistleAboveFire);
             if (rig.Plug != null)
                 blow = Sound("FusiblePlug", steamClip, mixer, BlowPitch, Vector3.zero);
             leak = Sound("TubeLeakHiss", steamClip, mixer, LeakPitch, Vector3.zero);

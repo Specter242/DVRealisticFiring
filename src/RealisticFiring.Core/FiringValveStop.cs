@@ -2,6 +2,46 @@ using System;
 
 namespace RealisticFiring.Core
 {
+    /// <summary>A short, stationary grab can set the stop. A drag can come
+    /// back to its starting notch before release, especially in multiplayer.</summary>
+    public sealed class FiringValveGrab
+    {
+        private const float ClickTime = 0.35f;
+        private const float ClickTravel = 0.02f;
+        private float started;
+        private float opening;
+        private bool moved;
+
+        public bool Held { get; private set; }
+
+        public void Begin(float now, float lever)
+        {
+            moved = Held;
+            Held = true;
+            started = now;
+            opening = lever;
+        }
+
+        public void Observe(float lever)
+        {
+            if (Held && Math.Abs(lever - opening) >= ClickTravel)
+                moved = true;
+        }
+
+        public void Cancel() => Held = false;
+
+        // Use real seconds. The game clock can cap a stall at less than
+        // ClickTime, and a whole gesture can arrive in the first frame back.
+        public bool Release(float now, float frameSeconds, float lever, float requestedTravel)
+        {
+            var elapsed = now - started;
+            var click = Held && !moved && elapsed >= 0f && elapsed <= ClickTime && frameSeconds <= ClickTime
+                        && Math.Abs(lever - opening) < ClickTravel && Math.Abs(requestedTravel) < ClickTravel;
+            Held = false;
+            return click;
+        }
+    }
+
  public sealed class FiringValveStop
     {
         /// <summary>A valve opened less than this is shut: a click there sets no stop.</summary>

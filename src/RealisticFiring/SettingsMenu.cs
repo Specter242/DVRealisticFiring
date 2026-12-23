@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using RealisticFiring.Visuals;
 using RealisticStackEffects.Core;
 using UnityEngine;
@@ -6,10 +7,15 @@ using UnityModManagerNet;
 
 namespace RealisticFiring
 {
-    /// <summary>The player's settings, grouped without changing their saved fields.</summary>
+    /// <summary>
+    /// The player's settings, grouped without changing their saved fields. Its
+    /// tabs and rows are also the Comms Tablet's Settings app's, which reads
+    /// them from <see cref="Settings"/>: a row moved here moves there too.
+    /// </summary>
     internal sealed class SettingsMenu
     {
-        internal static readonly string[] Pages = { "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "CONTROLS" };
+        internal static readonly string[] Pages = { "GENERAL", "DISPLAY", "FIRING", "BOILER", "ENGINE", "UPGRADES", "SOUND", "KEYS" };
+        private static readonly string[] Difficulties = { "Relaxed", "Standard", "Own mix" };
 #if !PUBLIC_RELEASE
         private static readonly string[] UnitChoices = Enum.GetNames(typeof(Core.UnitMode));
 #endif
@@ -19,7 +25,7 @@ namespace RealisticFiring
         private static readonly string[] SmokeChoices = { "High", "Medium", "Low", "Auto" };
         private static readonly string[] Seasons = { "Summer", "Spring / autumn", "Winter" };
         private static readonly string[] Water = { "Good", "Average", "Bad" };
-        private static readonly string[] Aim = { "Keypad", "Grate" };
+        private static readonly string[] Aim = { "Keypad", "Grate", "Full keypad" };
 
         private int page, nextPage, columns = Pages.Length;
         private bool hostLocked, hostFittingsKnown;
@@ -68,13 +74,14 @@ namespace RealisticFiring
 
             switch (page)
             {
-                case 0: Display(settings, stackHandedOff); break;
-                case 1: Firing(settings); break;
-                case 2: Boiler(settings); break;
-                case 3: Engine(settings); break;
-                case 4: Upgrades(settings); break;
-                case 5: Sound(settings); break;
-                case 6: Controls(settings); break;
+                case 0: General(settings); break;
+                case 1: Display(settings, stackHandedOff); break;
+                case 2: Firing(settings); break;
+                case 3: Boiler(settings); break;
+                case 4: Engine(settings); break;
+                case 5: Upgrades(settings); break;
+                case 6: Sound(settings); break;
+                case 7: Keys(settings); break;
             }
             GUILayout.Space(Pixels(4f));
             GUILayout.Label("Restart = applies after restarting the game. Use Unity Mod Manager's Save button to keep your changes.", help);
@@ -83,37 +90,75 @@ namespace RealisticFiring
                 settings.OnChange();
         }
 
-        private void Display(Settings s, bool stackHandedOff)
+        private void General(Settings s)
         {
-            var prevDifficulty = GUI.enabled;
-            Begin("DIFFICULTY", hostLocked
-                ? "In multiplayer the host's difficulty settings apply; your saved preset is unchanged."
-                : s.IsRelaxed ? "Now: Relaxed. One click sets several options; each can still be changed on its own page."
-                : s.IsStandard ? "Now: Standard. One click sets several options; each can still be changed on its own page."
-                : "Now: your own mix. One click sets several options; each can still be changed on its own page.");
-            GUI.enabled = prevDifficulty && !hostLocked;
-            if (Action("Relaxed", "For learning. Injectors take without priming and never overheat, the boiler water stays clean, thermal shock and superheater overheat care are off, rain leaves the coal dry, clinker is slow, the stoker does not jam (after a restart), and the fire overlay is shown."))
-                s.ApplyRelaxed();
-            if (Action("Standard", "The mod as it comes: all of those back on but thermal shock, which is off unless you switch it on."))
-                s.ApplyStandard();
-            GUI.enabled = prevDifficulty;
+            Begin("DIFFICULTY", hostLocked ? "In multiplayer the host's difficulty applies; yours is kept."
+                : s.IsRelaxedWithWood ? "Relaxed, but the coal is lit with wood and a rag. Pick Relaxed again to light it straight from the lighter."
+                : "One click sets several options.");
+            var enabled = GUI.enabled;
+            GUI.enabled = enabled && !hostLocked;
+            // The one shown, pressed again: its options are set anew, as the displays may have been turned off since.
+            if (Choice(nameof(s.Difficulty), ref s.Difficulty, Difficulties) is int again && again == (int)s.Difficulty)
+                s.ApplyDifficulty(s.Difficulty);
+            GUI.enabled = enabled;
             End();
 
 #if !PUBLIC_RELEASE
-            Begin("INSTRUMENTS", "Cab gauges, hover text and the Firing app.");
-            s.Units = Choice("Units", s.Units, UnitChoices, Settings.UnitsHelp);
+            Begin("UNITS", "Cab gauges, hover text and the Firing app.");
+            Choice(nameof(s.Units), ref s.Units, UnitChoices);
             End();
 #endif
 
-            Begin("FIREBOX", "Balance the detail inside the firebox against performance.");
-            s.ShowZonedCoalBed = Toggle("Detailed firebox", s.ShowZonedCoalBed,
-                "Coal heaps, flames, smoke, and firelight. Turn off to use the stock visuals. Applies immediately.");
-            s.FireboxQuality = Choice("Firebox quality", s.FireboxQuality, Quality,
-                "High: full detail. Low: fewer flame samples, a quarter of the coal lumps, and 10 surface updates/s for VR or older GPUs. Firelight stays the same.");
-            s.AshpanGlow = Slider("Ashpan glow", s.AshpanGlow, 0f, 3f, 1, "×",
-                "Light beneath the engine, dimmed by ash. 0 turns it off.");
-            s.NearbyCabs = (int)Slider("Cabs loaded nearby", Mathf.Clamp(s.NearbyCabs, 0, Settings.MaxNearbyCabs), 0f, Settings.MaxNearbyCabs, 0, "",
-                "How many of the nearest steam engines keep their full cab, with the mod's valves and controls, while you stand near them, so nothing appears as you board. Lower it if a roundhouse full of engines runs slowly; 0 loads a cab only once aboard.");
+            Begin("ON-SCREEN DISPLAYS", "The firing tablet works independently of the optional overlay.");
+            GUI.enabled = enabled && !HudPolicy.Hidden;
+            Toggle(nameof(s.ShowOverlay), ref s.ShowOverlay);
+            Toggle(nameof(s.ShowFiremanStatus), ref s.ShowFiremanStatus);
+            GUI.enabled = enabled;
+            Toggle(nameof(s.ShowValveText), ref s.ShowValveText);
+            if (HudPolicy.Hidden)
+                Note("This host requires cab instruments. RF's on-screen displays and aiming helpers are hidden; your own preferences are kept.");
+            GUI.enabled = enabled && !Net.IsGuest;
+            Toggle(nameof(s.HostHidesHud), ref s.HostHidesHud);
+            GUI.enabled = enabled && !HudPolicy.Hidden;
+            if (!Visuals.CabControlSpotlight.Supported)
+                Note("Show added controls: desktop only (floating screen labels are not visible in VR).");
+            else if (Action("Show added controls", "Briefly highlights every cab control added or reworked by Realistic Firing on the current locomotive (~10 s; press again to hide)."))
+                s.ShowAddedControls = true;
+            GUI.enabled = enabled;
+            End();
+
+            Begin("EQUIPMENT", "Place an item in front of you in a loaded game.");
+            // Merged into the Comms Tablet, the firing tablet is retired and not given.
+            if (CommsTabletLink.MergedLately)
+                Note(CommsTabletLink.RetiredNotice + ".");
+            else if (Action("Give firing tablet", "Hold it to read the engine, or fit it to a large gadget mount."))
+                s.GiveFiringTablet = true;
+            s.GiveFireIron |= Action(EquipmentActions.FireIron);
+            s.GiveWoodCrate |= Action(EquipmentActions.WoodCrate);
+            s.GiveRagTin |= Action(EquipmentActions.RagTin);
+            s.GiveFiringManual |= Action(EquipmentActions.Manual);
+            s.GiveFiringChecklists |= Action(EquipmentActions.Checklists);
+            End();
+
+            Begin("RECOVERY", "For the locomotive you are on.");
+            s.RenewBoilerNow |= Action(EquipmentActions.Renew);
+            End();
+
+            Begin("BUG REPORT", "Paste it into your report, and attach Player.log from %USERPROFILE%\\AppData\\LocalLow\\Altfuture\\Derail Valley before you start the game again.");
+            if (Action("Copy bug report", "Copies the versions, your changed settings, the engine, this session's errors, and your list of mods."))
+                GUIUtility.systemCopyBuffer = BugReport.Text();
+            End();
+        }
+
+        private void Display(Settings s, bool stackHandedOff)
+        {
+            Begin("FIREBOX & CABS", "Balance detail against performance.");
+            Toggle(nameof(s.ShowZonedCoalBed), ref s.ShowZonedCoalBed);
+            Choice(nameof(s.FireboxQuality), ref s.FireboxQuality, Quality);
+            Slider(nameof(s.AshpanGlow), ref s.AshpanGlow);
+            var cabs = (float)Mathf.Clamp(s.NearbyCabs, 0, Settings.MaxNearbyCabs);
+            Slider(nameof(s.NearbyCabs), ref cabs);
+            s.NearbyCabs = (int)cabs;
             End();
 
             Begin("CHIMNEY", stackHandedOff
@@ -121,179 +166,99 @@ namespace RealisticFiring
                 : "Smoke, steam, and heat above the stack.");
             var enabled = GUI.enabled;
             GUI.enabled = enabled && !stackHandedOff;
-            s.SmokeQuality = Choice("Smoke quality", s.SmokeQuality, SmokeChoices, SmokeDetail.Tooltip);
-            s.SmokeSeason = Choice("Season", s.SmokeSeason, Seasons,
-                "Controls how much white steam condenses. When DV Seasons is running, its weather is used instead.");
-            s.SteamVisibility = Slider("Steam visibility", PlumeSettings.ClampSteamVisibility(s.SteamVisibility),
-                PlumeSettings.MinSteamVisibility, PlumeSettings.MaxSteamVisibility, 1, "×",
-                "Scales how strongly exhaust steam shows in the air. 1 is realistic for the weather; raise it for a fuller plume in dry summer air, or lower it for a subtler one.");
-            s.WindStrength = Slider("Plume wind", PlumeSettings.ClampWindStrength(s.WindStrength),
-                PlumeSettings.MinWindStrength, PlumeSettings.MaxWindStrength, 1, "×",
-                "Scales how strongly the weather's wind drifts the plume. 1 is normal; 0 is still air.");
-            s.HeatShimmer = Toggle("Heat shimmer", s.HeatShimmer,
-                "Shimmer above the stack with custom smoke effects.");
-            s.RealisticSmoke = Toggle("Realistic chimney smoke", s.RealisticSmoke,
-                "Use smoke driven by the realistic fire on supported locomotives.", restart: true);
-            s.CustomSmokeEffects = Toggle("Custom smoke effects", s.CustomSmokeEffects,
-                "Use the mod's chimney effects when their assets are available.", restart: true);
-            s.EngineSteam = Toggle("Steam around the engine", s.EngineSteam,
-                "Draw the dynamo, cylinder cocks, safety valves, whistle, and leaks as the chimney's steam, by the weather. Needs custom smoke effects.", restart: true);
+            Choice(nameof(s.SmokeQuality), ref s.SmokeQuality, SmokeChoices);
+            Choice(nameof(s.SmokeSeason), ref s.SmokeSeason, Seasons);
+            s.SteamVisibility = PlumeSettings.ClampSteamVisibility(s.SteamVisibility);
+            Slider(nameof(s.SteamVisibility), ref s.SteamVisibility);
+            s.WindStrength = PlumeSettings.ClampWindStrength(s.WindStrength);
+            Slider(nameof(s.WindStrength), ref s.WindStrength);
+            Toggle(nameof(s.HeatShimmer), ref s.HeatShimmer);
+            Toggle(nameof(s.RealisticSmoke), ref s.RealisticSmoke);
+            Toggle(nameof(s.CustomSmokeEffects), ref s.CustomSmokeEffects);
+            Toggle(nameof(s.EngineSteam), ref s.EngineSteam);
             GUI.enabled = enabled;
             End();
         }
 
         private void Firing(Settings s)
         {
-            var prev = GUI.enabled;
-
-            Begin("COAL FIRE", "How you build and maintain the fire.");
-            GUI.enabled = prev && !hostLocked;
-            var replace = Toggle("Realistic coal fireboxes", hostLocked ? Main.Session.RealisticFireboxes : s.ReplaceStockFireboxes,
-                "Replace the fire model on supported coal locomotives, including the S282, S060, and JK3.", restart: true);
-            if (!hostLocked) s.ReplaceStockFireboxes = replace;
-            var lighter = Toggle("Light the coal from the lighter", hostLocked ? LighterRule.LightsCoal : s.LighterLightsCoal,
-                "Light the coal straight from the lighter, as in the stock game, skipping the wood and rag. They still work. In multiplayer the host's setting applies.");
-            if (!hostLocked) s.LighterLightsCoal = lighter;
-            var largest = Slider("Largest shovelful", hostLocked ? Main.EffectiveShovelful : s.Shovelful, Settings.MinShovelful, Settings.MaxShovelful, 1, "kg",
-                "A full shovel on supported coal locomotives, and the fireman's (never under 3 kg for him). With the shovel in hand, the mouse wheel (or trigger + stick in VR) takes less, half a kilogram a click down to 1 kg. 6 kg by default.");
-            if (!hostLocked)
+            Begin("SHOVEL & GRATE", "Choose your aim, how much you throw, and how finely the grate lever responds.");
+            Toggle(nameof(s.AimShovelThroughDoor), ref s.AimShovelThroughDoor);
+            Choice(nameof(s.Aim), ref s.Aim, Aim);
+            var enabled = GUI.enabled;
+            GUI.enabled = enabled && !HudPolicy.Hidden;
+            Toggle(nameof(s.ShowAimLabel), ref s.ShowAimLabel);
+            Toggle(nameof(s.ShowAimKeypad), ref s.ShowAimKeypad);
+            GUI.enabled = enabled;
+            if (hostLocked)
+                Hosts(nameof(s.ShovelfulMass), Main.EffectiveShovelful.ToString("F1", CultureInfo.InvariantCulture) + " kg");
+            else
             {
+                var largest = s.Shovelful;
+                Slider(nameof(s.ShovelfulMass), ref largest);
                 // A new largest: the wheel starts again from a full shovel.
                 if (largest != s.Shovelful)
                     s.ScoopMass = 0f;
                 s.ShovelfulMass = largest;
             }
-            var startupBoost = Toggle("Bigger shovelfuls during the accelerated startup", hostLocked ? Main.EffectiveStartupShovelBoost : s.StartupShovelBoost,
-                "While the game's Steam Startup speeds up a cold engine's fire, each shovelful you scoop is bigger by as much, up to 12 kg (less in a small firebox): fewer throws. None at Steam Startup 2,500 %; a stoker's own feed is unchanged. In multiplayer the host's setting applies.");
-            if (!hostLocked) s.StartupShovelBoost = startupBoost;
-            GUI.enabled = prev;
-            if (!hostLocked)
-            {
-                s.RainWetsCoal = Toggle("Rain wets the coal", s.RainWetsCoal,
-                    "Coal in open tenders and bunkers gets wet, catches slower, and can stick on a stoker table.");
-                s.ClinkerTendency = Slider("Clinker tendency", s.ClinkerTendency, 0f, 20f, 1, "×",
-                    "1 is typical coal: about two hours of hard work between cleanings. 0 prevents clinker.");
-            }
-            else
-            {
-                GUILayout.Label("Rain-wet coal and clinker tendency follow the host's settings in multiplayer.", help);
-            }
+            Toggle(nameof(s.StartupShovelBoost), ref s.StartupShovelBoost, Main.EffectiveStartupShovelBoost);
+            Slider(nameof(s.GrateLeverSensitivity), ref s.GrateLeverSensitivity);
             End();
 
-            Begin("SHOVEL & GRATE", "Choose your aim and how finely the grate lever responds.");
-            s.AimShovelThroughDoor = Toggle("Aim through the fire door", s.AimShovelThroughDoor,
-                "Place shovelfuls where you point in the open fire door.");
-            s.Aim = Choice("Aiming method", s.Aim, Aim,
-                "Keypad: the door in thirds; the top throws to the front. Grate: the coal you look at, where visible.");
-            var aimEnabled = GUI.enabled;
-            GUI.enabled = aimEnabled && !HudPolicy.Hidden;
-            s.ShowAimLabel = Toggle("Aimed zone label", s.ShowAimLabel, "Name the targeted grate zone under the crosshair.");
-            s.ShowAimKeypad = Toggle("Aiming keypad", s.ShowAimKeypad, "Draw the grid while aiming with the keypad.");
-            GUI.enabled = aimEnabled;
-            s.GrateLeverSensitivity = Slider("Grate lever sensitivity", s.GrateLeverSensitivity, 0.1f, 1f, 2, "×",
-                "Lower for finer rocking. A short rock wiggles the grate; a half stroke shakes it.");
+            Begin("COAL FIRE", "How you build and maintain the fire.");
+            Toggle(nameof(s.ReplaceStockFireboxes), ref s.ReplaceStockFireboxes, Main.Session.RealisticFireboxes);
+            Toggle(nameof(s.LighterLightsCoal), ref s.LighterLightsCoal, LighterRule.LightsCoal);
+            HostedToggle(nameof(s.RainWetsCoal), ref s.RainWetsCoal);
+            if (!Hosts(nameof(s.ClinkerTendency)))
+                Slider(nameof(s.ClinkerTendency), ref s.ClinkerTendency);
             End();
 
-            Begin("CABOOSE STOVE", "Warm the caboose with the mod's firewood, oiled rags, and lighter.");
-            GUI.enabled = prev && !hostLocked;
-            var stove = Toggle("Caboose stove", hostLocked ? Main.EffectiveCabooseStove : s.CabooseStove,
-                "Make the caboose's stove work with firewood, oiled rags, and the lighter, with firelight, interior warmth, and chimney smoke. Applies immediately.");
-            if (!hostLocked) s.CabooseStove = stove;
-            GUI.enabled = prev;
+            Begin("CABOOSE", "Warmth at the back of the train.");
+            Toggle(nameof(s.CabooseStove), ref s.CabooseStove, Main.EffectiveCabooseStove);
             End();
         }
 
         private void Boiler(Settings s)
         {
-            var prev = GUI.enabled;
-
             Begin("INJECTORS", "Live-steam feed and its cab controls.");
-            GUI.enabled = prev && !hostLocked;
-            var injectors = Toggle("Realistic injectors", hostLocked ? Main.Session.RealisticInjectors : s.RealisticInjectors,
-                "Use live-steam injectors on the mod's steam locomotives.", restart: true);
-            if (!hostLocked) s.RealisticInjectors = injectors;
-            GUI.enabled = prev;
-            if (!hostLocked)
-                s.InjectorTechniqueAndHeat = Toggle("Priming & heat", s.InjectorTechniqueAndHeat,
-                    "Prime before opening. A hot injector must cool before it will take.");
-            GUI.enabled = prev && !hostLocked;
-            var steamValve = Toggle("Separate steam valve", hostLocked ? Main.Session.InjectorSteamValves : s.SeparateInjectorSteamValve,
-                "The injector lever controls water, with a separate Off / Prime / Feed steam valve.", restart: true);
-            if (!hostLocked) s.SeparateInjectorSteamValve = steamValve;
-            GUI.enabled = prev;
-            if (hostLocked)
-                GUILayout.Label("Injector priming and heat follow the host's settings in multiplayer.", help);
+            Toggle(nameof(s.RealisticInjectors), ref s.RealisticInjectors, Main.Session.RealisticInjectors);
+            HostedToggle(nameof(s.InjectorTechniqueAndHeat), ref s.InjectorTechniqueAndHeat);
+            Toggle(nameof(s.SeparateInjectorSteamValve), ref s.SeparateInjectorSteamValve, Main.Session.InjectorSteamValves);
             End();
 
-            Begin("WATER & PROTECTION", "Keep the boiler clean and the crown sheet covered.");
-            if (!hostLocked)
-            {
-                s.BoilerWaterImpurities = Toggle("Water impurities", s.BoilerWaterImpurities,
-                    "Dissolved solids build up and cause foaming, carryover, and a choking gauge glass. Blow down regularly, blow through the glass, check the try cocks, or wash out to clear them.");
-                s.BoilerWaterQuality = Choice("Feed water quality", s.BoilerWaterQuality, Water,
-                    "Better water brings fewer dissolved solids into the boiler.");
-                s.BoilerWaterPace = Slider("Impurity buildup", s.BoilerWaterPace, Core.BoilerWater.SlowestPace, Core.BoilerWater.FastestPace, 1, "×",
-                    "How fast dissolved solids build up and blow down. 1 is true to life: five to twelve hours' work on average water before it foams. Scale on the tubes speeds up with it.");
-            }
-            GUI.enabled = prev && !hostLocked;
-            var plugs = Toggle("Fusible plugs & low-water alarm", hostLocked ? Main.Session.FusiblePlugs : s.FusiblePlugs,
-                "Fit the prototype's protection. A melted plug drowns the fire; the Hudson uses an alarm.", restart: true);
-            if (!hostLocked) s.FusiblePlugs = plugs;
-            var hot = Toggle("Hot water at every stand", hostLocked ? Main.Session.HotWaterStands : s.HotWaterAtEveryStand,
-                "Every shed water stand gives hot water and the plant's steam, as the repair stall's does, so a cold engine can be filled hot and steamed at any shed.", restart: true);
-            if (!hostLocked) s.HotWaterAtEveryStand = hot;
-            GUI.enabled = prev;
-            if (!hostLocked)
-            {
-                s.BoilerThermalShock = Toggle("Boiler thermal shock", s.BoilerThermalShock,
-                    "Forcing a cold boiler hard stresses tubes and stays, causing slow leaks and efficiency loss until repaired at a service station. Off by default.");
-                s.SuperheaterCare = Toggle("Superheater element care", s.SuperheaterCare,
-                    "Shutting off on a hot fire without steam flow overheats and scales the superheater elements. Crack the throttle, open the drifting valve, or ease the fire.");
-            }
-            else
-            {
-                GUILayout.Label("Water impurities, feed water quality, impurity buildup, thermal shock, and superheater care follow the host's settings in multiplayer.", help);
-            }
+            Begin("WATER", "What the boiler is fed.");
+            HostedToggle(nameof(s.BoilerWaterImpurities), ref s.BoilerWaterImpurities);
+            if (!Hosts(nameof(s.BoilerWaterQuality)))
+                Choice(nameof(s.BoilerWaterQuality), ref s.BoilerWaterQuality, Water);
+            if (!Hosts(nameof(s.BoilerWaterPace)))
+                Slider(nameof(s.BoilerWaterPace), ref s.BoilerWaterPace);
+            End();
+
+            Begin("PROTECTION & CARE", "Keep the crown sheet covered and the steel sound.");
+            Toggle(nameof(s.FusiblePlugs), ref s.FusiblePlugs, Main.Session.FusiblePlugs);
+            Toggle(nameof(s.HotWaterAtEveryStand), ref s.HotWaterAtEveryStand, Main.Session.HotWaterStands);
+            HostedToggle(nameof(s.BoilerThermalShock), ref s.BoilerThermalShock);
+            HostedToggle(nameof(s.SuperheaterCare), ref s.SuperheaterCare);
             End();
         }
 
         private void Engine(Settings s)
         {
-            var prev = GUI.enabled;
-
-            Begin("STEAM & FITTINGS", "Equipment fitted to the locomotives that support it.");
-            GUI.enabled = prev && !hostLocked;
-            var cylinders = Toggle("Realistic cylinders", hostLocked ? Main.EffectiveRealisticCylinders : s.RealisticCylinders,
-                "Valve events, clearance, cushioning, port flow, and blast-pipe back pressure.");
-            if (!hostLocked) s.RealisticCylinders = cylinders;
-            var blow = Toggle("Cylinder wear (blows)", s.CylinderWear,
-                hostLocked
-                    ? "Follows the host's setting in multiplayer."
-                    : "Running short of oil, drifting hooked up, and priming with the cocks shut wear the piston rings and valves: the engine blows steam past them, costing power and coal. Repaired at a service station. Needs realistic cylinders.");
-            if (!hostLocked) s.CylinderWear = blow;
-            var unlisted = Toggle("Unlisted steam locomotives", hostLocked ? Main.Session.UnlistedEngines : s.UnlistedLocomotives,
-                "Also put the injectors, boiler water, superheater, and cylinders on steam locomotives this mod does not list. Unchecked on them: they may steam or feed badly.", restart: true);
-            if (!hostLocked) s.UnlistedLocomotives = unlisted;
-            var oilBurners = Toggle("Santa Fe 2901 oil burner", hostLocked ? Main.Session.RealisticOilBurners : s.RealisticOilBurners,
-                "Firing valve, atomizer, oil heater, flarebacks, and flue sanding.", restart: true);
-            if (!hostLocked) s.RealisticOilBurners = oilBurners;
-            var boosters = Toggle("Hudson booster", hostLocked ? Main.Session.FitBoosters : s.FitBoosters,
-                "Fit the NYC Hudson's Franklin trailing-truck booster.", restart: true);
-            if (!hostLocked) s.FitBoosters = boosters;
-            var feedPumps = Toggle("Feedwater heaters & pumps", hostLocked ? Main.Session.FitFeedPumps : s.FitFeedPumps,
-                "Fit the Hudson, 844, S484-840, QJ, and Santa Fe 2901 with their prototype equipment.", restart: true);
-            if (!hostLocked) s.FitFeedPumps = feedPumps;
-            GUI.enabled = prev;
+            Begin("MECHANICAL STOKER", "On every engine that has one.");
+            Toggle(nameof(s.ShowStokerJetValves), ref s.ShowStokerJetValves);
+            Toggle(nameof(s.StokerJams), ref s.StokerJams, Main.Session.StokerJams);
             End();
 
-            Begin("MECHANICAL STOKER", "Feed, distribution, and cab controls.");
-            GUI.enabled = prev && !hostLocked;
-            var jams = Toggle("Stoker jams", hostLocked ? Main.Session.StokerJams : s.StokerJams,
-                "Lumps, foreign objects, or wet-coal packing can jam the screw. Reverse its engine to clear it.", restart: true);
-            if (!hostLocked) s.StokerJams = jams;
-            GUI.enabled = prev;
-            s.ShowStokerJetValves = Toggle("Cab jet valves", s.ShowStokerJetValves,
-                "Show the stoker's distribution valves. Applies when the cab next loads.");
+            Begin("CYLINDERS", "How the steam does its work.");
+            Toggle(nameof(s.RealisticCylinders), ref s.RealisticCylinders, Main.EffectiveRealisticCylinders);
+            HostedToggle(nameof(s.CylinderWear), ref s.CylinderWear);
+            End();
+
+            Begin("CUSTOM ENGINES", "Prototype equipment on other makers' locomotives.");
+            Toggle(nameof(s.UnlistedLocomotives), ref s.UnlistedLocomotives, Main.Session.UnlistedEngines);
+            Toggle(nameof(s.RealisticOilBurners), ref s.RealisticOilBurners, Main.Session.RealisticOilBurners);
+            Toggle(nameof(s.FitBoosters), ref s.FitBoosters, Main.Session.FitBoosters);
+            Toggle(nameof(s.FitFeedPumps), ref s.FitFeedPumps, Main.Session.FitFeedPumps);
             End();
         }
 
@@ -301,187 +266,92 @@ namespace RealisticFiring
         {
             if (hostLocked)
             {
-                if (!hostFittingsKnown)
-                {
-                    Begin("HOST UPGRADES",
-                        "In multiplayer, fitted upgrades follow the host's career purchases and rules (your saved upgrade rules are unchanged and apply again when you leave).");
-                    GUILayout.Label("Waiting for host fittings...", help);
-                    End();
-                    return;
-                }
-                var hostPerLoco = RealisticFiring.Upgrades.Fittings.HostPerLocomotive == true;
-                var prevLocked = GUI.enabled;
-                GUI.enabled = false;
-                Begin("SCOPE", "In multiplayer the host's career upgrades and scope apply for this session.");
-                Choice("Career upgrade scope", hostPerLoco ? Core.UpgradeScope.PerLocomotive : Core.UpgradeScope.FleetWide, UpgradeScopeChoices,
-                    "Fleet-wide: buying an upgrade fits every eligible locomotive. " +
-                    "Per locomotive: Upgrades lists the S282s and S060s you own (Owned Vehicles, a restored engine); pick one by its ID and buy its upgrades for it alone. " +
-                    "Prior fleet-wide purchases stay fitted; new purchases apply only to the picked locomotive and are kept across saves. " +
-                    "Switching back to Fleet-wide hides per-locomotive purchases until you return to Per locomotive; nothing is lost.");
-                End();
-                GUI.enabled = prevLocked;
                 Begin("HOST UPGRADES",
                     "In multiplayer, fitted upgrades follow the host's career purchases and rules (your saved upgrade rules are unchanged and apply again when you leave).");
-                GUILayout.Label(
-                    hostPerLoco
+                if (hostFittingsKnown)
+                {
+                    var perLoco = RealisticFiring.Upgrades.Fittings.HostPerLocomotive == true;
+                    Hosts(nameof(s.UpgradeScope), UpgradeScopeChoices[(int)(perLoco ? Core.UpgradeScope.PerLocomotive : Core.UpgradeScope.FleetWide)]);
+                    Note(perLoco
                         ? "The host manages upgrades per locomotive; each spawned engine uses the host's fittings for that locomotive."
-                        : "The host manages upgrades fleet-wide; every eligible engine uses the host's current fleet fittings.",
-                    help);
+                        : "The host manages upgrades fleet-wide; every eligible engine uses the host's current fleet fittings.");
+                }
+                else
+                    Note("Waiting for host fittings...");
                 End();
                 return;
             }
 
             // A changed rule refits the engines through Settings.OnChange, run in Draw on any change.
-            Begin("SCOPE", "Choose whether career upgrades fit every eligible locomotive or one locomotive at a time.");
-            s.UpgradeScope = Choice("Career upgrade scope", s.UpgradeScope, UpgradeScopeChoices,
-                "Fleet-wide: buying an upgrade fits every eligible locomotive. " +
-                "Per locomotive: Upgrades lists the S282s and S060s you own (Owned Vehicles, a restored engine); pick one by its ID and buy its upgrades for it alone. " +
-                "Prior fleet-wide purchases stay fitted; new purchases apply only to the picked locomotive and are kept across saves. " +
-                "Switching back to Fleet-wide hides per-locomotive purchases until you return to Per locomotive; nothing is lost.");
+            Begin("SCOPE", "Whether career upgrades fit every eligible locomotive or one at a time.");
+            Choice(nameof(s.UpgradeScope), ref s.UpgradeScope, UpgradeScopeChoices);
             End();
 
             Begin("FIREBOX & DOOR", "Fittings the stock engines start without in a career.");
-            s.BrickArch = Choice("Brick arch", s.BrickArch, UpgradeChoices,
-                "Without it the engines burn about 7 to 13 % more coal for the same work, steam about 13 % less at their most, and smoke more after firing. " +
-                "Buy it in a career at a career manager's Upgrades screen; sandbox has it unless set to Never fitted.");
-            s.OverFireJets = Choice("Over-fire jets", s.OverFireJets, UpgradeChoices,
-                "Steam jets through the firebox sides, worked by a valve in the cab, that blow air over the fire and burn its smoke. " +
-                "Fitted only with the brick arch. Buy them in a career at a career manager's Upgrades screen after the arch.");
-            s.AutomaticFireDoor = Choice("Automatic fire door", s.AutomaticFireDoor, UpgradeChoices,
-                "With the shovel in hand at the fire door, holding the jump key (or the shovel-hand trigger in VR) opens the door with air, and it shuts as soon as you let go. " +
-                "Buy it for the S282 and S060 in a career at a career manager's Upgrades screen. The Hudson, 844, S484-840 and QJ have it as built, unless set to Never fitted.");
+            Rule(nameof(s.BrickArch), ref s.BrickArch);
+            Rule(nameof(s.OverFireJets), ref s.OverFireJets);
+            Rule(nameof(s.AutomaticFireDoor), ref s.AutomaticFireDoor);
             End();
 
             Begin("DRIFTING FITTINGS", "Cylinder relief and lubrication when drifting with the throttle shut.");
-            s.SniftingValves = Choice("Snifting valves", s.SniftingValves, UpgradeChoices,
-                "Vacuum relief valves on the steam chests that let air in when drifting with the throttle shut, so the cylinders draw less smokebox gas: " +
-                "drifting hooked up wears the engine a third as much. Buy them in a career at a career manager's Upgrades screen.");
-            s.DriftingValve = Choice("Drifting valve", s.DriftingValve, UpgradeChoices,
-                "A DRIFTING valve in the cab that feeds a little steam to the steam chests while drifting with the throttle shut: hooked up, " +
-                "it spares most of the wear, for a little steam, and with by-pass valves ends the cylinders' braking. Buy it in a career at a career manager's Upgrades screen.");
-            s.ByPassValves = Choice("By-pass valves", s.ByPassValves, UpgradeChoices,
-                "Valves on the cylinders that join their ends when drifting with the throttle shut, so the engine drifts freely in any notch until it runs fast. " +
-                "Buy them in a career at a career manager's Upgrades screen.");
+            Rule(nameof(s.SniftingValves), ref s.SniftingValves);
+            Rule(nameof(s.DriftingValve), ref s.DriftingValve);
+            Rule(nameof(s.ByPassValves), ref s.ByPassValves);
             End();
 
-            Begin("S282 RETROFITS", "Heavy fittings bought for the stock S282. Changing to or from Never fitted takes a restart.");
-            s.S282Stoker = Choice("S282 stoker", s.S282Stoker, UpgradeChoices,
-                "A mechanical stoker for the S282, worked from the cab, that feeds the fire from the tender. " +
-                "Buy it in a career at a career manager's Upgrades screen. Changing to or from Never fitted takes a restart.");
-            s.S282FeedPump = Choice("S282 feed pump", s.S282FeedPump, UpgradeChoices,
-                "A Worthington feedwater heater and pump for the S282, worked from the cab, that feeds the boiler hot water heated by the exhaust. " +
-                "Needs the realistic injectors. Buy it in a career at a career manager's Upgrades screen. Changing to or from Never fitted takes a restart.");
-            s.S282Booster = Choice("S282 booster", s.S282Booster, UpgradeChoices,
-                "A Franklin trailing-truck booster for the S282, worked from the cab by the reverser, for starting and slow climbing. " +
-                "Buy it in a career at a career manager's Upgrades screen. Changing to or from Never fitted takes a restart.");
-            s.S282OilBurner = Choice("S282 oil burner", s.S282OilBurner, UpgradeChoices,
-                "The S282 converted to burn oil: an oil tank in the tender's coal space and an oil burner fired from the cab, in place of the coal fire and the stoker. " +
-                "Buy it in a career at a career manager's Upgrades screen; in sandbox, Always fitted converts every S282. " +
-                "Each S282 is rebuilt where it stands once it stands with nobody aboard (in a multiplayer session, when the game next loads). Changing to or from Never fitted takes a restart.");
-            s.S060OilBurner = Choice("S060 oil burner", s.S060OilBurner, UpgradeChoices,
-                "Convert the rear bunker to an oil tank and fit a burner in the firebox. Buy the conversion in Upgrades. " +
-                "In sandbox, Always fitted converts every S060. Leave the engine standing empty for the switch, or reload in multiplayer.");
-            s.S282TwoPersonCab = Choice("S282 two-person cab", s.S282TwoPersonCab, UpgradeChoices,
-                "The S282's cab laid out for a fireman and an engineer: the stoker's manifold, gauges and reverse lever on the fireman's side, " +
-                "the boiler pressure gauge in the middle where both read it. Buy it in a career at a career manager's Upgrades screen; " +
-                "in sandbox, Always fitted lays out every S282 so. The cab is rebuilt where the engine stands.");
-            s.S282SecondAirPump = Choice("S282 second air pump", s.S282SecondAirPump, UpgradeChoices,
-                "A second 9½-in. Westinghouse air pump for the S282: twice the air for the brakes, the main reservoir filled in half the time, for twice the pump's steam. " +
-                "Buy it in a career at a career manager's Upgrades screen; sandbox has it unless set to Never fitted. It comes and goes at once.");
-            s.Speedometer = Choice("Speedometer", s.Speedometer, UpgradeChoices,
-                "The stock S282 and S060 cab gauge. Buy it at a career manager's Upgrades screen. Sandbox includes it. The HUD and portable gauges are unchanged.");
+            Begin("S282 FITTINGS", "Heavy fittings for the stock S282.");
+            Rule(nameof(s.S282Stoker), ref s.S282Stoker);
+            Rule(nameof(s.S282FeedPump), ref s.S282FeedPump);
+            Rule(nameof(s.S282Booster), ref s.S282Booster);
+            Rule(nameof(s.S282TwoPersonCab), ref s.S282TwoPersonCab);
+            Rule(nameof(s.S282SecondAirPump), ref s.S282SecondAirPump);
+            End();
+
+            Begin("OIL CONVERSIONS", "Burn oil in place of coal.");
+            Rule(nameof(s.S282OilBurner), ref s.S282OilBurner);
+            Rule(nameof(s.S060OilBurner), ref s.S060OilBurner);
+            End();
+
+            Begin("CAB", "Instruments in the stock cabs.");
+            Rule(nameof(s.Speedometer), ref s.Speedometer);
             End();
         }
 
         private void Sound(Settings s)
         {
             Begin("CHUFFS", "How the chimney's beats sound.");
-            s.RealisticChuffs = Toggle("Realistic chuffs", s.RealisticChuffs,
-                "Each beat as loud as the steam it lets go, the soft and hard sounds blending, each engine's own slightly uneven beat, " +
-                "a drifting engine's panting, and echoes off walls, cuttings and tunnels. Off, the game's own chuffs.");
-            s.ChuffVolume = Slider("Chuff volume", s.ChuffVolume, 0f, 200f, 0, "%", "How loud the realistic chuffs are. 100 is normal; 0 is silent.");
+            Toggle(nameof(s.RealisticChuffs), ref s.RealisticChuffs);
+            Slider(nameof(s.ChuffVolume), ref s.ChuffVolume);
             End();
 
-            Begin("VOLUME", "Adjust individual effects. 1 is normal volume; 0 is silent.");
-            s.OilBurnerVolume = Slider("Oil burner", s.OilBurnerVolume, 0f, 2f, 1, "×", "The roar and drumming of the burner.");
-            s.FeedPumpVolume = Slider("Feed pump", s.FeedPumpVolume, 0f, 2f, 1, "×", "The locomotive's feed pump.");
-            s.LowWaterAlarmVolume = Slider("Low-water alarm", s.LowWaterAlarmVolume, 0f, 2f, 1, "×",
-                "The warning whistle. Silent without steam pressure. Muting it leaves the low-water indication active.");
-            s.SteamVentVolume = Slider("Steam blowing off", s.SteamVentVolume, 0f, 2f, 1, "×",
-                "Injector overflow and spilled water, open shed steam hoses, and a melted fusible plug.");
-            s.BlowdownVolume = Slider("Blowdown", s.BlowdownVolume, 0f, Core.BlowdownSoundLevel.MostVolume, 1, "×",
-                "The boiler blowdown. 1 is the earlier level, 2 about 6 dB louder; 0 is silent. The safety valves and cylinder cocks keep the game's sound.");
+            Begin("VOLUME", "Adjust individual effects.");
+            Slider(nameof(s.OilBurnerVolume), ref s.OilBurnerVolume);
+            Slider(nameof(s.FeedPumpVolume), ref s.FeedPumpVolume);
+            Slider(nameof(s.LowWaterAlarmVolume), ref s.LowWaterAlarmVolume);
+            Slider(nameof(s.SteamVentVolume), ref s.SteamVentVolume);
+            Slider(nameof(s.BlowdownVolume), ref s.BlowdownVolume);
             End();
         }
 
-        private void Controls(Settings s)
+        private void Keys(Settings s)
         {
             Begin("KEY BINDINGS", "Click a key to rebind it. The hand pump works while its key is held.");
-            s.OpenSettingsKey = Key("Open settings", s.OpenSettingsKey);
-            s.HandPumpKey = Key("Hand pump", s.HandPumpKey);
-            s.ShakeGrateKey = Key("Shake grate", s.ShakeGrateKey);
-            s.ToggleOverlayKey = Key("Fire overlay", s.ToggleOverlayKey);
-            s.FiremanKey = Key("Fireman's orders", s.FiremanKey);
-            s.ShowControlsKey = Key("Show added controls", s.ShowControlsKey);
+            Key(nameof(s.OpenSettingsKey), ref s.OpenSettingsKey);
+            Key(nameof(s.HandPumpKey), ref s.HandPumpKey);
+            Key(nameof(s.ShakeGrateKey), ref s.ShakeGrateKey);
+            Key(nameof(s.ToggleOverlayKey), ref s.ToggleOverlayKey);
+            Key(nameof(s.FiremanKey), ref s.FiremanKey);
+            Key(nameof(s.ShowControlsKey), ref s.ShowControlsKey);
             End();
 
             Begin("FIREMAN'S ORDERS BY KEY", "Unbound until you bind them. Ctrl, Shift, or Alt may go with a key (Alt+1, say). They order the fireman on your engine.");
-            s.FiremanOffKey = Key("Fireman: off", s.FiremanOffKey);
-            s.FiremanKeepAliveKey = Key("Fireman: keep it alive", s.FiremanKeepAliveKey);
-            s.FiremanShuntingKey = Key("Fireman: shunting", s.FiremanShuntingKey);
-            s.FiremanRoadKey = Key("Fireman: road", s.FiremanRoadKey);
-            s.FiremanNextKey = Key("Fireman: next order", s.FiremanNextKey);
-            s.FiremanHeavyAheadKey = Key("Call: heavy work ahead", s.FiremanHeavyAheadKey);
-            s.FiremanEasingOffKey = Key("Call: easing off", s.FiremanEasingOffKey);
-            End();
-
-            Begin("ON-SCREEN DISPLAYS", "The firing tablet works independently of the optional overlay.");
-            var displayEnabled = GUI.enabled;
-            GUI.enabled = displayEnabled && !HudPolicy.Hidden;
-            s.ShowOverlay = Toggle("Fire overlay", s.ShowOverlay, "Show the Fire, Water, and Engine pages on screen.");
-            s.ShowFiremanStatus = Toggle("Fireman status", s.ShowFiremanStatus, "Show what the fireman is doing at the top of the screen.");
-            if (Visuals.CabControlSpotlight.Supported)
-            {
-                if (Action("Show added controls", "Briefly highlights every cab control added or reworked by Realistic Firing on the current locomotive (~10 s; press again to hide)."))
-                    s.ShowAddedControls = true;
-            }
-            else
-                GUILayout.Label("Show added controls: desktop only (floating screen labels are not visible in VR).", help);
-            GUI.enabled = displayEnabled;
-            s.ShowValveText = Toggle("Valve text by the crosshair", s.ShowValveText,
-                "Name a valve or control, and what it is doing, when you point at it. Prompts for the shovel, rag, and lighter stay. Desktop only.");
-            if (HudPolicy.Hidden)
-                GUILayout.Label("This host requires cab instruments. RF's on-screen displays and aiming helpers are hidden; your own preferences are kept.", help);
-            GUI.enabled = displayEnabled && !Net.IsGuest;
-            s.HostHidesHud = Toggle("Host: require cab instruments", s.HostHidesHud,
-                "In multiplayer, hide RF's overlay, fireman's orders and status, and aiming helpers for everyone. Changes apply live. The physical tablet, manual, and safety alarms remain available.");
-            GUI.enabled = displayEnabled;
-            End();
-
-            Begin("EQUIPMENT", "Place an item in front of you in a loaded game.");
-            // Merged into the Comms Tablet, the firing tablet is retired and not given.
-            if (CommsTabletLink.MergedLately)
-            {
-                GUILayout.Label(CommsTabletLink.RetiredNotice + ".", help);
-                GUILayout.Space(Pixels(10f));
-            }
-            else if (Action("Give firing tablet", "Hold it to read the engine, or fit it to a large gadget mount."))
-                s.GiveFiringTablet = true;
-            if (Action(EquipmentActions.Labels[EquipmentActions.Manual], EquipmentActions.Help[EquipmentActions.Manual]))
-                s.GiveFiringManual = true;
-            if (Action(EquipmentActions.Labels[EquipmentActions.Checklists], EquipmentActions.Help[EquipmentActions.Checklists]))
-                s.GiveFiringChecklists = true;
-            if (Action(EquipmentActions.Labels[EquipmentActions.FireIron], EquipmentActions.Help[EquipmentActions.FireIron]))
-                s.GiveFireIron = true;
-            if (Action(EquipmentActions.Labels[EquipmentActions.WoodCrate], EquipmentActions.Help[EquipmentActions.WoodCrate]))
-                s.GiveWoodCrate = true;
-            if (Action(EquipmentActions.Labels[EquipmentActions.RagTin], EquipmentActions.Help[EquipmentActions.RagTin]))
-                s.GiveRagTin = true;
-            End();
-
-            Begin("RECOVERY", "For a locomotive stranded with a melted fusible plug.");
-            if (Action("Renew current boiler", "Repair the boiler and renew its plug, as a service station's repair does."))
-                s.RenewBoilerNow = true;
+            Key(nameof(s.FiremanOffKey), ref s.FiremanOffKey);
+            Key(nameof(s.FiremanKeepAliveKey), ref s.FiremanKeepAliveKey);
+            Key(nameof(s.FiremanShuntingKey), ref s.FiremanShuntingKey);
+            Key(nameof(s.FiremanRoadKey), ref s.FiremanRoadKey);
+            Key(nameof(s.FiremanNextKey), ref s.FiremanNextKey);
+            Key(nameof(s.FiremanHeavyAheadKey), ref s.FiremanHeavyAheadKey);
+            Key(nameof(s.FiremanEasingOffKey), ref s.FiremanEasingOffKey);
             End();
         }
 
@@ -499,55 +369,109 @@ namespace RealisticFiring
             GUILayout.Space(Pixels(10f));
         }
 
-        private bool Toggle(string name, bool current, string description, bool restart = false)
+        // Each row is named by its field, and takes its label, limits and description from there.
+
+        private void Name(SettingsText row, bool hosts = false)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(name, label, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
-            if (restart)
+            GUILayout.Label(row.Label, label, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
+            if (row.Restart && !hosts)
                 GUILayout.Label("Restart", badge, GUILayout.Width(Pixels(70f)));
-            var next = GUILayout.Toggle(current, current ? "ON" : "OFF", current ? selected : button, GUILayout.Width(Pixels(68f)), GUILayout.Height(Pixels(28f)));
-            GUILayout.EndHorizontal();
-            GUILayout.Label(description, help);
-            GUILayout.Space(Pixels(12f));
-            return next;
         }
 
-        private T Choice<T>(string name, T current, string[] choices, string description) where T : struct, Enum
+        private void Note(string text)
         {
-            GUILayout.Label(name, label);
-            var index = Convert.ToInt32(current);
+            GUILayout.Label(text, help);
+            GUILayout.Space(Pixels(12f));
+        }
+
+        /// <summary>
+        /// A host's setting, shown as its row for a guest: its value there, or
+        /// that it is the host's when a guest is not told. False, and nothing
+        /// drawn, for a player whose own setting counts.
+        /// </summary>
+        private bool Hosts(string field, string there = null)
+        {
+            if (!hostLocked)
+                return false;
+            var row = SettingsText.Of(field);
+            GUILayout.BeginHorizontal();
+            Name(row, hosts: true);
+            GUILayout.Label(there != null ? "Host: " + there : "Host's", value, GUILayout.Width(Pixels(130f)));
+            GUILayout.EndHorizontal();
+            Note(row.Help);
+            return true;
+        }
+
+        private void HostedToggle(string field, ref bool current)
+        {
+            if (!Hosts(field))
+                Toggle(field, ref current);
+        }
+
+        private void Toggle(string field, ref bool current, bool there)
+        {
+            if (!Hosts(field, there ? "ON" : "OFF"))
+                Toggle(field, ref current);
+        }
+
+        private void Toggle(string field, ref bool current)
+        {
+            var row = SettingsText.Of(field);
+            GUILayout.BeginHorizontal();
+            Name(row);
+            current = GUILayout.Toggle(current, current ? "ON" : "OFF", current ? selected : button, GUILayout.Width(Pixels(68f)), GUILayout.Height(Pixels(28f)));
+            GUILayout.EndHorizontal();
+            Note(row.Help);
+        }
+
+        private void Rule(string field, ref RealisticFiring.Upgrades.UpgradeRule current) => Choice(field, ref current, UpgradeChoices);
+
+        /// <summary>A row of choices. The one already chosen when it is pressed again; null otherwise.</summary>
+        private int? Choice<T>(string field, ref T current, string[] choices) where T : struct, Enum
+        {
+            var row = SettingsText.Of(field);
+            GUILayout.Label(row.Label, label);
+            var was = Convert.ToInt32(current);
+            var index = was;
+            int? again = null;
             GUILayout.BeginHorizontal();
             for (var i = 0; i < choices.Length; i++)
-                if (GUILayout.Toggle(index == i, choices[i], index == i ? selected : button, GUILayout.Height(Pixels(28f))))
+                if (GUILayout.Toggle(was == i, choices[i], was == i ? selected : button, GUILayout.Height(Pixels(28f))) != (was == i))
+                {
                     index = i;
+                    if (was == i)
+                        again = i;
+                }
             GUILayout.EndHorizontal();
-            GUILayout.Label(description, help);
-            GUILayout.Space(Pixels(12f));
-            return (T)Enum.ToObject(typeof(T), index);
+            Note(row.Help);
+            current = (T)Enum.ToObject(typeof(T), index);
+            return again;
         }
 
-        private float Slider(string name, float current, float min, float max, int precision, string unit, string description)
+        private void Slider(string field, ref float current)
         {
+            var row = SettingsText.Of(field);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(name, label, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
-            GUILayout.Label(current.ToString("F" + precision, System.Globalization.CultureInfo.InvariantCulture) + " " + unit, value, GUILayout.Width(Pixels(84f)));
+            Name(row);
+            GUILayout.Label(current.ToString("F" + row.Precision, CultureInfo.InvariantCulture) + " " + row.Unit, value, GUILayout.Width(Pixels(84f)));
             GUILayout.EndHorizontal();
-            var next = GUILayout.HorizontalSlider(current, min, max, slider, thumb, GUILayout.Height(Pixels(22f)));
-            GUILayout.Label(description, help);
-            GUILayout.Space(Pixels(12f));
-            return (float)Math.Round(next, precision);
+            var next = GUILayout.HorizontalSlider(current, row.Min, row.Max, slider, thumb, GUILayout.Height(Pixels(22f)));
+            Note(row.Help);
+            current = (float)Math.Round(next, row.Precision);
         }
 
-        private KeyBinding Key(string name, KeyBinding binding)
+        private void Key(string field, ref KeyBinding binding)
         {
+            var name = SettingsText.Of(field).Label;
             binding = binding ?? new KeyBinding();
             GUILayout.BeginHorizontal();
             GUILayout.Label(name, label, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
             UnityModManager.UI.DrawKeybindingSmart(binding, name, button, GUILayout.Width(Pixels(140f)), GUILayout.Height(Pixels(30f)));
             GUILayout.EndHorizontal();
             GUILayout.Space(Pixels(6f));
-            return binding;
         }
+
+        private bool Action(int action) => Action(EquipmentActions.Labels[action], EquipmentActions.Help[action]);
 
         private bool Action(string name, string description)
         {

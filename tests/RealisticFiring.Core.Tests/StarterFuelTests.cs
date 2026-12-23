@@ -447,9 +447,7 @@ public class StarterFuelTests
         fire.AddWood(4 * StarterFuel.PieceMass, GrateZone.Center);
         var inputs = Cold();
         FireTestKit.Run(fire, inputs, 5);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 200; i++) fire.Step(FireTestKit.Dt, inputs);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, FireTestKit.Allocated(() => FireTestKit.Run(fire, inputs, 200 * FireTestKit.Dt)));
     }
 
     [Fact] public void AdviceFollowsTheWoodFireThroughItsStages()
@@ -467,5 +465,30 @@ public class StarterFuelTests
         Assert.Contains("has caught", FiringAdvice.ForCoal(fire, 1, 1, injectors).Text);
         FireTestKit.Run(fire, inputs, 240);
         Assert.Contains("burning well", FiringAdvice.ForCoal(fire, 1, 1, injectors).Text);
+    }
+
+    // A clock skip steps the grate half a minute at a time: a zone with nothing
+    // in it takes one step, and must end as its quarter-second steps leave it.
+    [Fact]
+    public void AnEmptyZoneIsTheSameInOneLongStepAsInManyShortOnes()
+    {
+        StarterFuel Burned()
+        {
+            var zone = new StarterFuel();
+            zone.AddWood(StarterFuel.PieceMass, 10f);
+            zone.AddRag(0.03f, true);
+            for (var i = 0; i < 400; i++)
+                zone.Step(0.25f, 0.2f, 0f, 0f, 0f, 100f, false);
+            zone.Dump(1f);
+            return zone;
+        }
+        var once = Burned();
+        var often = Burned();
+        once.Step(30f, 0.1f, 5f, 40000f, 0f, 150f, false);
+        for (var i = 0; i < 120; i++)
+            often.Step(0.25f, 0.1f, 5f, 40000f, 0f, 150f, false);
+        Assert.Equal(0f, once.Mass);
+        Assert.Equal(often.Save(), once.Save());
+        Assert.Equal((often.Heat, often.AirUsed, often.Alight), (once.Heat, once.AirUsed, once.Alight));
     }
 }

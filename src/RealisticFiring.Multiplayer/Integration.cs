@@ -65,6 +65,7 @@ namespace RealisticFiring.Multiplayer
             Net.ItemsSharedCheck = () => shared;
             Net.ClientCheck = IsClient;
             Net.SessionCheck = InSession;
+            Net.OthersAboardCheck = car => InSession() && Matched.Values.Any(p => p.OccupiedCar == car);
             Net.Sender = Send;
             Net.Broadcaster = Broadcast;
             if (MultiplayerAPI.Server != null)
@@ -97,7 +98,8 @@ namespace RealisticFiring.Multiplayer
         /// <summary>
         /// The non-overridable compatibility invariants that both sides must
         /// share: the mirror and packet wire formats, the HUD protocol, and the
-        /// installed maker-fit locomotive definitions. Gameplay settings are
+        /// installed maker-fit locomotive definitions, and what of the simulation
+        /// a failed patch left stock (#450), which no setting puts right. Gameplay settings are
         /// inherited automatically from the host for the session via
         /// <see cref="SessionSettingsPacket"/> rather than kicking guests.
         /// First, the formats the two builds must share: the mirror's sections
@@ -109,6 +111,7 @@ namespace RealisticFiring.Multiplayer
             $"mirror layout {ClientMirror.LayoutSignature} wire {PacketWire.Version}",
             SessionHudPolicy.Protocol,
             $"maker fits {MakerFitRegistry.SessionFingerprint()}",
+            $"parts left stock {SessionShape.LeftStock}{(SpawnedCarGuid.Failed ? ", spawned cars' GUIDs unknown" : "")}",
         });
 
         // The handlers below run inside the Multiplayer mod's own events and
@@ -1235,7 +1238,8 @@ namespace RealisticFiring.Multiplayer
         {
             var mine = (ours ?? "").Split(';');
             var other = (theirs ?? "").Split(';');
-            if (mine.Length != other.Length && mine.Length > 0 && other.Length > 0 && mine[0] != other[0])
+            // Builds of other formats: their other entries needn't be this one's, however many there are.
+            if (mine[0] != other[0])
                 return $"{other[0]}, host {mine[0]}";
             var diffs = mine.Zip(other, (a, b) => a == b ? null : $"{b}, host {a}").Where(d => d != null).ToList();
             if (diffs.Count == 0 && mine.Length != other.Length)
@@ -1293,7 +1297,7 @@ namespace RealisticFiring.Multiplayer
             // number is dropped (a NaN went through the clamps and emptied
             // the sand box), a hand pump's On and Off are taken in the order
             // they were sent, and the rest no faster than a hand works.
-            if (!Guests.Accept(sender.PlayerId, (FireAction)packet.Action, packet.Value, packet.Seq, api.CurrentTick, api.TICK_RATE))
+            if (!Guests.Accept(sender.PlayerId, packet.Car, (FireAction)packet.Action, packet.Value, packet.Seq, api.CurrentTick, api.TICK_RATE))
                 return;
             // Letting go of the hand pump is always allowed, from anywhere.
             if ((FireAction)packet.Action != FireAction.HandPumpOff && !Near(sender, car))
@@ -1347,6 +1351,9 @@ namespace RealisticFiring.Multiplayer
     {
         private static FieldInfo carGuid;
 
+        /// <summary>Whether it could not be put in: this game may build for coal what the host built for oil, so its hello says so (#450).</summary>
+        internal static bool Failed { get; private set; }
+
         internal static MethodInfo Target()
         {
             var method = AccessTools.Method(AccessTools.TypeByName("Multiplayer.Components.Networking.Train.NetworkedCarSpawner"), "SpawnCar");
@@ -1357,6 +1364,7 @@ namespace RealisticFiring.Multiplayer
 
         internal static void Install(string harmonyId, Action<string> warning)
         {
+            Failed = true;
             try
             {
                 var target = Target();
@@ -1368,6 +1376,7 @@ namespace RealisticFiring.Multiplayer
                 new Harmony(harmonyId).Patch(target,
                     prefix: new HarmonyMethod(typeof(SpawnedCarGuid), nameof(Before)),
                     finalizer: new HarmonyMethod(typeof(SpawnedCarGuid), nameof(After)));
+                Failed = false;
             }
             catch (Exception e)
             {

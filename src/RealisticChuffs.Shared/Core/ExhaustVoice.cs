@@ -265,6 +265,62 @@ namespace RealisticChuffs.Core
     }
 
     /// <summary>
+    /// When an engine's voice holds one of the audio engine's channels. The game plays 32 sounds at once and drops the
+    /// rest, so an engine that makes no sound must not keep one (Torun, 2026-12-22: 41 engines, and other sounds cut
+    /// out; tracker #518). It opens as the engine sounds within reach, stays open a while after its last beat so the
+    /// echoes ring out and a crawl's beats don't restart it, and its source stops once the voice has faded.
+    /// </summary>
+    public struct VoiceGate
+    {
+        /// <summary>How long after the engine last sounded the voice stays open, s.</summary>
+        public const float Lingers = 3f;
+
+        /// <summary>How long after the voice shuts its source keeps playing, s: longer than its fade.</summary>
+        public const float Fades = 0.5f;
+
+        /// <summary>Slower than this the crank makes no beats worth a channel, turns a second.</summary>
+        public const float RestTurns = 0.005f;
+
+        /// <summary>Less steam than this blowing to the blast pipe isn't heard, kg/s.</summary>
+        public const float RestBlow = 1e-4f;
+
+        /// <summary>This many of the nearest playing engines are never dropped by the audio engine.</summary>
+        public const int Kept = 8;
+
+        private bool sounded;
+        private bool opened;
+        private float soundedAt;
+        private float openAt;
+
+        /// <summary>Whether the voice sounds.</summary>
+        public bool Open { get; private set; }
+
+        /// <summary>Whether its source plays.</summary>
+        public bool Plays { get; private set; }
+
+        /// <summary>Whether an engine turning and blowing so makes any sound.</summary>
+        public static bool Sounds(float turnsPerSecond, float blow) => Math.Abs(turnsPerSecond) > RestTurns || blow > RestBlow;
+
+        /// <summary>The gate at <paramref name="now"/>, s, for an engine within reach and switched on, or not, that sounds, or not.</summary>
+        public void Step(bool reached, bool sounds, float now)
+        {
+            if (sounds)
+            {
+                sounded = true;
+                soundedAt = now;
+            }
+            Open = reached && sounded && now - soundedAt <= Lingers;
+            if (Open)
+            {
+                opened = true;
+                openAt = now;
+            }
+            Plays = Open || opened && now - openAt <= Fades;
+            opened &= Plays;
+        }
+    }
+
+    /// <summary>
     /// Stamps a crank readout with the audio-clock time it last changed, so a guest whose port updates at
     /// the network's 24 Hz lets <see cref="ExhaustVoice"/> extrapolate smoothly between packets instead of
     /// pulling its phase backward on intermediate render frames.

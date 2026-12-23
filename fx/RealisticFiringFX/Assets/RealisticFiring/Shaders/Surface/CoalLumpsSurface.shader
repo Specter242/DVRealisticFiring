@@ -31,6 +31,8 @@ Shader "RealisticFiring/CoalLumpsSurface"
         _GlowStrength ("Glow strength", Float) = 1
         _FireLightScale ("Fire light", Float) = 0.5
         _Pulse ("Exhaust beat pulse", Range(0, 1)) = 0
+        _AimRect ("Aimed zone (across0, along0, across1, along1)", Vector) = (0, 0, 0, 0)
+        _AimColor ("Aim color (alpha = strength)", Color) = (0.25, 0.6, 1, 0)
         _BedUp ("Metres per the bed's unit up", Float) = 1
     }
 
@@ -50,6 +52,8 @@ Shader "RealisticFiring/CoalLumpsSurface"
         half _FireLightScale;
         float _Pulse;
         float _BedUp;
+        float4 _AimRect;
+        fixed4 _AimColor;
 
         struct Input
         {
@@ -75,7 +79,10 @@ Shader "RealisticFiring/CoalLumpsSurface"
             o.lump = v.texcoord3.xyz * v.texcoord2.y;
             o.rockY = float3(v.texcoord3.y, (v.vertex.y * present - v.texcoord2.z) * _BedUp, CoalFreshPatch(anchor));
             v.vertex.xyz = at + v.vertex.xyz * present - float3(0, v.texcoord2.z, 0);
-            o.state = zone;
+            // The bed's hint is hidden under these lumps. Light each whole
+            // rock by its anchor. Height is spent, so reuse its channel.
+            float2 inside = step(_AimRect.xy, anchor) * step(anchor, _AimRect.zw);
+            o.state = float4(inside.x * inside.y, zone.gba);
             o.seed = v.texcoord2.x;
         }
 
@@ -246,7 +253,7 @@ Shader "RealisticFiring/CoalLumpsSurface"
             }
             half3 fireGlint = doGlint ? gloss * open * _FireLightScale * fireSpec : 0;
             o.Emission = FireSurface(glow + fireGlint, albedo, fireDiffuse * (_FireLightScale * open * shown), DoorLight(IN.worldPos, facing) * open)
-                + DoorExposed(doorGlint);
+                + DoorExposed(doorGlint) + _AimColor.rgb * (_AimColor.a * IN.state.r);
             o.Alpha = 1;
         }
         ENDCG

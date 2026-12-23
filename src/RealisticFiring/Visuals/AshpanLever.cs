@@ -231,13 +231,14 @@ namespace RealisticFiring.Visuals
             holderRoot.SetActive(false);
             holderRoot.transform.SetParent(root, false);
 
-            if (car.carLivery.id == SantaFeBr95Fittings.Br95
+            var ashFit = LocomotiveProfiles.For(car)?.Cab.Fittings?.Ashpan;
+            if (ashFit is ModeledFitting am && am.Source == FittingModelSource.SantaFeBr95
 #if !PUBLIC_RELEASE
-                && !DevPlacements.ContainsKey(car.carLivery.id)
+                && (!am.HonorDevOverride || !DevPlacements.ContainsKey(car.carLivery.id))
 #endif
-                && SantaFeBr95Fittings.Get("ashpan95") is S282CabFittingsModel.Fitting guide)
+                && SantaFeBr95Fittings.Get(am.Key) is S282CabFittingsModel.Fitting guide)
             {
-                SantaFeBr95Fittings.Mount(car, holderRoot.transform, "ashpan95", guide, cabPrefab);
+                SantaFeBr95Fittings.Mount(car, holderRoot.transform, am.Key, guide, cabPrefab);
                 found = true;
                 side = wall = guide.Origin.x;
             }
@@ -279,7 +280,7 @@ namespace RealisticFiring.Visuals
             spec.isTogglingBack = true;
             // The tender's 220 mm desktop sphere would reach the 4F's step.
             // Keep the full stroke inside a narrow target over the T-pull.
-            if (CompactCabFittings.Fowler(car.carLivery.id) && spec.nonVrStaticInteractionArea != null)
+            if (LocomotiveProfiles.For(car)?.Cab.CompactCab?.NarrowAshpanTarget == true && spec.nonVrStaticInteractionArea != null)
             {
                 var sphere = spec.nonVrStaticInteractionArea.GetComponentInChildren<SphereCollider>(true);
                 if (sphere != null)

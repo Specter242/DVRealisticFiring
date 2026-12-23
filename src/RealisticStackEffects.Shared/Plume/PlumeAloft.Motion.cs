@@ -311,6 +311,27 @@ namespace RealisticStackEffects
                 var asWisp = air.Puffs > 0
                     ? Mathf.Max(1f - Mathf.SmoothStep(0f, 1f, (here - air.WispBelow) / Mathf.Max(0.01f, air.WispAbove - air.WispBelow)), wisp)
                     : 0f;
+                // Carry little rolls of light exhaust with the wind. Where the
+                // wind slackens they can rise farther before being swept away.
+                var strand = 0f;
+                if (!under && !inBore && asWisp > 0f)
+                {
+                    var exposure = SmoothRange(0.4f, 2.4f, height) * (1f - parcel.Shelter) * (1f - wake);
+                    var light = asWisp * (1f - Mathf.Clamp01(HardOf(record, air.BeatHard)));
+                    var idle = record.IdleStrength * (1f - asSteam) * light * (1f - parcel.Shelter) * (1f - wake)
+                             * SmoothRange(0.25f, 1.4f, height);
+                    var roll = idle * (1f - SmoothRange(2f, 4f, age));
+                    strand = idle * record.Idle.Stretch;
+                    if (!parcels)
+                        outward *= 1f - 0.4f * roll;
+                    rise *= 1f - 0.65f * roll * record.Idle.Drift;
+                    if (air.LocalGusts > 0f && meander.WindSpeed > 0f)
+                    {
+                        var gust = 0.19f * Mathf.Sin(2.1f * (now - 0.82f * age) + 0.23f * height)
+                                 + 0.11f * Mathf.Sin(3.7f * (now - 0.91f * age) - 0.34f * height + 1.7f);
+                        still += gustWind * (gust * Mathf.Max(0f, exposure * light - roll)) + idleWind * (record.Idle.Drift * roll);
+                    }
+                }
                 var scale = DrawnScale(record);
                 var maxUnscaled = widest / scale;
                 var size = parcels
@@ -320,6 +341,13 @@ namespace RealisticStackEffects
                 if (!parcels)
                     shown = Drawn(steamHere, smokeHere,
                         size, survival, Mathf.Max(airSpeed, rise), asSteam, parcel.Rate, air.WispShare * wisp);
+                // Thin the connection after sharing opacity. Recomputing
+                // overlap at the smaller width would fill the gap back in.
+                if (strand > 0f)
+                {
+                    size = Mathf.Max(Mathf.Min(least, size), size * (1f - 0.52f * strand));
+                    shown *= 1f - 0.66f * strand;
+                }
                 // The entrained fringe rolls around the dense, fast head. Thin its
                 // projected veil only above the bore, where it can hide the next beat.
                 var exposed = jetShear * Mathf.InverseLerp(air.Bore * 0.5f, air.Bore * 2f, height);
@@ -425,7 +453,10 @@ namespace RealisticStackEffects
                 }
             }
             var fade = parcel.FromStack ? 1f : Mathf.Clamp01(age / FadeIn);
-            particle.startColor = new Color(color.r, color.g, color.b, shown * fade * leaving * tail);
+            // Only the view loses contrast. Keep the parcel mass, retirement
+            // and self-shadowing independent of the observer's distance.
+            var transmission = air.Fog > 0f ? PlumeClimate.SmokeTransmission(air.Fog, (particle.position - air.Eye).sqrMagnitude) : 1f;
+            particle.startColor = new Color(color.r, color.g, color.b, shown * fade * leaving * tail * transmission);
             if (!parallel && onTurn && shadowTurn)
                 casters.Add(new Caster { Position = particle.position, Size = particle.startSize, Opacity = shown * fade * leaving * tail, Record = record });
             return true;

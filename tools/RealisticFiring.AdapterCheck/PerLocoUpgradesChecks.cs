@@ -360,6 +360,12 @@ namespace RealisticFiring.AdapterCheck
                 var target = Multiplayer.SpawnedCarGuid.Target();
                 Multiplayer.SpawnedCarGuid.Install(owner, warnings.Add);
                 harmony.Patch(target, prefix: new HarmonyMethod(typeof(PerLocoUpgradesChecks), nameof(InsteadOfSpawning)) { priority = Priority.Last });
+                var follows = Multiplayer.Integration.Shape();
+                Multiplayer.SpawnedCarGuid.Install(null, _ => { });
+                var lost = Multiplayer.Integration.Shape();
+                AccessTools.Property(typeof(Multiplayer.SpawnedCarGuid), "Failed").SetValue(null, false);
+                check(!follows.Contains("GUID") && lost.Contains("GUID") && Multiplayer.Integration.Shape() == follows,
+                    "a guest whose game can't follow the Multiplayer mod's car spawning says so in its hello");
                 var part = FormatterServices.GetUninitializedObject(multiplayer.GetType("Multiplayer.Networking.Data.Train.TrainsetSpawnPart", true));
                 object Spawned(string guid)
                 {

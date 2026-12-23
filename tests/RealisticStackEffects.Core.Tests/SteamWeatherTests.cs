@@ -230,6 +230,21 @@ namespace RealisticStackEffects.Core.Tests;
     }
 
     [Fact]
+    public void ValleyFogLeavesNearbySmokeVisibleAndHidesItWithTheDistantEngine()
+    {
+        const float fog = 0.75f;
+        Assert.Equal(1f, PlumeClimate.SmokeTransmission(0f, 140f * 140f));
+        Assert.Equal(1f, PlumeClimate.SmokeTransmission(fog, 0f));
+        Assert.InRange(PlumeClimate.SmokeTransmission(fog, 20f * 20f), 0.85f, 1f);
+        Assert.InRange(PlumeClimate.SmokeTransmission(fog, 75f * 75f), 0.1f, 0.3f);
+        Assert.InRange(PlumeClimate.SmokeTransmission(fog, 140f * 140f), 0f, 0.01f);
+        Assert.True(PlumeClimate.SmokeTransmission(0.25f, 75f * 75f) >
+                    PlumeClimate.SmokeTransmission(fog, 75f * 75f));
+        Assert.Equal(1f, PlumeClimate.SmokeTransmission(float.NaN, 20f));
+        Assert.Equal(1f, PlumeClimate.SmokeTransmission(fog, float.NaN));
+    }
+
+    [Fact]
     public void FogFromDensityLeavesClearAirUnchangedAndSaturatesDenseFog()
     {
         // Clear, bright-cloudy, above-fog, and non-foggy overcast presets sit at 0.15-0.30.

@@ -156,6 +156,12 @@ namespace RealisticStackEffects
         /// <summary>How hard the plume's eddies stir it, ×.</summary>
         public float Eddies = 1f;
 
+        /// <summary>Variation in downwind drift between wisps, ×.</summary>
+        public float LocalGusts = 1f;
+
+        /// <summary>How strongly light steam bunches and stretches at idle.</summary>
+        public float IdleWisps = 1f;
+
  public float RollRate = 3.1f;
         public float RollSlows = 1.1f;
 
@@ -398,6 +404,9 @@ namespace RealisticStackEffects
         public float VentRise = 1f;
         public float VentRoll = 2f;
         public float VentEdge = 0.5f;
+
+        /// <summary>How closely to space steam from a slow leak near the camera, 0 to 1.</summary>
+        public float WeepDetail = 1f;
 
         /// <summary>Steam around the engine: a dry jet's clear core, × its kind's.</summary>
         public float VentClear = 1f;

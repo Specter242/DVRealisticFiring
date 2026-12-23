@@ -54,6 +54,19 @@ namespace RealisticFiring.AdapterCheck
                 ID = "steamEngine", numCylinders = 2, cylinderBore = 0.61f, pistonStroke = 0.711f,
                 minCutoff = 0.05f, maxCutoff = 0.9f, steamChestVolume = 1000f, throttleMaxFlow = 6f,
             }.InstantiateImplementation();
+            var convertible = (RearrangedS282.CompoundMainEngine)System.Runtime.Serialization.FormatterServices
+                .GetUninitializedObject(typeof(RearrangedS282.CompoundMainEngine));
+            var drive = ChuffSynth.TurbineField(convertible);
+            var piston = drive != null && drive.GetValue(convertible) == null;
+            convertible.Turbine = new object();
+            var turbine = drive?.GetValue(convertible) != null;
+            convertible.Turbine = null;
+            check(piston && turbine && drive.GetValue(convertible) == null && ChuffSynth.TurbineField(engine) == null,
+                "S282 piston voice follows a live S2 conversion and reversal without muting stock cranks");
+            var triple = ChuffSynth.Spec("LocoS282A", 3, 0.5f, 0.711f);
+            check(triple.Cylinders == 3 && triple.Bore == 0.5f && triple.Stroke == 0.711f,
+                "a converted S282 voice gets six beats per turn at its maker’s bore and stroke");
+
             var cocks = new Port("cocks", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"), 0f);
             var rpm = new Port("traction", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.RPM, "WHEEL_RPM_EXT_IN"), 120f);
             var reverser = new Port("reverser", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"), 0.5f);
@@ -339,5 +352,15 @@ namespace RealisticFiring.AdapterCheck
             [HarmonyPriority(Priority.First)]
             private static bool Prefix() => !Net.IsGuest;
         }
+    }
+}
+
+// The optional maker assembly is absent from the checker. Mirror only its engine name and live drive field.
+namespace RearrangedS282
+{
+    internal sealed class CompoundMainEngine : ReciprocatingSteamEngine
+    {
+        private CompoundMainEngine() : base(null) { }
+        internal object Turbine;
     }
 }

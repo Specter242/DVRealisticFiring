@@ -17,11 +17,12 @@ namespace RealisticFiring
     internal static class ImperialLink
     {
         internal const string AssemblyName = "MurphyImperial";
-        private static Func<bool> pressure, lengths;
-        private static bool autoPressure, autoLengths;
+        private static Func<bool> pressure, lengths, speed;
+        private static bool autoPressure, autoLengths, autoSpeed;
         private static UnitMode Mode => Main.Settings?.Units ?? UnitMode.Auto;
         internal static DisplayUnits Readout => new DisplayUnits(Mode, Auto(autoPressure));
         internal static DisplayUnits Lengths => new DisplayUnits(Mode, Auto(autoLengths));
+        internal static DisplayUnits Speed => new DisplayUnits(Mode, Auto(autoSpeed));
 
         /// <summary>Mapify's loaded map, null on the game's own map; replaced by the adapter check.</summary>
         internal static Func<string> MapName = Shed.CustomMapSheds.LoadedMapName;
@@ -62,9 +63,11 @@ namespace RealisticFiring
                     api.GetProperty(name, BindingFlags.Static | BindingFlags.Public).GetGetMethod());
                 var readPressure = Flag("IsPressuresTempsWeightsActive");
                 var readLengths = Flag("IsLengthsActive");
+                var readSpeed = Flag("IsSpeedActive");
                 api.GetEvent("StateChanged").AddEventHandler(null, (Action)Refresh);
                 pressure = readPressure;
                 lengths = readLengths;
+                speed = readSpeed;
                 Refresh();
                 return true;
             }
@@ -81,10 +84,11 @@ namespace RealisticFiring
             {
                 autoPressure = pressure();
                 autoLengths = lengths();
+                autoSpeed = speed();
             }
             catch (Exception ex)
             {
-                autoPressure = autoLengths = false;
+                autoPressure = autoLengths = autoSpeed = false;
                 Main.Mod?.Logger.Warning("Cannot read the imperial units mod, Auto uses metric. " + ex.Message);
             }
         }

@@ -131,6 +131,22 @@ namespace RealisticStackEffects.Core
             return (density - ClearFogDensity) / (FullFogDensity - ClearFogDensity);
         }
 
+        /// <summary>
+        /// Remaining contrast of transparent stack particles in valley fog.
+        /// The game's screen-space pass sees the opaque background depth, so
+        /// a plume against the sky can stay black after its engine vanishes.
+        /// Fit an exponential-squared falloff to the foggy S282 capture at
+        /// 20, 75 and 140 m (job 8050). A 75% local fog reading gives an
+        /// e-fold distance of 60 m. Keep clear weather and missing views intact.
+        /// </summary>
+        public static float SmokeTransmission(float fog, float distanceSquared)
+        {
+            if (!(fog > 0f) || !(distanceSquared > 0f) || float.IsInfinity(fog))
+                return 1f;
+            var extinction = Math.Min(1f, fog) / 45f;
+            return (float)Math.Exp(-distanceSquared * extinction * extinction);
+        }
+
         private static float Clamp01Finite(float value) =>
             float.IsNaN(value) || float.IsInfinity(value) || value <= 0f ? 0f : value >= 1f ? 1f : value;
 

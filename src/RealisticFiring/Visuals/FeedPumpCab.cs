@@ -64,23 +64,23 @@ namespace RealisticFiring.Visuals
 #endif
             : DefaultSpot;
 
-        /// <summary>Where an oil burner's wall gauge goes from its handwheel for <paramref name="livery"/>: the bench's seat, the table's, or the default.</summary>
+        /// <summary>Where an oil burner's wall gauge goes from its handwheel for <paramref name="livery"/>: the bench's seat, the profile's, or the default.</summary>
         internal static Vector3 LeverGaugeSeatFor(string livery) =>
 #if PUBLIC_RELEASE
-            LeverGaugeSeats.TryGetValue(livery, out var seated) ? seated
+            LocomotiveProfiles.For(livery)?.Cab.FeedPumpLeverGaugeSeat is Vector3 seated ? seated
             : MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out var maker) ? maker
 #else
             DevLeverGaugeSeats.TryGetValue(livery, out var dev) ? dev
-            : LeverGaugeSeats.TryGetValue(livery, out var seated) ? seated
+            : LocomotiveProfiles.For(livery)?.Cab.FeedPumpLeverGaugeSeat is Vector3 seated ? seated
             : MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out var maker) ? maker
 #endif
             : LeverGaugeDefault;
 
-        // Whether a livery's wall gauge is seated (by the bench or the table).
+        // Whether a livery's wall gauge is seated (by the bench, profile, or maker fit).
 #if PUBLIC_RELEASE
-        private static bool LeverGaugeSeated(string livery) => LeverGaugeSeats.ContainsKey(livery) || MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out _);
+        private static bool LeverGaugeSeated(string livery) => LocomotiveProfiles.For(livery)?.Cab.FeedPumpLeverGaugeSeat.HasValue == true || MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out _);
 #else
-        private static bool LeverGaugeSeated(string livery) => DevLeverGaugeSeats.ContainsKey(livery) || LeverGaugeSeats.ContainsKey(livery) || MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out _);
+        private static bool LeverGaugeSeated(string livery) => DevLeverGaugeSeats.ContainsKey(livery) || LocomotiveProfiles.For(livery)?.Cab.FeedPumpLeverGaugeSeat.HasValue == true || MakerFitRegistry.TryGetFeedPumpWallGauge(livery, out _);
 #endif
 
         // A hand-fired engine with a feed pump has no stoker manifold to carry
@@ -256,20 +256,25 @@ namespace RealisticFiring.Visuals
 #else
             const bool devPumpOverride = false;
 #endif
-            var fittingKey = onSeatBox ? (toFloor ? "feedPumpTwoPersonFloor" : "feedPumpTwoPerson") : "feedPumpOnePerson";
+            var fittings = LocomotiveProfiles.For(id)?.Cab.Fittings;
+            var pumpModel = onSeatBox ? (toFloor ? fittings?.FeedPumpTwoPersonFloor : fittings?.FeedPumpTwoPerson) : fittings?.FeedPump;
+            string fittingKey = null;
+            var useDonorMaterial = false;
             S282CabFittingsModel.Fitting fitting = null;
-            if (!devPumpOverride && id == S282CabFittingsModel.Livery)
-                S282CabFittingsModel.TryGet(fittingKey, out fitting);
-            else if (!devPumpOverride && id == SantaFeBr95Fittings.Br95)
+            if (pumpModel is ModeledFitting pm && (!pm.HonorDevOverride || !devPumpOverride))
             {
-                fittingKey = "knorr95";
-                fitting = SantaFeBr95Fittings.Get(fittingKey);
+                fittingKey = pm.Key;
+                useDonorMaterial = pm.UseDonorMaterial;
+                if (pm.Source == FittingModelSource.S282)
+                    S282CabFittingsModel.TryGet(fittingKey, out fitting);
+                else if (pm.Source == FittingModelSource.SantaFeBr95)
+                    fitting = SantaFeBr95Fittings.Get(fittingKey);
             }
             if (fitting?.Wheel != null && fitting.Gauge != null
                 && flow.TryGetPort(FeedwaterFit.Valve.PortId, out var pumpPort))
             {
                 frame.SetPositionAndRotation(cab.TransformPoint(fitting.Origin), cab.rotation * fitting.Turn);
-                fitting.AttachMeshes(root, frame, id == SantaFeBr95Fittings.Br95 ? source.interiorPrefab.transform : interior, fittingKey);
+                fitting.AttachMeshes(root, frame, useDonorMaterial ? source.interiorPrefab.transform : interior, fittingKey);
 
                 var wheelSeat = new GameObject("wheel seat").transform;
                 wheelSeat.SetParent(frame, false);
@@ -461,10 +466,6 @@ namespace RealisticFiring.Visuals
         internal const string LeverGaugeRoot = "[RealisticFiring feed pump gauge]";
         private static readonly Vector3 LeverGaugeDefault = new Vector3(0f, 0.25f, 0.06f);
         private const float WallSearch = 1.5f;
-        private static readonly Dictionary<string, Vector3> LeverGaugeSeats = new Dictionary<string, Vector3>
-        {
-            [SantaFeBr95Fittings.SantaFe] = new Vector3(0f, .16994f, .071f),
-        };
 
         /// <summary>
         /// Builds the pump's valve (unless the fireman's injector lever works
@@ -608,17 +609,18 @@ namespace RealisticFiring.Visuals
                 return null;
             // A collider on the 2901 sits outside the planking. Seat the whole bracket on
             // the measured inner face and keep the original free placement for bench moves.
-            if (car.carLivery.id == SantaFeBr95Fittings.SantaFe
+            var wallModel = LocomotiveProfiles.For(car)?.Cab.Fittings?.FeedPumpLeverGauge;
+            if (wallModel is ModeledFitting wm && wm.Source == FittingModelSource.SantaFeBr95
 #if !PUBLIC_RELEASE
-                && !DevLeverGaugeSeats.ContainsKey(car.carLivery.id)
+                && (!wm.HonorDevOverride || !DevLeverGaugeSeats.ContainsKey(car.carLivery.id))
 #endif
-                && SantaFeBr95Fittings.Get("worthington2901") is S282CabFittingsModel.Fitting stand && stand.Gauge != null)
+                && SantaFeBr95Fittings.Get(wm.Key) is S282CabFittingsModel.Fitting stand && stand.Gauge != null)
             {
                 var assembly = new GameObject(LeverGaugeRoot);
                 assembly.SetActive(false);
                 assembly.transform.SetParent(interior, false);
                 var donor = livery.interiorPrefab.transform;
-                var bracket = SantaFeBr95Fittings.Mount(car, assembly.transform, "worthington2901", stand, donor);
+                var bracket = SantaFeBr95Fittings.Mount(car, assembly.transform, wm.Key, stand, donor);
                 var cold = StokerGauges.BuildOne(bracket, donor, S282ManifoldModel.V(stand.Gauge.At),
                     PressureDial.FeedPump, GaugeReader(rig, true));
                 FeedPumpSounds.Attach(car, rig, fit.Type, bracket);

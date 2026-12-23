@@ -111,7 +111,7 @@ namespace RealisticFiring.Visuals
             var mixer = car.interior != null
                 ? car.interior.GetComponentsInChildren<AudioSource>(true).Select(a => a.outputAudioMixerGroup).FirstOrDefault(g => g != null)
                 : null;
-            var clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == HissClip);
+            var clip = GameClips.Named(HissClip);
             hisses = cocks.Select(cock => cock != null && clip != null ? Sound(cock, clip, mixer) : null).ToArray();
         }
 

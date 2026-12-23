@@ -143,6 +143,12 @@ namespace RealisticFiring.AdapterCheck
                   && !InjectorValves.Lifting("LocoS060") && !InjectorValves.Lifting("S464-730"),
                 "InjectorRig and InjectorValves read two-valve graphs, lever roles, and lifting flags from LocomotiveProfiles");
 
+            var tank = LocomotiveProfiles.For("LocoS060");
+            check(tank.Injector.HasSteamValves && !tank.Injector.OwnLeverIsSteam
+                  && tank.Cab.InjectorSteamMount is { } mount && tank.Cab.InjectorSteamSeat == null
+                  && mount.Pivot.z < -1.8984f && mount.Plate.z < 0f && mount.Plate.y < -.03f,
+                "S060 mounts its steam lever outside the shared backhead with the plate below the hub");
+
             check(TryCockRig.Fits("LocoS282A") && TryCockRig.Fits("LocoS060") && !TryCockRig.Fits("Jk3A")
                   && FiringFrame.Reversed("S440NCF-400A") && !FiringFrame.Reversed("LocoS282A"),
                 "TryCockRig and FiringFrame read from LocomotiveProfiles");
@@ -160,17 +166,42 @@ namespace RealisticFiring.AdapterCheck
                 "FireholeOpening, AshpanLever, and ShedConnections read seats and exclusions from LocomotiveProfiles");
 
             var jk = LocomotiveProfiles.For("Jk3A");
+            var water = CabWaterRegulators.InPlaceFor("Jk3A");
+            // Both ends of the short JK3 1.0.1 lever must stay inside the grip as it turns.
+            bool CoversLever(Vector3 pivot, float side)
+            {
+                bool Inside(Vector3 offset) => Math.Abs(offset.x) <= water.Reach
+                    && offset.y * offset.y + offset.z * offset.z <= water.Reach * water.Reach;
+                return Math.Abs(pivot.y - 2.13711f) < .0001f && Math.Abs(pivot.z + 2.601065f) < .0001f
+                    && Inside(pivot - new Vector3(.600f * side, 2.137f, -2.601f))
+                    && Inside(pivot - new Vector3(.529f * side, 2.168f, -2.635f));
+            }
             check(CompactCabFittings.Fits("Jk3A") && jk.Cab.AshpanNoHanger
                   && jk.Cab.AshpanPull == new Vector3(-.86f, 1.01f, -.87f)
-                  && jk.Injector.FixedLifting && jk.Injector.Lifting && jk.Injector.HasSteamValves
+                  && jk.Injector.Lifting && jk.Injector.HasSteamValves && InjectorValves.OwnLeverIsSteam("Jk3A")
+                  && InjectorValves.For(0, "Jk3A").Id == "rfInjectorWater" && InjectorValves.For(1, "Jk3A").Id == "rfInjectorWater2"
+                  && water != null && water.RotaryPath == "Left/Blower/C_Blower"
+                  && CoversLever(water.Left, -1f) && CoversLever(water.Right, 1f) && water.Axis == Vector3.left && water.Turn == 118f
                   && jk.Cab.InjectorSteamSeat == null
                   && DropGrateCab.SeatFor("Jk3A") == new Vector3(-.192f, 0f, -.369f)
-                  && !InjectorValves.OwnLeverIsSteam("Jk3A") && !DriftingFittings.CanHaveValve("Jk3A"),
-                "JK3 uses its native backhead levers as fixed lifting steam valves (keeping legacy save IDs) and keeps the bare ashpan pull");
+                  && !DriftingFittings.CanHaveValve("Jk3A"),
+                "JK3 keeps the native steam handles, separate injector water levers and bare ashpan pull");
+            // Give each triangle its ordinal as all three indices. The two handles
+            // and the fixed fittings must partition every corner exactly once.
+            var indices = new ushort[Jk3WaterLevers.TriangleCount * 3];
+            for (var i = 0; i < indices.Length; i++)
+                indices[i] = (ushort)(i / 3);
+            var bytes = new byte[indices.Length * sizeof(ushort)];
+            Buffer.BlockCopy(indices, 0, bytes, 0, bytes.Length);
+            var pieces = Jk3WaterLevers.Split(bytes);
+            check(pieces.Left.Count == 364 * 3 && pieces.Right.Count == 364 * 3
+                  && pieces.Left.First() == 30167 && pieces.Right.First() == 29831
+                  && pieces.Fixed.Concat(pieces.Left).Concat(pieces.Right).OrderBy(i => i).SequenceEqual(indices.Select(i => (int)i)),
+                "JK3 separates both original water levers without omitting or doubling any cab triangles");
             foreach (var id in new[] { "em_lms_8f_loc_black", "em_lms_8f_loc_grey" })
             {
                 var cab = LocomotiveProfiles.For(id).Cab;
-                check(CompactCabFittings.EightF(id) && cab.AshpanNoHanger
+                check(cab.CompactCab?.WaterBase == true && cab.AshpanNoHanger
                       && cab.AshpanPull == new Vector3(-1f, 1.42f, -2.39f)
                       && DropGrateCab.SeatFor(id) == new Vector3(-.341f, 0f, -.274f)
                       && cab.WaterRegulatorMesh == ("CAB.113", 354f, 150f)
@@ -208,6 +239,79 @@ namespace RealisticFiring.AdapterCheck
                   && LocomotiveProfiles.For("A.T.&S.F. 2901-A").Cab.OilBurnerLooseWheels != null
                   && LocomotiveProfiles.For("A.T.&S.F. 2901-A").Cab.OilBurnerLooseWheels.Count == 2,
                 "Jets, DriftingValve, Booster, BrickArch, FireboxLightGain, and OilBurner cab metadata live in LocomotiveProfiles");
+
+            // Profile completeness invariants across every registered locomotive.
+            var coalProfiles = LocomotiveProfiles.All.Where(p => p.CoalFirebox).ToList();
+            check(coalProfiles.All(p => p.Firebox != null && p.Blower.HasValue && p.SafetyValve.HasValue
+                                        && p.Injector != null && p.Injector.PeriodDelivery > 0f
+                                        && p.Firehole.HasValue && p.Cab.AshpanPull.HasValue),
+                "every coal-fired LocomotiveProfile defines firebox, blower, safety valve, injector delivery, firehole, and ashpan pull");
+
+            var oilProfiles = LocomotiveProfiles.All.Where(p => p.OilFirebox).ToList();
+            var chuffHost = new FiringChuffHost();
+            check(oilProfiles.Count > 0 && oilProfiles.All(p => !p.CoalFirebox && p.Blower.HasValue && p.SafetyValve.HasValue
+                                                                && p.Injector != null && p.Injector.PeriodDelivery > 0f
+                                                                && p.Liveries.All(chuffHost.Voices)),
+                "every oil-fired LocomotiveProfile defines blower, safety valve, injector delivery, and chuff voicing");
+
+            check(LocomotiveProfiles.All.Where(p => p.Liveries.Any(UpgradeKeys.IsEligibleLivery))
+                      .All(p => !string.IsNullOrEmpty(p.ShortName) && p.Cab.Speedometer != null && p.Cab.JetTubes != null
+                                && p.Cab.DropGrateSocket.HasValue),
+                "every upgrade-eligible LocomotiveProfile defines ShortName, Speedometer cuts, JetTubes layout, and DropGrateSocket");
+
+            check(LocomotiveProfiles.All.Where(p => p.RetrofitStoker)
+                      .All(p => p.Cab.StokerManifold.HasValue && !string.IsNullOrEmpty(p.Cab.StokerAnchorPort)),
+                "every stoker-retrofit LocomotiveProfile defines StokerManifold and StokerAnchorPort");
+
+            check(LocomotiveProfiles.All.Where(p => p.Cab.CompactCab.HasValue)
+                      .All(p => p.Cab.CompactCab.Value.Deck > 0f && p.Cab.CompactCab.Value.SideFrame < 0f),
+                "every CompactCabSpec has a positive deck height and negative left side-frame coordinate");
+
+            check(LocomotiveProfiles.All.Where(p => p.Cab.PressureGaugeFix.HasValue)
+                      .All(p => p.Cab.PressureGaugeFix.Value.MaxAbsBar > 1f
+                                && (p.Cab.PressureGaugeFix.Value.Boiler || p.Cab.PressureGaugeFix.Value.Chest)),
+                "every PressureGaugeFixSpec targets at least one gauge with a valid absolute max bar");
+
+            check(LocomotiveProfiles.All.Where(p => p.Cab.StokerModel.HasValue)
+                      .All(p => p.Cab.StokerModel.Value.UsesQjBank || !string.IsNullOrEmpty(p.Cab.StokerModel.Value.File)),
+                "every StokerManifoldModelSpec specifies either a manifold JSON file or UsesQjBank");
+
+            bool FittingValid(ModeledFitting? mf) =>
+                !mf.HasValue || (mf.Value.Source != FittingModelSource.None && !string.IsNullOrEmpty(mf.Value.Key));
+            check(LocomotiveProfiles.All.Where(p => p.Cab.Fittings != null)
+                      .All(p => FittingValid(p.Cab.Fittings.Jets) && FittingValid(p.Cab.Fittings.Drifting)
+                                && FittingValid(p.Cab.Fittings.Booster) && FittingValid(p.Cab.Fittings.FeedPump)
+                                && FittingValid(p.Cab.Fittings.FeedPumpTwoPerson) && FittingValid(p.Cab.Fittings.FeedPumpTwoPersonFloor)
+                                && FittingValid(p.Cab.Fittings.FeedPumpLeverGauge) && FittingValid(p.Cab.Fittings.DropGrate)
+                                && FittingValid(p.Cab.Fittings.Ashpan) && FittingValid(p.Cab.Fittings.InjectorSteam)
+                                && FittingValid(p.Cab.Fittings.InjectorWheel) && FittingValid(p.Cab.Fittings.OilHeader)
+                                && FittingValid(p.Cab.Fittings.FloorLeverPedestal)),
+                "every configured ModeledFitting names both a model source and a non-empty key");
+
+            check(LocomotiveProfiles.All.Where(p => p.Cab.Speedometer != null)
+                      .All(p =>
+                      {
+                          var s = p.Cab.Speedometer;
+                          return !string.IsNullOrEmpty(s.CabPath) && !string.IsNullOrEmpty(s.DialPath)
+                                 && !string.IsNullOrEmpty(s.GlassName) && !string.IsNullOrEmpty(s.NeedleName)
+                                 && !string.IsNullOrEmpty(s.LabelPath)
+                                 && s.Cab.VertexCount > 0 && s.Cab.ExpectedRemoved > 0 && s.Cab.Ranges?.Length > 0
+                                 && s.Dial.VertexCount > 0 && s.Dial.ExpectedRemoved > 0 && s.Dial.Ranges?.Length > 0
+                                 && s.Glass.VertexCount > 0 && s.Glass.ExpectedRemoved > 0 && s.Glass.Ranges?.Length > 0;
+                      }),
+                "every SpeedometerCabSpec defines non-empty paths and vertex cut ranges for cab, dial, and glass");
+
+            check(LocomotiveProfiles.All.Where(p => p.Cab.JetTubes != null)
+                      .All(p =>
+                      {
+                          var j = p.Cab.JetTubes;
+                          return !string.IsNullOrEmpty(j.Mesh) && j.Radius > 0f && j.Jets?.Length > 0
+                                 && j.Sheets != null && j.Sheets.YDoor?.Length > 0
+                                 && j.Sheets.YDoor.Length == j.Sheets.YFront?.Length
+                                 && j.Sheets.YDoor.Length == j.Sheets.X?.Length
+                                 && j.Sheets.At(1f, 2f, j.Sheets.ZDoor) > 0f;
+                      }),
+                "every JetTubeLayout defines its mesh, positive bore radius, jet coordinates, and matching side-sheet arrays");
         }
     }
 }

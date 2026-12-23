@@ -154,7 +154,7 @@ namespace RealisticFiring.AdapterCheck
             }
         }
 
-        private static ResourceContainer Container(float amount) => new ResourceContainer("coal", ResourceContainerType.COAL, amount, 1000f,
+        internal static ResourceContainer Container(float amount) => new ResourceContainer("coal", ResourceContainerType.COAL, amount, 1000f,
             new PortDefinition(PortType.EXTERNAL_IN, PortValueType.COAL, "REFILL_EXT_IN"),
             new PortDefinition(PortType.EXTERNAL_IN, PortValueType.COAL, "CONSUME_EXT_IN"),
             new PortDefinition(PortType.READONLY_OUT, PortValueType.COAL, "AMOUNT"),

@@ -154,6 +154,9 @@ namespace RealisticFiring.Sim
         /// <summary>The end of a spawn, failed or not: the GUID of the spawn around it stands again. Null (the spawn's start was never reached) changes nothing.</summary>
         internal static void Spawned(SpawnScope scope) => scope?.End();
 
+        /// <summary>The patches that tell a car's GUID while it is built: without one, a guest can build for coal what its host built for oil.</summary>
+        internal static readonly Type[] SpawnPatches = { typeof(SpawningLoaded), typeof(SpawningNearest), typeof(SpawningUnique) };
+
         // The car's GUID while a save's car is built.
         [HarmonyPatch(typeof(CarSpawner), nameof(CarSpawner.SpawnLoadedCar))]
         private static class SpawningLoaded

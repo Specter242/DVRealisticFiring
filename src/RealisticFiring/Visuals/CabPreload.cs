@@ -73,8 +73,10 @@ namespace RealisticFiring.Visuals
             var wanted = cap <= 0 || player == null
                 ? new List<TrainCar>()
                 : Engines()
-                    .Where(c => Fitted(c) && c.physicsLod != null && c.physicsLod.CurrentLod == 0 && !c.physicsLod.PlayerInCar)
-                    .OrderBy(c => (c.transform.position - player.position).sqrMagnitude)
+                    .Where(c => Fitted(c) && c.physicsLod != null && !c.physicsLod.PlayerInCar
+                        && (c.physicsLod.CurrentLod == 0 || (c.physicsLod.CurrentLod == 1 && kept.Contains(c))))
+                    .OrderBy(c => c.physicsLod.CurrentLod)
+                    .ThenBy(c => (c.transform.position - player.position).sqrMagnitude)
                     .Take(cap)
                     .ToList();
 
@@ -139,13 +141,13 @@ namespace RealisticFiring.Visuals
 
         /// <summary>
         /// Whether the game's own unloading should leave this cab: only as the
-        /// player steps off, or comes within the closest detail step, and not
+        /// player steps off or moves between the two nearest steps, and not
         /// with the setting at 0. Over the cap, the next check lets go of the
         /// farthest, so the engine just left is not unloaded and built again.
         /// </summary>
         private static bool Keeps(TrainCar car)
         {
-            if (applying != 0 || Cap <= 0 || !Fitted(car) || car.physicsLod == null)
+            if ((applying != 0 && applying != 1) || Cap <= 0 || !Fitted(car) || car.physicsLod == null)
                 return false;
             kept.Add(car);
             return true;
@@ -160,9 +162,12 @@ namespace RealisticFiring.Visuals
                 applying = lod;
             }
 
-            private static void Postfix(TrainPhysicsLod __instance, int lod, int? __state)
+            // A finalizer, so a detail step that throws (another mod's handler) is not taken as still under way:
+            // every nearby cab would then stay loaded for the session.
+            private static void Finalizer(int? __state) => applying = __state;
+
+            private static void Postfix(TrainPhysicsLod __instance, int lod)
             {
-                applying = __state;
                 if (lod == -1 || (__instance != null && __instance.PlayerInCar))
                 {
                     var car = __instance != null ? __instance.GetComponent<TrainCar>() : null;

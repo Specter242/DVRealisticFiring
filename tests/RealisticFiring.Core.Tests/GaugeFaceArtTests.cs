@@ -34,6 +34,11 @@ namespace RealisticFiring.Core.Tests
         }
 
         [Fact]
+        public void RenderPixels_SharedOverTheCores_IsTheSameToTheByte() =>
+            Assert.Equal(GaugeFaceArt.RenderPixels(256, 25f, 5f, -2.36f, -4.71f, seed: 42),
+                GaugeFaceArt.RenderPixels(256, 25f, 5f, -2.36f, -4.71f, seed: 42, everyCore: true));
+
+        [Fact]
         public void RenderPixels_DrawsMajorAndMinorHatchMarksAtExpectedAngles()
         {
             const int size = 256;

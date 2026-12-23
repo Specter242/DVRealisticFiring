@@ -41,6 +41,8 @@ namespace RealisticFiring
             // Which shed stands give hot water and the plant's steam (1.31): every player's stands must be the same.
             yield return Part("hot water at every stand", $"{session.HotWaterStands}");
             yield return Part("maker fits", MakerFitRegistry.SessionFingerprint());
+            // A part this game runs stock for a failed patch: the others would run the mod's (#450).
+            yield return Part("parts left stock", LeftStock);
             // Gameplay settings the loco's own game reads as it runs the sim: under DvMp that is the
             // game of whoever drives it, so every player's must be the host's (Astra's package
             // review, 2026-12-06: these changed with the driver).
@@ -52,7 +54,7 @@ namespace RealisticFiring
             yield return Part("water pace", settings.BoilerWaterPace.ToString("F2", CultureInfo.InvariantCulture));
             yield return Part("boiler thermal shock", $"{settings.BoilerThermalShock}");
             yield return Part("superheater care", $"{settings.SuperheaterCare}");
-            yield return Part("realistic cylinders", $"{settings.RealisticCylinders}");
+            yield return Part("realistic cylinders", $"{settings.RealisticCylinders && Patches.CorePatches.Cylinders}");
             yield return Part("cylinder wear", $"{settings.CylinderWear}");
             yield return Part("caboose stove", $"{settings.CabooseStove}");
             // Whether the prototype's automatic fire doors are fitted at all, as the Multiplayer add-on shares it (1.30).
@@ -66,6 +68,9 @@ namespace RealisticFiring
         /// <summary>All of them in one line.</summary>
         internal static string Text() =>
             string.Join(";", Parts().Select(p => p.Value == null ? p.Key : $"{p.Key} {p.Value}"));
+
+        /// <summary>The parts of the simulation this game runs stock because a patch of theirs failed, and the patches that did, or "none".</summary>
+        internal static string LeftStock => Patches.CorePatches.Compared;
 
         private static KeyValuePair<string, string> Part(string name, string value) => new KeyValuePair<string, string>(name, value);
     }

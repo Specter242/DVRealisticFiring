@@ -27,6 +27,20 @@ namespace RealisticFiring.Visuals
         // stock one under it.
         private static readonly Dictionary<Mesh, Mesh> sources = new Dictionary<Mesh, Mesh>();
 
+        // The copies made, for every cab whose gauge is moved the same way, and kept for the session: one took 30 to
+        // 45 ms of a frame, twice for each cab as it loaded (tracker #436). No cab destroys them.
+        private sealed class Warped
+        {
+            public Mesh Source;
+            public Mesh Copy;
+            public Matrix4x4 ToCar;
+            public Vector3 Pivot;
+            public Vector3 To;
+            public Quaternion Turn;
+        }
+
+        private static readonly List<Warped> made = new List<Warped>();
+
         private TrainCar car;
         private Transform interior;
         private MeshFilter filter;
@@ -80,31 +94,60 @@ namespace RealisticFiring.Visuals
         {
             if (filter != null && warped != null && SpeedometerCab.Original(filter.sharedMesh) == warped)
                 filter.sharedMesh = source;
-            Forget();
+            warped = null;
         }
 
         private void OnDestroy() => PutBack();
 
-        private void Forget()
+        // The mesh's frame in the cab's, by the places between them: the same in every cab, where the way through the
+        // world's differs by its rounding.
+        private Matrix4x4 InCab()
         {
-            if (warped == null)
-                return;
-            sources.Remove(warped);
-            Object.Destroy(warped);
-            warped = null;
+            var at = Matrix4x4.identity;
+            for (var t = filter.transform; t != interior; t = t.parent)
+                at = Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale) * at;
+            return at;
+        }
+
+        private static bool Same(Matrix4x4 a, Matrix4x4 b)
+        {
+            for (var i = 0; i < 16; i++)
+                if (Mathf.Abs(a[i] - b[i]) > 1e-5f)
+                    return false;
+            return true;
+        }
+
+        private void Wear(Mesh from, Mesh copy)
+        {
+            source = from;
+            warped = copy;
+            filter.sharedMesh = copy;
         }
 
         // A null on success, or why the plumbing was left.
         private string Warp()
         {
             var current = SpeedometerCab.Original(filter.sharedMesh);
+            // The mesh's vertices in the cab's frame, not the car's: at rest they are the same, but the car's is a frame
+            // apart while it moves (CabFrame), and a moving engine's pipe fell outside its box (job 4553).
+            var toCar = InCab();
+            foreach (var gone in made.Where(m => m.Source == null || m.Copy == null).ToList())
+            {
+                sources.Remove(gone.Copy);
+                made.Remove(gone);
+            }
+            // Within 2 mm: the gauge's place is measured through the world, and rounds otherwise in each cab.
+            bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 4e-6f;
+            var before = made.FirstOrDefault(m => m.Source == current && Near(m.Pivot, pivot) && Near(m.To, to) && m.Turn == turn && Same(m.ToCar, toCar));
+            if (before != null)
+            {
+                Wear(current, before.Copy);
+                return null;
+            }
             var readable = current.isReadable ? current : Readable(current);
             if (readable == null)
                 return "gauge plumbing left: the cab mesh can't be read";
 
-            // The mesh's vertices in the cab's frame: the car's at rest, but a frame apart from it while the car moves
-            // (CabFrame); measured in the car's, a moving engine's pipe fell outside its box (job 4553).
-            var toCar = interior.worldToLocalMatrix * filter.transform.localToWorldMatrix;
             var fromCar = toCar.inverse;
             var vertices = readable.vertices;
             var normals = readable.normals;
@@ -208,11 +251,9 @@ namespace RealisticFiring.Visuals
             if (turnedNormals != null)
                 copy.normals = turnedNormals;
             copy.RecalculateBounds();
-            Forget();
-            source = current;
-            warped = copy;
+            made.Add(new Warped { Source = current, Copy = copy, ToCar = toCar, Pivot = pivot, To = to, Turn = turn });
             sources[copy] = current;
-            filter.sharedMesh = copy;
+            Wear(current, copy);
             return null;
         }
 

@@ -65,7 +65,7 @@ namespace RealisticFiring.AdapterCheck
         private static int Main(string[] args)
         {
             // The service stations are found in the loaded world; away from the game, none (a check stands in its own).
-            Shed.ShedStands.ServiceTracks = () => new HashSet<string>();
+            Shed.ShedStands.IsServiceTrack = _ => false;
             if (args.Length == 1 && args[0] == "--qj-backend")
             {
                 QjBackendChecks.Run(Check);
@@ -264,6 +264,7 @@ namespace RealisticFiring.AdapterCheck
             S282PaintChecks.Run(Check);
             EngineWrapperChecks.Run(Check);
             ChuffSynthEngineChecks.Run(Check);
+            CheckRearrangedBoost();
             QjBackendChecks.Run(Check);
             PlumeTimingChecks.Run(Check);
             InjectorAudioChecks.Run(Check);
@@ -325,11 +326,20 @@ namespace RealisticFiring.AdapterCheck
             MakerFitChecks.Run(Check);
             CabooseStoveChecks.Run(Check);
             ChecklistChecks.Run(Check);
+            FiringReportChecks.Run(Check);
+            FuelParChecks.Run(Check);
             BoilerAndSuperheaterCareChecks.Run(Check);
             GuestReadoutChecks.Run(gameParams, Check);
             GuestOilChecks.Run(gameParams, Check);
+            StandingEngineChecks.Run(Check);
             GuestFiremanChecks.Run(gameParams, Check);
+            GuestFiremanChecks.RoadFollowed(gameParams, Check);
+#if DVMP
+            DvMpChecks.Run(Check);
+#endif
             CheckNewDefaults();
+            CheckKeypadLayout();
+            CheckKeypadDelivery();
             CheckOilIgnitionBinding();
             CheckFireboxQualitySettings();
             CheckInjectorModelPrototype();
@@ -342,6 +352,7 @@ namespace RealisticFiring.AdapterCheck
             Check(AccessTools.Field(typeof(DV.Interaction.AGrabHandler), Visuals.FiringValvePassThrough.PassThroughField)?.FieldType
                   == typeof(DV.Interaction.AGrabHandler.InteractionPassThroughDelegate),
                 "a control's pass-through is wrappable, so the oil burner's valves can be reached past the firing valve");
+            ImperialChecks.CheckHudReadings(Check);
             ImperialChecks.CheckDialTextureUpload(Check);
             ImperialChecks.CheckSteamPressureGaugeFix(Check);
             // Optional installed mods, by file name: Multiplayer's and Skin Manager's assemblies.
@@ -554,8 +565,8 @@ namespace RealisticFiring.AdapterCheck
             }
             var service = new[] { "SM-A-02-P", "CW-A-02-D", "OR-A-04-S", "OWN-A-02-D", "GF-A-01-D", "FF-A-04-D",
                 "HB-T1-01-S", "MF-T1-01-S", "CS-M-01-S", "OWC-T1-01-S", "IMW-T1-01-S", "SM-T1-01-S", "SW-T1-01-S" };
-            var serviceTracks = Shed.ShedStands.ServiceTracks;
-            Shed.ShedStands.ServiceTracks = () => new HashSet<string> { "IMW-A-03-L", "#Y-#S-129-#T" };
+            var isServiceTrack = Shed.ShedStands.IsServiceTrack;
+            Shed.ShedStands.IsServiceTrack = id => id == "IMW-A-03-L" || id == "#Y-#S-129-#T";
             try
             {
                 Check(service.All(id => Shed.ShedStands.IsAshDisposalTrack(Track(id))),
@@ -591,7 +602,7 @@ namespace RealisticFiring.AdapterCheck
                 Check(panOutside && panInside && !Shed.ShedStands.CanDisposeAsh(logic),
                     "the pan's rear track controls the exemption, including crossings into a shed and missing track data");
             }
-            finally { Shed.ShedStands.ServiceTracks = serviceTracks; }
+            finally { Shed.ShedStands.IsServiceTrack = isServiceTrack; }
         }
 
         private static void CheckOwnedEngineFees()
@@ -1071,6 +1082,7 @@ namespace RealisticFiring.AdapterCheck
                   && At(Shed.PlugPlace.OnStand, holder: 4).SamePlace(At(Shed.PlugPlace.OnStand)),
                 "a plug's place is its holder for a held one and its engine for one plugged in, its pose aside");
 
+            Shed.ShedNet.OriginShift = () => UnityEngine.Vector3.zero;
             Check(Shed.ShedNet.HostPlug("no such stand", At(Shed.PlugPlace.Held, 2), false, 2, UnityEngine.Vector3.zero, out _) == Shed.Relay.None
                   && Shed.ShedNet.HostValve("no such stand", 1f, 1, 2, UnityEngine.Vector3.zero, out _, out _) == Shed.Relay.None,
                 "the host passes on nothing for a stand it has not built");
@@ -1078,6 +1090,25 @@ namespace RealisticFiring.AdapterCheck
             Shed.ShedNet.ClientPlug("not built yet", At(Shed.PlugPlace.Loose, settled: true), false);
             Shed.ShedNet.Reset();
             Check(true, "a client keeps the host's word for a stand not built yet, and forgets it as a session ends");
+            var (session, sender, guest) = (Shed.ShedNet.SessionCheck, Shed.ShedNet.PlugSender, Net.ClientCheck);
+            try
+            {
+                var early = (System.Collections.IDictionary)AccessTools.Field(typeof(Shed.ShedNet), "EarlyValves").GetValue(null);
+                Shed.ShedNet.PlugSender = (_, __, ___) => { };
+                Shed.ShedNet.SessionCheck = () => true;
+                Net.ClientCheck = () => true;
+                Shed.ShedNet.Update();
+                Shed.ShedNet.ClientValve("not built yet", 0.5f, 3);
+                Shed.ShedNet.Update();
+                var during = early.Count;
+                Shed.ShedNet.SessionCheck = () => false;
+                Shed.ShedNet.Update();
+                Check(during == 1 && early.Count == 0, "a session that ends with no stand up here takes its words with it");
+            }
+            finally
+            {
+                (Shed.ShedNet.SessionCheck, Shed.ShedNet.PlugSender, Net.ClientCheck) = (session, sender, guest);
+            }
 
             // Our reach check goes before the game's PropHose.Update, which
             // the Multiplayer mod rewrites for the hoses it networks; its
@@ -1813,6 +1844,25 @@ namespace RealisticFiring.AdapterCheck
 
             RealisticFiring.Main.Settings.BoilerWaterQuality = FeedWaterQuality.Average;
 
+            // Hold the S282 vessel at working pressure. Exercise the heat port,
+            // steam tables and scale setting without draining the boiler.
+            var working = NewBoiler(12000f);
+            var workingRig = BoilerWaterRig.Create(working, null, BoilerWaterRig.Guard.None);
+            heat.Value = 4e6f;
+            workingRig.AfterWaterLevel(1f);
+            var firstScale = workingRig.Fouling.ScaleMass;
+            for (var second = 1; second < 6 * 3600; second++)
+                workingRig.AfterWaterLevel(1f);
+            var scale = workingRig.Fouling.ScaleMass;
+            RealisticFiring.Main.Settings.BoilerWaterImpurities = false;
+            workingRig.AfterWaterLevel(1f);
+            RealisticFiring.Main.Settings.BoilerWaterImpurities = true;
+            heat.Value = 0f;
+            Check(firstScale > 0.006f && firstScale < 0.008f && workingRig.Fouling.ScaleMass == scale
+                  && workingRig.FoulingLoss > 0.012f && workingRig.FoulingLoss < 0.015f,
+                $"six hours at 4 MW on average water costs {workingRig.FoulingLoss:P2} in scale ({scale:F1} kg), "
+                + $"starting at {firstScale:F4} kg/s and stopping with impurities off");
+
             // The feed brings solids at the setting's concentration; the blowdown takes them out.
             var fed = NewBoiler(12000f);
             var fedRig = BoilerWaterRig.Create(fed, null, BoilerWaterRig.Guard.None);
@@ -2216,6 +2266,76 @@ namespace RealisticFiring.AdapterCheck
             Check(Describe(ccl) == Describe(feed) && ccl.id == feed.id,
                 $"the oil feed keeps CCL's stoker's ID, ports, and references ({feed.GetAllPorts().Count} ports, {feed.GetAllPortReferences().Count} references)");
 
+            // Oil a time skip burned: gone at once from a container, so a save made before the next tick has it gone,
+            // and with the next draw through a port passed on, which is only read as it ticks.
+            OilFeed Drawing(Port amount, Port consumption)
+            {
+                var drawing = new OilFeed(StokerDefinitionPatch.Read(cclDef), null, 0.5f, steamWired: false);
+                drawing.SetGameParams(gameParams);
+                drawing.GetAllPortReferences().Single(r => r.id == "autostoker.COAL_AMOUNT").SetPortReference(amount);
+                drawing.GetAllPortReferences().Single(r => r.id == "autostoker.COAL_CONSUMPTION").SetPortReference(consumption);
+                return drawing;
+            }
+            var container = MultiplayerStokerChecks.Container(800f);
+            var direct = Drawing(container.amountReadOut, container.consumeExtIn);
+            direct.Owe(100f);
+            var atOnce = 800f - container.amountReadOut.Value;
+            direct.Draw(0f, 0f, 0f);
+            var passedOn = new Port("tenderCoal", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.FUEL, "CONSUME_EXT_IN"));
+            var forwarded = Drawing(new Port("tenderCoal", new PortDefinition(PortType.READONLY_OUT, PortValueType.FUEL, "AMOUNT"), 800f), passedOn);
+            forwarded.Owe(100f);
+            var before = passedOn.Value;
+            var kept = 0f;
+            for (var i = 1; i < OilFeed.TicksRead; i++)
+            {
+                forwarded.Draw(0f, 0f, 0f);
+                kept = Math.Max(kept, passedOn.Value);
+            }
+            var waiting = forwarded.Owed;
+            forwarded.Draw(0f, 0f, 0f);
+            Check(kept == 0f && waiting == 100f && forwarded.Owed == 0f, "and waits for a tender whose oil has not been read for a second, as one just coupled again");
+            Check(Math.Abs(atOnce - 100f * direct.TenderPerFireboxKg) < 0.01f && Math.Abs(800f - container.amountReadOut.Value - atOnce) < 0.01f
+                  && before == 0f && Math.Abs(passedOn.Value - atOnce) < 0.01f,
+                $"oil a time skip burned leaves a tender's container at once ({atOnce:F0} units), and through a port passed on with the next draw, once either way");
+
+            // The game's consumption set to nothing: nothing is taken, by the tick or for a skip.
+            var free = MultiplayerStokerChecks.Container(800f);
+            var unmetered = Drawing(free.amountReadOut, free.consumeExtIn);
+            var nothing = new SimGameParams(false, false, false, 0f, 1f);
+            unmetered.SetGameParams(nothing);
+            var worth = unmetered.TenderFuel;
+            unmetered.Owe(100f);
+            unmetered.Draw(5f, 0f, 0.02f);
+            free.Tick(0.02f);
+            Check(nothing.ResourceConsumptionModifier == 0f && worth > 0f && unmetered.Owed == 0f && free.amountReadOut.Value == 800f,
+                "with the game's resource consumption at nothing, a tender gives its oil up for nothing");
+
+            // Saved between the two: the engine that kept the heat still owes the oil, once.
+            RealisticOilFirebox Fire(OilFeed with)
+            {
+                var fire = new RealisticOilFirebox(fireboxDef, null);
+                with?.Join(fire);
+                return fire;
+            }
+            forwarded.Owe(100f);
+            var owing = Fire(forwarded).GetSaveStateData();
+            var after = Drawing(new Port("tenderCoal", new PortDefinition(PortType.READONLY_OUT, PortValueType.FUEL, "AMOUNT"), 800f), passedOn);
+            var early = Fire(null);
+            early.SetSaveStateData(owing);
+            var resaved = early.GetSaveStateData();
+            after.Join(early);
+            var joined = after.Owed;
+            passedOn.Value = 0f;
+            for (var i = 0; i < OilFeed.TicksRead; i++)
+                after.Draw(0f, 0f, 0f);
+            var paid = passedOn.Value;
+            after.Draw(0f, 0f, 0f);
+            var settled = early.GetSaveStateData();
+            Fire(after).SetSaveStateData(owing);
+            Check(joined == 100f && after.Owed == 100f && Math.Abs(paid - atOnce) < 0.01f && passedOn.Value == 0f && (float)resaved["rfOilOwed"] == 100f
+                  && settled["rfOilOwed"] == null && RealisticOilFirebox.ReturnToCoal(owing)["rfOilOwed"] == null,
+                $"oil a time skip burned that a tender has not yet given is still owed after a save and reload, whichever is built first, and drawn once ({joined:F0} kg, {paid:F0} units)");
+
             var valve = new Port("stokerControl", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"));
             var tender = new Port("tenderCoal", new PortDefinition(PortType.READONLY_OUT, PortValueType.FUEL, "AMOUNT"), 5000f);
             var consume = new Port("tenderCoal", new PortDefinition(PortType.EXTERNAL_IN, PortValueType.FUEL, "CONSUME_EXT_IN"));
@@ -2233,7 +2353,7 @@ namespace RealisticFiring.AdapterCheck
             // Moving, so the stock steam-raising speedup (it burns fuel and
             // makes heat faster at a stand) stays out of the comparison.
             Feed("FORWARD_SPEED", 10f);
-            oil.Feed = feed;
+            feed.Join(oil);
             oil.AttachPorts(null, atomizer, null);
 
             P(oil, "IGNITION_EXT_IN").ExternalValueUpdate(1f);
@@ -2274,6 +2394,43 @@ namespace RealisticFiring.AdapterCheck
                   && Math.Abs(loaded.Model.OilTemperature - oil.Model.OilTemperature) < 0.1f,
                 $"the oil fire saves and loads (brick {oil.Model.BrickTemperature:F0} C, oil {oil.Model.OilTemperature:F0} C)");
 
+            // A saved stop, even with a stale cab on another peer. The guest
+            // must never drive the port back over a new setting.
+            oil.SetValveStop(0.4f, remote: true);
+            oil.SetSaveStateData(oil.GetSaveStateData());
+            var savedClient = Net.ClientCheck;
+            try
+            {
+                Net.ClientCheck = () => true;
+                valve.Value = 0f;
+                feed.Tick(0.02f);
+                var passive = valve.Value == 0f;
+                Net.ClientCheck = () => false;
+                oil.ValveGrab.Begin(1f, 0.4f);
+                feed.Tick(0.02f);
+                oil.Tick(0.02f);
+                var heldOpen = valve.Value == 0f && oil.Model.FeedRate > 0f && consume.Value > 0f;
+                oil.ValveGrab.Cancel();
+                feed.Tick(0.02f);
+                var returned = valve.Value == 0.4f;
+                valve.Value = 0.7f;
+                feed.Tick(0.6f);
+                Check(passive && heldOpen && returned && valve.Value == 0.7f,
+                    "only the simulator returns the released firing valve to its saved stop, and only while its port is below it");
+                oil.SetValveStop(0f, remote: true);
+                valve.Value = 0f;
+                oil.SetValveStop(0.7f, remote: true);
+                oil.SetValveStop(0.015f, remote: true);
+                for (var i = 0; i < 1000; i++)
+                {
+                    feed.Tick(0.02f);
+                    oil.Tick(0.02f);
+                }
+                Check(!oil.Stop.In && feed.FiringValve == 0f && oil.Model.FeedRate == 0f && consume.Value == 0f,
+                    "after removing a saved stop, shutting the firing valve stops oil flow and tender draw despite a late guest click");
+            }
+            finally { Net.ClientCheck = savedClient; }
+
             // A dead engine (1 bar) has no steam to atomize its oil until a
             // shed's steam line is hooked up, whose steam is not the boiler's.
             var dead = new RealisticOilFirebox(fireboxDef, null);
@@ -2285,7 +2442,7 @@ namespace RealisticFiring.AdapterCheck
             DeadFeed("BOILER_PRESSURE", 1f);
             DeadFeed("BOILER_TEMPERATURE", 25f);
             DeadFeed("FORWARD_SPEED", 0f);
-            dead.Feed = feed;
+            feed.Join(dead);
             var heater = new Port(OilBurnerFit.Heater.Id, new PortDefinition(PortType.EXTERNAL_IN, PortValueType.CONTROL, "EXT_IN"), 1f);
             dead.AttachPorts(null, atomizer, heater);
             valve.Value = 0f;
@@ -2674,12 +2831,19 @@ namespace RealisticFiring.AdapterCheck
 
         private static void CheckJk3Injectors(SimGameParams gameParams)
         {
-            InjectorRig Rig((Boiler Boiler, ExternalControl Right, ExternalControl Left, SimComponent[] Components, Port Water, Port Consumed) setup)
+            (InjectorRig Rig, ExternalControl RightWater, ExternalControl LeftWater) Fit(
+                (Boiler Boiler, ExternalControl Right, ExternalControl Left, SimComponent[] Components, Port Water, Port Consumed) setup)
             {
-                InjectorRig.TryCreate(null, setup.Boiler, "Jk3A", setup.Components, out _);
+                ExternalControl Valve(StokerJetControls.Valve valve) => new ExternalControl(
+                    new ExternalControlDefinition { ID = valve.Id, saveState = true, defaultValue = valve.Default });
+                var right = Valve(InjectorValves.Water);
+                var left = Valve(InjectorValves.WaterLeft);
+                // Old saves may still have the former steam controls, which must not work either injector.
+                var added = new[] { Valve(InjectorValves.Steam), Valve(InjectorValves.SteamLeft), right, left };
+                InjectorRig.TryCreate(null, setup.Boiler, "Jk3A", setup.Components.Concat(added), out _);
                 InjectorRig.TryGet(setup.Boiler, out var rig);
                 rig?.EndResume();
-                return rig;
+                return (rig, right, left);
             }
             void Tick(InjectorRig rig, float seconds)
             {
@@ -2706,11 +2870,14 @@ namespace RealisticFiring.AdapterCheck
                 "a missing JK3 valve retains stock behavior");
 
             var before = string.Join(";", setup.Components.Select(Describe));
-            var rig = Rig(setup);
+            var (rig, rightWater, leftWater) = Fit(setup);
             Check(rig != null && rig.Circuits.Count == 2 && rig.Circuits.All(c => c.Injector.Spec.MaxDelivery == 2.5f)
-                  && rig.Circuits.All(c => c.FixedWater && c.OwnLeverIsSteam && c.Added == null && c.WaterValve == null && c.WaterInput == 1f && c.Injector.Spec.Lifting)
+                  && rig.Circuits.All(c => !c.FixedWater && c.OwnLeverIsSteam && c.Feed == c.WaterValve && c.Injector.Spec.Lifting)
+                  && rig.Circuits[0].SteamValve == setup.Right.controlExtIn && rig.Circuits[0].WaterValve == rightWater.controlExtIn
+                  && rig.Circuits[1].SteamValve == setup.Left.controlExtIn && rig.Circuits[1].WaterValve == leftWater.controlExtIn
                   && rig.MaxDelivery == 5f && before == string.Join(";", setup.Components.Select(Describe)),
-                "JK3 has two 2.5 kg/s fixed lifting injectors on its native steam handles without changing stock ports or defaults");
+                "JK3 has two 2.5 kg/s lifting injectors with separate water levers and unchanged native steam ports and defaults");
+            rightWater.controlExtIn.Value = leftWater.controlExtIn.Value = 1f;
             setup.Right.controlExtIn.Value = InjectorSpec.SteamPrime;
             setup.Left.controlExtIn.Value = 1f;
             Tick(rig, 2f);
@@ -2727,19 +2894,28 @@ namespace RealisticFiring.AdapterCheck
             var particles = setup.Components.OfType<ConfigurablePorts>().Single(c => c.id == "injectorParticles").ports;
             Check(particles[0].Value == 1f && particles[1].Value == 0f,
                 "JK3's stock side particle readouts follow each injector's actual feed");
+            rightWater.controlExtIn.Value = 0.6f;
+            rig.Simulate(0.02f);
+            Check(rig.Flow.WaterIn > 0f && rig.Flow.WaterIn < 2.5f && setup.Boiler.injectorFlowNormalizedReadOut.Value == 0.3f
+                  && rig.Circuits[1].WaterInput == 1f && setup.Right.controlExtIn.Value == 1f,
+                "partly closing the right JK3 water lever reduces its feed without moving steam or the left water lever");
             setup.Right.controlExtIn.Value = 0f;
             rig.Simulate(0.02f);
             Check(rig.Circuits[0].Flow.State == InjectorState.Off && rig.Circuits[1].Flow.State == InjectorState.Broken,
                 "shutting one JK3 injector does not reset the other injector's broken jet");
             var description = FireController.Describe(rig);
-            Check(description.Contains("right injector steam Off, fixed lifting: off") && description.Contains("left injector steam Feed, fixed lifting: BROKEN"),
-                "the overlay describes the JK3 fixed lifting injectors separately");
+            Check(description.Contains($"right injector steam Off, water {0.6f:P0}: off")
+                  && description.Contains($"left injector steam Feed, water {1f:P0}: BROKEN"),
+                "the overlay shows each JK3 injector's steam notch, water opening and state");
             Check(setup.Right.GetSaveStateData().Value<float>("val") == 0f
-                  && setup.Left.GetSaveStateData().Value<float>("val") == 1f,
-                "JK3's two controls keep their independent stock save keys");
+                  && setup.Left.GetSaveStateData().Value<float>("val") == 1f
+                  && rightWater.GetSaveStateData().Value<float>("val") == 0.6f
+                  && leftWater.GetSaveStateData().Value<float>("val") == 1f,
+                "JK3 saves water openings separately from the two stock steam controls");
 
             var both = Jk3InjectorSetup(gameParams);
-            var bothRig = Rig(both);
+            var (bothRig, rightValve, leftValve) = Fit(both);
+            rightValve.controlExtIn.Value = leftValve.controlExtIn.Value = 1f;
             both.Right.controlExtIn.Value = both.Left.controlExtIn.Value = InjectorSpec.SteamPrime;
             Tick(bothRig, 2f);
             both.Right.controlExtIn.Value = both.Left.controlExtIn.Value = 1f;
@@ -2750,6 +2926,13 @@ namespace RealisticFiring.AdapterCheck
                   && Math.Abs(bothRig.BoilerVessel.mass - mass - (bothRig.Flow.WaterIn - bothRig.Flow.SteamUsed) * 0.5f) < 0.002f
                   && Math.Abs(both.Consumed.Value - bothRig.Flow.TenderDraw * 0.5f * 1.5f) < 0.001f,
                 "both JK3 injectors deliver 5 kg/s total, with steam deducted and both tender draws reported once");
+            leftValve.controlExtIn.Value = 0f;
+            bothRig.Simulate(0.02f);
+            Check(bothRig.Circuits[0].Flow.State == InjectorState.Working && Math.Abs(bothRig.Flow.WaterIn - 2.5f) < 0.001f
+                  && bothRig.Circuits[1].Flow.State == InjectorState.NoWater && bothRig.Circuits[1].Flow.TenderDraw == 0f
+                  && bothRig.Circuits[1].Flow.OverflowSteam > 0f && FireController.Describe(bothRig).Contains("open the water valve first"),
+                "shutting the left JK3 water lever starves only that injector while the right keeps feeding");
+            leftValve.controlExtIn.Value = 1f;
             both.Water.Value = 0.03f * 1.5f;
             both.Consumed.Value = 0f;
             bothRig.Simulate(0.5f);
@@ -2769,7 +2952,7 @@ namespace RealisticFiring.AdapterCheck
                 "both JK3 injectors spill when the shared boiler has no room for more water");
 
             var client = Jk3InjectorSetup(gameParams);
-            var clientRig = Rig(client);
+            var clientRig = Fit(client).Rig;
             var data = ClientMirror.Capture(null, rig, null, null, null);
             ClientMirror.Apply(data, null, clientRig, null, null, null);
             Check(clientRig.Circuits.Select(c => c.Flow).SequenceEqual(rig.Circuits.Select(c => c.Flow))
@@ -3237,6 +3420,37 @@ namespace RealisticFiring.AdapterCheck
                 [RealisticStoker.HandlingSaveKey] = new JObject { ["TableCoal"] = "bad" } });
             Check(early.Model.Jammed && early.Model.TableCoal == 0f,
                 "malformed new stoker data falls back to the old jam key without injecting fuel or aborting load");
+        }
+
+        private static void CheckRearrangedBoost()
+        {
+            var def = new FireboxDefinition { ID = Id, maxCoalCapacity = 150f, burnTime = 120f };
+            var fire = Create(def, new SimGameParams(false, false, false, 1f, 1f));
+            fire.LayBurningBed(78f);
+            var graph = new SimComponent[] { fire };
+            var view = RearrangedPowerBoost.Fireboxes(graph).Single();
+            var native = new Firebox(def);
+            var initial = fire.Model.ReferenceZoneMass;
+            Check(view == RearrangedPowerBoost.Fireboxes(graph).Single() && graph.Single() == fire
+                  && RearrangedPowerBoost.Fireboxes(new[] { native }).Single() == native,
+                "Rearranged binds one stable native firebox view without changing the graph or native fireboxes");
+            RearrangedPowerBoost.Written(view, 180f);
+            var shovel = AccessTools.Field(typeof(RealisticFirebox), "shovel");
+            var boosted = (ShovelDelivery)shovel.GetValue(fire);
+            RearrangedPowerBoost.Written(view, 180f);
+            Check(shovel.GetValue(fire) == boosted && boosted.PieceMass == 5f,
+                "reapplying a boost keeps a shovel sized for the larger grate");
+            Check(P(fire, "COAL_CAPACITY").Value == 180f && fire.Model.Parameters.MaxCombustionRate == 1.5f
+                  && Math.Abs(fire.Model.CoalMass - 78f) < 0.001f && fire.Model.FireOn
+                  && Math.Abs(fire.Model.ReferenceZoneMass - initial * 1.2f) < 0.001f,
+                "boost follows the maker's capacity, rate and bed depth without adding coal");
+            fire.LayBurningBed(171f);
+            RearrangedPowerBoost.Written(view, 150f);
+            Check(((ShovelDelivery)shovel.GetValue(fire)).PieceMass < boosted.PieceMass,
+                "pool restore resizes shovel pieces to the original grate");
+            Check(Math.Abs(fire.Model.CoalMass - 150f) < 0.001f && P(fire, "COAL_CAPACITY").Value == 150f
+                  && fire.Model.Parameters.MaxCombustionRate == 1.25f && fire.Model.FireOn,
+                "pool restore trims only excess coal and restores the original combustion limit");
         }
 
         private static RealisticFirebox Create(FireboxDefinition def, SimGameParams gameParams)
@@ -4480,6 +4694,102 @@ namespace RealisticFiring.AdapterCheck
             Check(bad.Count == 0, $"all {patches.Count} Harmony patch targets resolve" + (bad.Count > 0 ? $" (not: {string.Join("; ", bad)})" : ""));
         }
 
+        private static void CheckKeypadLayout()
+        {
+            var tank = LocomotiveProfiles.For("LocoS060");
+            var keypad = new KeypadLayout(tank, new Settings().Aim);
+            bool Matches(KeypadLayout layout, float x, float y, int row, int column, GrateZone expected)
+            {
+                var aim = layout.Sample(x, y, DoorAimKind.Shovel, 5f, null, default);
+                var rake = layout.Sample(x, y, DoorAimKind.Rake, 5f, null, default);
+                return aim.Keypad.Columns == layout.Columns && aim.Keypad.ZoneAt(row, column) == expected
+                    && aim.Zone == expected && DoorAim.ZoneFor(aim.Across, aim.Depth) == expected
+                    && rake.Zone == expected && rake.Kind == DoorAimKind.Rake && aim.Kind == DoorAimKind.Shovel;
+            }
+
+            Check(keypad.Columns == 2
+                && Matches(keypad, 0f, 0f, 0, 0, GrateZone.BackLeft)
+                && Matches(keypad, 1f, 0.333f, 0, 1, GrateZone.BackRight)
+                && Matches(keypad, 0.49999997f, 1f / 3f, 1, 0, GrateZone.MidLeft)
+                && Matches(keypad, 0.5f, 0.666f, 1, 1, GrateZone.MidRight)
+                && Matches(keypad, 0.4f, 2f / 3f, 2, 0, GrateZone.FrontLeft)
+                && Matches(keypad, 0.6f, 1f, 2, 1, GrateZone.FrontRight),
+                "the S060 keypad, shovel, heap and rake agree on six cells, including the dividing lines");
+
+            bool AllNine(LocomotiveProfile profile, ShovelAim method)
+            {
+                var layout = new KeypadLayout(profile, method);
+                return layout.Columns == 3 && Enumerable.Range(0, GrateLayout.ZoneCount).All(i =>
+                    Matches(layout, (i % 3 + 0.5f) / 3f, (i / 3 + 0.5f) / 3f, i / 3, i % 3, (GrateZone)i));
+            }
+
+            var narrow = new HashSet<string>
+            {
+                "LocoS060", "Jk3A", "em_fowler_4f_44422", "em_fowler_4f_4027",
+                "S260N-580A", "S040N-270", "S0440NG-890", "S440NCF-400A",
+            };
+            Check(narrow.SetEquals(LocomotiveProfiles.CoalLiveries.Where(id =>
+                new KeypadLayout(LocomotiveProfiles.For(id), ShovelAim.Keypad).Columns == 2)),
+                "only the S060, JK3, both 4F liveries and four narrow-gauge engines use two keypad columns");
+            Check(narrow.All(id => AllNine(LocomotiveProfiles.For(id), ShovelAim.FullKeypad)),
+                "the full keypad restores the center column on every narrow firebox");
+            Check(narrow.All(id => AllNine(LocomotiveProfiles.For(id), ShovelAim.Grate)),
+                "grate aim keeps its full door fallback on every narrow firebox");
+            Check(LocomotiveProfiles.CoalLiveries.Except(narrow).All(id => AllNine(LocomotiveProfiles.For(id), ShovelAim.Keypad))
+                && AllNine(null, ShovelAim.Keypad), "the 8F, other wide layouts and unlisted cabs retain all nine keypad targets");
+        }
+
+        private static void CheckKeypadDelivery()
+        {
+            var car = PerLocoUpgradesChecks.MakeCar("em_fowler_4f_4027", "4F", null);
+            var def = new FireboxDefinition { ID = Id, maxCoalCapacity = 60f };
+            var local = new RealisticFirebox(def, car);
+            var guest = new RealisticFirebox(def, car);
+            var host = new RealisticFirebox(def, car);
+            var sender = Net.Sender;
+            var here = Net.SimulatedHereCheck;
+            var method = RealisticFiring.Main.Settings.Aim;
+            try
+            {
+                FireboxRegistry.Register(host);
+                var messages = 0;
+                Net.SimulatedHereCheck = _ => false;
+                Net.Sender = (target, action, zone, direction, mass) =>
+                {
+                    messages++;
+                    NetActions.Apply(target, 1, action, zone, direction, mass, null);
+                };
+                var profile = LocomotiveProfiles.For(car);
+                bool SameBed() => local.Model.Zones.Select(z => z.Fresh).SequenceEqual(host.Model.Zones.Select(z => z.Fresh))
+                    && local.Model.Zones.Select(z => z.Fresh).SequenceEqual(guest.Model.Zones.Select(z => z.Fresh));
+                void Throw(ShovelAim choice, float x, float y)
+                {
+                    var aim = new KeypadLayout(profile, choice).Sample(x, y, DoorAimKind.Shovel, 1f, null, default);
+                    local.DeliverShovelful(6f, aim.Zone, aim);
+                    guest.DeliverFromClient(6f, aim);
+                }
+
+                RealisticFiring.Main.Settings.Aim = ShovelAim.FullKeypad;
+                for (var row = 0; row < GrateLayout.Rows; row++)
+                foreach (var x in new[] { 0.25f, 0.75f })
+                    Throw(ShovelAim.Keypad, x, (row + 0.5f) / 3f);
+                Check(messages == 6 && SameBed() && host.Model.Zones.All(z => Math.Abs(z.Fresh - 4f) < 1e-5f),
+                    "six 4F half-row throws cover the local, guest and host beds equally even when the host uses Full keypad");
+
+                RealisticFiring.Main.Settings.Aim = ShovelAim.Keypad;
+                Throw(ShovelAim.FullKeypad, 0.1f, 0.1f);
+                Check(messages == 7 && SameBed() && host.Model.Zones[(int)GrateZone.BackLeft].Fresh > 8f,
+                    "a guest's full keypad keeps point placement on a host using two columns");
+            }
+            finally
+            {
+                RealisticFiring.Main.Settings.Aim = method;
+                Net.Sender = sender;
+                Net.SimulatedHereCheck = here;
+                ((Dictionary<TrainCar, RealisticFirebox>)AccessTools.Field(typeof(FireboxRegistry), "Fireboxes").GetValue(null)).Remove(car);
+            }
+        }
+
         // The aiming keypad, off in 1.11.0, is on by default: settings saved
         // with it off get it on once, and a player's later choice stays.
         private static void CheckNewDefaults()
@@ -4532,9 +4842,11 @@ namespace RealisticFiring.AdapterCheck
             {
                 AccessTools.PropertyGetter(AccessTools.TypeByName("RailTrackRegistry"), "RailTrackToLogicTrack"),
                 (MemberInfo)AccessTools.PropertyGetter(registryBase, "RailTracks") ?? AccessTools.Field(registryBase, "RailTracks"),
+                // The stands' own list of the registry's tracks.
+                AccessTools.Method(typeof(Shed.ShedStands), "TracksNamed"),
             };
             var bad = new List<string>();
-            foreach (var (type, name) in new[] { (typeof(Shed.ShedStands), "ExpectedSites"), (typeof(Shed.ShedStands), "PitStopTracks"), (typeof(Shed.FoundMapSheds), "Find") })
+            foreach (var (type, name) in new[] { (typeof(Shed.ShedStands), "ExpectedSites"), (typeof(Shed.ShedStands), "ThroughPitStop"), (typeof(Shed.FoundMapSheds), "Find") })
             {
                 var code = PatchProcessor.GetOriginalInstructions(AccessTools.Method(type, name));
                 var asks = loaded == null ? -1 : code.FindIndex(i => i.Calls(loaded));
@@ -5371,6 +5683,8 @@ namespace RealisticFiring.AdapterCheck
             try
             {
                 harmony.CreateClassProcessor(typeof(RealisticFiring.Patches.HudStaleGaugeGuard)).Patch();
+                var meters = harmony.CreateClassProcessor(typeof(RealisticFiring.Patches.HudUnits)).Patch();
+                Check(meters.Count == 11, "third-person units patch all eleven stock readouts");
                 var fire = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "FireTemperatureUpdated");
                 var brake = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "MainResMeterUpdated");
                 var handbrake = HarmonyLib.AccessTools.Method(typeof(DV.HUD.LocoHUDProvider), "HandbrakeVisualUpdated");
@@ -5464,10 +5778,12 @@ namespace RealisticFiring.AdapterCheck
                 "an engine's own injector steam handles (the 8F's and 4F's), wheel or lever, are left unnotched for a VR hand");
             Check(CallsAny(attach, "HoldNotched") && CallsAny(attach, "get_HandsTurnByForce"),
                 "an engine's own injector steam handles follow a VR hand and settle at their notch when let go");
-            var buildWakes = PatchProcessor.GetOriginalInstructions(build)
-                .Any(i => i.operand is System.Reflection.MethodInfo m && m.Name == "SetActive");
-            Check(CallsAny(build, "Unnotch") && CallsAny(build, "HoldNotched") && buildWakes,
-                "every other engine's added injector steam lever is left unnotched for a VR hand, set up before it wakes");
+            var bindSteam = steamCab.GetMethod("BindSteam", hidden);
+            var setup = PatchProcessor.GetOriginalInstructions(build).Select(i => i.operand).OfType<MethodInfo>()
+                .Where(m => m == bindSteam || m.Name == "SetActive").Select(m => m.Name);
+            Check(CallsAny(build, "get_HandsTurnByForce") && CallsAny(bindSteam, "Unnotch") && CallsAny(bindSteam, "HoldNotched")
+                  && setup.SequenceEqual(new[] { "SetActive", "BindSteam", "SetActive", "BindSteam", "SetActive" }),
+                "both measured and automatic injector mounts configure VR hand movement before waking the lever");
             var holdNotched = hand.GetMethod("HoldNotched", hidden);
             var setsScroll = PatchProcessor.GetOriginalInstructions(holdNotched)
                 .Where(i => i.operand is FieldInfo f && f.DeclaringType == typeof(NotchScroll)).Select(i => ((FieldInfo)i.operand).Name).ToList();

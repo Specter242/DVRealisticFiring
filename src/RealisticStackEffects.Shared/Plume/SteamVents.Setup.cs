@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DV.Simulation.Controllers;
 using RealisticStackEffects.Core;
 using UnityEngine;
 
@@ -46,37 +47,109 @@ namespace RealisticStackEffects
             {
                 if (ours != null && system.transform.IsChildOf(ours))
                     continue;
-                var renderer = system.GetComponent<ParticleSystemRenderer>();
-                var material = renderer != null ? renderer.sharedMaterial : null;
-                if (material == null || !IsSteam(material.name))
-                    continue;
-                var holder = system.transform.parent != null ? system.transform.parent : system.transform;
-                if (!groups.TryGetValue(holder, out var group))
-                    groups[holder] = group = new List<ParticleSystem>();
-                group.Add(system);
+                GroupSteam(groups, system);
             }
             foreach (var entry in groups)
             {
                 if (!KindOf(entry.Key, out var kind))
                     continue;
-                // The wispy system's cone is the jet's; the wave rides in it.
-                var widest = entry.Value.OrderByDescending(s => s.shape.angle).First();
-                var hidden = entry.Value.Select(s => s.GetComponent<ParticleSystemRenderer>()).ToArray();
-                sources.Add(new Source
-                {
-                    Name = PathOf(entry.Key),
-                    Kind = kind,
-                    Spec = VentSpec.For(kind),
-                    Anchor = widest.transform,
-                    Stock = entry.Value.ToArray(),
-                    Hidden = hidden,
-                    WasEnabled = hidden.Select(r => r.enabled).ToArray(),
-                });
+                AddStock(entry.Key, entry.Value, kind);
             }
-            foreach (var source in sources)
-                foreach (var renderer in source.Hidden)
-                    renderer.enabled = false;
+            if (car.carLivery?.id == "LocoS282A")
+            {
+                cockController = car.GetComponentsInChildren<ParticlesPortReadersController>(true)
+                    .FirstOrDefault(c => c.entries != null && c.entries.OfType<CylinderCockParticlePortReader>().Any());
+                RefreshCocks();
+            }
             BindDrivers();
+        }
+
+        private static void GroupSteam(Dictionary<Transform, List<ParticleSystem>> groups, ParticleSystem system)
+        {
+            var renderer = system.GetComponent<ParticleSystemRenderer>();
+            var material = renderer != null ? renderer.sharedMaterial : null;
+            if (material == null || !IsSteam(material.name))
+                return;
+            var holder = system.transform.parent != null ? system.transform.parent : system.transform;
+            if (!groups.TryGetValue(holder, out var group))
+                groups[holder] = group = new List<ParticleSystem>();
+            group.Add(system);
+        }
+
+        private void AddStock(Transform holder, List<ParticleSystem> systems, VentKind kind)
+        {
+            // The wispy system's cone is the jet's; the wave rides in it.
+            var widest = systems.OrderByDescending(s => s.shape.angle).First();
+            var hidden = systems.Select(s => s.GetComponent<ParticleSystemRenderer>()).ToArray();
+            sources.Add(new Source
+            {
+                Name = PathOf(holder),
+                Kind = kind,
+                Spec = VentSpec.For(kind),
+                Anchor = widest.transform,
+                Stock = systems.ToArray(),
+                Hidden = hidden,
+                WasEnabled = hidden.Select(r => r.enabled).ToArray(),
+            });
+            foreach (var renderer in hidden)
+                renderer.enabled = false;
+        }
+
+        // Rearranged S282 replaces the controller's entries array as it adds or removes engines.
+        // Its outlets can move outside the reader hierarchy, so follow the actual cylinder setups.
+        private ParticlesPortReadersController cockController;
+        private AParticlePortReader[] cockEntries;
+
+        private void RefreshCocks()
+        {
+            if (cockController == null || ReferenceEquals(cockEntries, cockController.entries))
+                return;
+            cockEntries = cockController.entries;
+            var outlets = new Dictionary<Transform, List<ParticleSystem>>();
+            var seen = new HashSet<ParticleSystem>();
+            foreach (var leaf in CockOutlets(cockEntries))
+            {
+                if (leaf == null)
+                    continue;
+                foreach (var system in leaf.GetComponentsInChildren<ParticleSystem>(true))
+                    if (seen.Add(system))
+                        GroupSteam(outlets, system);
+            }
+
+            // Keep the existing anchors and their original renderer state on unchanged banks.
+            // The booster has no stock particles and is independent of the wheel arrangement.
+            for (var i = sources.Count - 1; i >= 0; i--)
+            {
+                var source = sources[i];
+                if (source.Kind != VentKind.CylinderCock || source.Stock.Length == 0)
+                    continue;
+                if (source.Anchor != null && source.Anchor.parent != null
+                    && outlets.TryGetValue(source.Anchor.parent, out var group) && group.SequenceEqual(source.Stock))
+                {
+                    outlets.Remove(source.Anchor.parent);
+                    continue;
+                }
+                RestoreRenderers(source);
+                sources.RemoveAt(i);
+            }
+            foreach (var outlet in outlets)
+                AddStock(outlet.Key, outlet.Value, VentKind.CylinderCock);
+        }
+
+        internal static IEnumerable<GameObject> CockOutlets(AParticlePortReader[] entries)
+        {
+            foreach (var entry in entries ?? Array.Empty<AParticlePortReader>())
+            {
+                if (!(entry is CylinderCockParticlePortReader reader) || reader.cylinderSetups == null)
+                    continue;
+                foreach (var cylinder in reader.cylinderSetups)
+                {
+                    if (cylinder == null)
+                        continue;
+                    yield return cylinder.frontParticlesParent;
+                    yield return cylinder.rearParticlesParent;
+                }
+            }
         }
 
         // Each stock source's driver: the port the game's particle controller
@@ -366,17 +439,18 @@ namespace RealisticStackEffects
             return cloud;
         }
 
+        private static void RestoreRenderers(Source source)
+        {
+            for (var i = 0; i < source.Hidden.Length; i++)
+                if (source.Hidden[i] != null)
+                    source.Hidden[i].enabled = source.WasEnabled[i];
+        }
+
         /// <summary>Hands the game's steam back and removes the mod's.</summary>
         public void Release()
         {
             foreach (var source in sources)
-            {
-                for (var i = 0; i < source.Hidden.Length; i++)
-                {
-                    if (source.Hidden[i] != null)
-                        source.Hidden[i].enabled = source.WasEnabled[i];
-                }
-            }
+                RestoreRenderers(source);
             sources.Clear();
             foreach (var anchor in anchors)
             {

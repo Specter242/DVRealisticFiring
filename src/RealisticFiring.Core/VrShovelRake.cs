@@ -69,10 +69,10 @@ namespace RealisticFiring.Core
         {
             if (!grabbed)
             {
-                insideFirebox = false;
-                mustExitBeforeRake = false;
+                // A dropped grip gives no blade contact sample. Only an observed
+                // withdrawal can clear the post-delivery lockout.
                 outsideSince = float.PositiveInfinity;
-                wasLoaded = loaded;
+                wasLoaded |= loaded;
                 return false;
             }
 

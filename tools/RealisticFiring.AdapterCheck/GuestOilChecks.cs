@@ -46,6 +46,7 @@ namespace RealisticFiring.AdapterCheck
 
                 var host = Build();
                 var guest = Build();
+                CheckValveStop(host, guest, check);
                 check(Math.Abs(guest.Model.MaxFeed - 1.15f * 60f / 180f) < 1e-5f,
                     "the S060 oil burner scales maximum feed to its own stock firebox on both peers");
                 Net.ClientCheck = () => true;
@@ -121,6 +122,42 @@ namespace RealisticFiring.AdapterCheck
                 RealisticOilFirebox.StandReachesOf = savedReach;
                 RealisticOilFirebox.ExhaustOf = savedExhaust;
             }
+        }
+
+        private static void CheckValveStop(RealisticOilFirebox host, RealisticOilFirebox guest, Action<bool, string> check)
+        {
+            var actions = new GuestActions();
+            bool Accept(ushort seq, float at, uint engine = 5) => actions.Accept(1, engine, FireAction.SetValveStop, at, seq, 100, 24);
+            check(!Accept(1, float.NaN) && !Accept(1, 1.2f) && !Accept(1, -0.2f)
+                  && Accept(65535, 0.4f) && Accept(0, 0f) && !Accept(65535, 0.4f) && !Accept(0, 0.4f),
+                "invalid, repeated or late stop settings cannot reverse a guest's release, even across sequence wrap");
+            check(Accept(20, 0.4f, engine: 6) && Accept(19, 0.4f), "a later stop on one engine does not drop another engine's");
+            actions.Forget(1);
+            check(Accept(65535, 0.4f), "a rejoining guest can work the stop again");
+
+            void Mirror() => ClientMirror.Apply(ClientMirror.Capture(null, null, null, null, host),
+                null, null, null, null, guest, "oil guest");
+            guest.Stop.Restore(0.9f);
+            host.SetValveStop(0.4f);
+            host.SetValveStop(0.4f);
+            Mirror();
+            var shared = guest.Stop.At == 0.4f;
+            // A setting nothing else in the packet has, so its bytes are the stop's.
+            const float marked = 0.7123f;
+            host.SetValveStop(0f);
+            host.SetValveStop(marked);
+            var broken = ClientMirror.Capture(null, null, null, null, host);
+            var bytes = BitConverter.GetBytes(marked);
+            var places = Enumerable.Range(0, broken.Length - sizeof(float) + 1).Where(i => broken.Skip(i).Take(sizeof(float)).SequenceEqual(bytes)).ToList();
+            if (places.Count == 1)
+                BitConverter.GetBytes(float.NaN).CopyTo(broken, places[0]);
+            ClientMirror.Apply(broken, null, null, null, null, guest, "oil guest");
+            var intact = places.Count == 1 && guest.Stop.At == 0.4f;
+            host.SetValveStop(0f);
+            host.SetValveStop(0f);
+            Mirror();
+            check(shared && intact && !guest.Stop.In && !host.Stop.In,
+                "the simulator replaces a stale firing valve stop and shares its removal, ignoring a damaged snapshot");
         }
 
         // The tubes' soot and scale and the fusible plug, which the Firing pages and the readings API show.

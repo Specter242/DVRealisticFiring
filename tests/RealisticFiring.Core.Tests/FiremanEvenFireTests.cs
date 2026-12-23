@@ -59,7 +59,7 @@ namespace RealisticFiring.Core.Tests;
         var fire = Bed(40f, (GrateZone.MidLeft, 20f), (GrateZone.MidRight, 20f), (GrateZone.FrontLeft, 20f), (GrateZone.FrontRight, 20f));
         var man = new AutoFireman { Mode = FiremanMode.Road };
         var a = Settle(man, fire, Working(), 20f);
-        var stoker = new Stoker(new StokerSpec(fire.Parameters, FootplateEngine.Fef3Stoker), fire.Parameters);
+        var stoker = new Stoker(new StokerSpec(fire.Parameters, FootplateEngine.Fef3Stoker) { MeanCoalBetweenJams = 0f }, fire.Parameters);
         // At about the draft 60 % work makes on the FEF-3's bench, against the
         // same setting with the back jets shut (their lanes then under the door).
         var air = 0.9f * fire.Parameters.MaxCombustionRate * FireModel.AirPerCoal;

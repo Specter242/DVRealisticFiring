@@ -44,10 +44,11 @@ namespace RealisticFiring.Visuals
             if (!isBoiler && !isChest)
                 return false;
 
-            if (CompactCabFittings.EightF(livery) || (CompactCabFittings.Fowler(livery) && isChest))
+            if (LocomotiveProfiles.For(livery)?.Cab.PressureGaugeFix is PressureGaugeFixSpec fix
+                && ((isBoiler && fix.Boiler) || (isChest && fix.Chest)))
             {
                 fixedMin = 1f;
-                fixedMax = Lms375PsiAbsMaxBar;
+                fixedMax = fix.MaxAbsBar;
                 return true;
             }
 

@@ -11,12 +11,8 @@ namespace RealisticFiring.Visuals
  internal static class CabWaterRegulators
     {
         /// <summary>
-        /// Lever valves a cab models in a mesh no copy of which can be read, worked
-        /// where they stand: each side's valve's upright axis at its lever's
-        /// height, car frame, m; the lever's reach from that axis; and how far
-        /// the control turns, degrees, opening by swinging the lever inboard,
-        /// away from the side sheet. The lever itself does not turn: its
-        /// triangles are in the cab's mesh, which cannot be cut.
+        /// Lever valves worked on their existing spindles. Pivots, opening axis
+        /// and reach are in the cab frame, m. The axis is for the right side.
         /// </summary>
         internal sealed class Levers
         {
@@ -24,11 +20,17 @@ namespace RealisticFiring.Visuals
             public Vector3 Right;
             public float Reach;
             public float Turn;
+            public Vector3 Axis = Vector3.up;
+            // A cab rotary to copy when the native injector is a lever.
+            public string RotaryPath;
+            // Whether the grip spans 2*Reach along the lever's axis instead of LeverGripHeight.
+            public bool FullHeightGrip;
         }
 
         /// <summary>The lever valves worked in place on <paramref name="livery"/>, or null.</summary>
         internal static Levers InPlaceFor(string livery) =>
-            MakerFitRegistry.TryGetInPlaceWaterRegulators(livery, out var maker) ? maker : null;
+            LocomotiveProfiles.For(livery)?.Cab.WaterLevers
+            ?? (MakerFitRegistry.TryGetInPlaceWaterRegulators(livery, out var maker) ? maker : null);
 
         private static bool TryCutFit(string livery, out (string Mesh, float RightTurn, float LeftTurn) fit)
         {
@@ -77,7 +79,7 @@ namespace RealisticFiring.Visuals
             public readonly List<Part> Turning = new List<Part>();
             public readonly List<Part> Spindles = new List<Part>();
             public Levers InPlace;
-            public readonly HashSet<float> SidesWorked = new HashSet<float>();
+            public readonly Dictionary<float, Transform> Handles = new Dictionary<float, Transform>();
         }
 
         /// <summary>Triangles joined by their corners, and where they are drawn in the car's frame.</summary>
@@ -171,8 +173,8 @@ namespace RealisticFiring.Visuals
             var drawn = piece.gameObject.AddComponent<MeshRenderer>();
             drawn.sharedMaterials = cab.Filter.GetComponent<MeshRenderer>().sharedMaterials;
             (control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>()).renderers = new List<Renderer> { drawn };
-            if (CompactCabFittings.EightF(cab.Livery))
-                CompactCabFittings.Water(frame, control, cabFrame, spec, pivot, side, layer);
+            if (LocomotiveProfiles.For(cab.Livery)?.Cab.CompactCab is CompactCabSpec compact && compact.WaterBase)
+                CompactCabFittings.Water(frame, control, cabFrame, spec, pivot, side, layer, compact.Deck);
             else
             {
                 var grip = piece.gameObject.AddComponent<BoxCollider>();
@@ -236,51 +238,53 @@ namespace RealisticFiring.Visuals
             return true;
         }
 
-        // A lever valve worked where it stands: the copied rotary on the
-        // valve's axis, gripped over the lever's whole sweep, its hover giving
-        // how far it is open; nothing drawn turns.
+        // A copied rotary on the spindle, gripped over the lever's whole sweep.
         private static string BuildInPlace(Cab cab, Levers levers, float side, TrainCar car, Transform interior, Transform root,
             InteractablePortFeeder feeder, InjectorCircuit circuit, StokerJetControls.Valve valve)
         {
             var sideName = side < 0f ? "left" : "right";
-            if (cab.SidesWorked.Contains(side))
+            if (cab.Handles.ContainsKey(side))
                 return $"'{valve.Id}' already works the regulator on the {sideName}";
-            if (!CopyRotary(car, interior, root, feeder.transform, valve, out var frame, out var control, out var spec, out var layer))
+            var donor = levers.RotaryPath == null ? feeder.transform : interior.Find(levers.RotaryPath);
+            if (donor == null || !CopyRotary(car, interior, root, donor, valve, out var frame, out var control, out var spec, out var layer))
                 return null;
 
-            // Swinging inboard opens it: anticlockwise seen from above on the
-            // left, clockwise on the right (positive about the axis given).
+            // Mirroring a rotation across the cab reverses the Y and Z
+            // components of its axis, but both transverse spindles turn alike.
             var cabFrame = CabFrame.Of(car);
             var at = side < 0f ? levers.Left : levers.Right;
             var pivot = cabFrame.TransformPoint(at);
             control.position = pivot;
-            spec.jointAxis = control.InverseTransformDirection(cabFrame.up * side).normalized;
+            var axis = levers.Axis;
+            axis.y *= side;
+            axis.z *= side;
+            spec.jointAxis = control.InverseTransformDirection(cabFrame.TransformDirection(axis)).normalized;
             SetHinge(spec, levers.Turn);
 
             var grip = new GameObject("regulator grip");
             grip.layer = layer;
             grip.transform.SetParent(control, false);
-            grip.transform.SetPositionAndRotation(pivot, cabFrame.rotation);
+            grip.transform.SetPositionAndRotation(pivot, cabFrame.rotation * Quaternion.FromToRotation(Vector3.up, levers.Axis));
             var box = grip.AddComponent<BoxCollider>();
             var scale = grip.transform.lossyScale;
             box.size = new Vector3(
                 2f * levers.Reach / Mathf.Max(Mathf.Abs(scale.x), 1e-6f),
-                LeverGripHeight / Mathf.Max(Mathf.Abs(scale.y), 1e-6f),
+                (levers.FullHeightGrip ? 2f * levers.Reach : LeverGripHeight) / Mathf.Max(Mathf.Abs(scale.y), 1e-6f),
                 2f * levers.Reach / Mathf.Max(Mathf.Abs(scale.z), 1e-6f));
             spec.colliderGameObjects = new[] { grip };
-            // Nothing of its own to outline: the lever is the cab's, and its arc stays a lever's.
+            // Outline only the moving part once it has been separated from the cab.
             (control.GetComponent<HighlightTag>() ?? control.gameObject.AddComponent<HighlightTag>()).renderers = new List<Renderer>();
             control.gameObject.AddComponent<KeepSingleTurn>();
 
             if (!Wire(frame, control, circuit, valve))
                 return null;
-            cab.SidesWorked.Add(side);
+            cab.Handles.Add(side, control);
             var local = cabFrame.InverseTransformPoint(pivot);
-            return $"'{valve.Id}' is the cab's own regulator on the {sideName}, worked in place (its lever is in the cab's mesh and does not turn), " +
-                   $"opening {levers.Turn:F0} degrees inboard in {Steps} steps about ({local.x:F2}, {local.y:F2}, {local.z:F2}) m";
+            return $"'{valve.Id}' is the cab's own regulator on the {sideName}, worked in place, " +
+                   $"opening {levers.Turn:F0} degrees in {Steps} steps about ({local.x:F2}, {local.y:F2}, {local.z:F2}) m";
         }
 
-        // A copy of the engine's own injector rotary beside the stock one,
+        // A copy of the engine's own rotary beside the stock one,
         // switched off until wired, its own handle and grips gone. False where
         // the stock control is not a rotary to copy.
         private static bool CopyRotary(TrainCar car, Transform interior, Transform root, Transform stock, StokerJetControls.Valve valve,
@@ -359,8 +363,10 @@ namespace RealisticFiring.Visuals
         }
 
         /// <summary>Cuts the parts that now turn out of the cab's own mesh.</summary>
-        public static void Finish(Cab cab)
+        public static void Finish(Cab cab, Transform root)
         {
+            if (cab?.Livery == Jk3WaterLevers.Livery && cab.Handles.Count == 2)
+                Jk3WaterLevers.Attach(root, cab.Handles[-1f], cab.Handles[1f]);
             if (cab == null || cab.Turning.Count == 0)
                 return;
             var key = "rest " + string.Join(",", cab.Turning.Select(p => cab.Parts.IndexOf(p)).OrderBy(i => i));

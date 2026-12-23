@@ -48,6 +48,24 @@ internal static class FireTestKit
         for (var t = 0f; t < seconds; t += Dt)
             fire.Step(Dt, inputs);
     }
+
+    /// <summary>
+    /// The bytes <paramref name="pass"/> allocates every time it runs: the
+    /// least of a few passes. A pass can now and then allocate once for reasons
+    /// that are not its own (on a busy machine these tests failed so, one at a
+    /// time); code that makes garbage makes it on every pass.
+    /// </summary>
+    public static long Allocated(Action pass)
+    {
+        var least = long.MaxValue;
+        for (var i = 0; i < 4; i++)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            pass();
+            least = Math.Min(least, GC.GetAllocatedBytesForCurrentThread() - before);
+        }
+        return least;
+    }
 }
 
 /// <summary>A fire tended by a <see cref="Fireman"/> at a share of the stock maximum rate.</summary>

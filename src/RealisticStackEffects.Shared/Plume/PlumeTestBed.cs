@@ -386,6 +386,8 @@ namespace RealisticStackEffects
             Kept("Spread past the neck, a light beat's, m/m", ref Look.LightSpread, 0f, 0.6f, "F2");
             Kept("Jet narrowing while fast", ref Look.JetWidth, 0.2f, 1f, "F2");
             Kept("Eddies, ×", ref Look.Eddies, 0f, 3f, "F2");
+            Kept("Idle wisps", ref Look.IdleWisps, 0f, 1f, "F2");
+            Kept("Downwind gusts, ×", ref Look.LocalGusts, 0f, 2f, "F2");
             Kept("Particle width, × plume's", ref Look.FillWidth, 0.3f, 1.5f, "F2");
             Kept("Dense smoke's particle width, × plume's", ref Look.SmokeFillWidth, 0.3f, 1.5f, "F2");
             Kept("Drift across the plume", ref Look.Disperse, 0f, 1f, "F2");
@@ -433,6 +435,7 @@ namespace RealisticStackEffects
             LookSlider("The volume's shape in the light", ref Look.VolumeShape, 0f, 3f, "F2");
             LookSlider("The volume's shadow density, ×", ref Look.VolumeDensity, 0f, 2f, "F3");
             LookSlider("Vents: every source, ×", ref Look.VentStrength, 0f, 3f, "F2");
+            LookSlider("Vents: nearby leak detail", ref Look.WeepDetail, 0f, 1f, "F2");
             LookSlider("Vents: air mixing in, ×", ref Look.VentMixing, 0.1f, 5f, "F2");
             LookSlider("Vents: opacity's depth, ×", ref Look.VentDensity, 0f, 5f, "F2");
             LookSlider("Vents: drawn width, × the mixture's", ref Look.VentFill, 0.5f, 4f, "F2");

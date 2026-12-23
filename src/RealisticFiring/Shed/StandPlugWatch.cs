@@ -16,6 +16,7 @@ namespace RealisticFiring.Shed
         private PlugSocket stand;
         private Collider[] standSense = new Collider[0];
         private ControlImplBase control;
+        private ConnectionHighlight highlight;
         private bool held;
         private bool kept;
 
@@ -23,6 +24,7 @@ namespace RealisticFiring.Shed
         {
             var watch = hose.gameObject.AddComponent<StandPlugWatch>();
             watch.plug = hose.plug;
+            watch.highlight = new ConnectionHighlight(hose);
             // The coupling is small and falls fast enough to pass through a
             // shed's thin floor between physics steps: it is swept.
             foreach (var body in hose.plug.GetComponentsInChildren<Rigidbody>(true))
@@ -59,6 +61,8 @@ namespace RealisticFiring.Shed
                     control.Ungrabbed += _ => { held = false; Restore(); };
                 }
             }
+            // This player's hand only: another's in a session moves the plug without grabbing it here.
+            highlight?.Tick(held && plug != null && plug.State == PluggableObject.PluggableState.Free && !HudPolicy.Hidden);
             if (kept && plug != null && stand != null && Vector3.Distance(plug.transform.position, stand.transform.position) > Clear)
                 Restore();
             if (Time.time >= lookAt)
@@ -67,6 +71,9 @@ namespace RealisticFiring.Shed
                 RecoverIfBuried();
             }
         }
+
+        // The stand put to rest, or gone with the world.
+        private void OnDisable() => highlight?.Clear();
 
         // As the coupling is taken in hand: where the nearest engine takes it.
         private void TellWhereItGoes()

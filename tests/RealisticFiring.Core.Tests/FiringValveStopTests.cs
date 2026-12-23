@@ -5,6 +5,43 @@ namespace RealisticFiring.Core.Tests;
  public class FiringValveStopTests
 {
     [Fact]
+    public void OnlyAShortStationaryGrabClicksOnce()
+    {
+        var grab = new FiringValveGrab();
+        grab.Begin(1f, 0.4f);
+        Assert.True(grab.Held);
+        Assert.True(grab.Release(1.2f, 0.02f, 0.4f, 0f));
+        Assert.False(grab.Held);
+        Assert.False(grab.Release(1.2f, 0.02f, 0.4f, 0f));
+        grab.Begin(2f, 0.4f);
+        grab.Cancel();
+        Assert.False(grab.Release(2.1f, 0.02f, 0.4f, 0f));
+    }
+
+    [Fact]
+    public void ADragThatSnapsBackBeforeReleaseIsNotAClick()
+    {
+        var grab = new FiringValveGrab();
+        grab.Begin(1f, 0.4f);
+        grab.Observe(0.375f);
+        grab.Observe(0.4f);
+        Assert.False(grab.Release(1.1f, 0.02f, 0.4f, 0f));
+    }
+
+    [Theory]
+    [InlineData(1.7f, 0.02f, 0.4f, 0f)] // stalled while held
+    [InlineData(1f, 0.7f, 0.4f, 0f)] // both events delivered after a stall
+    [InlineData(1.1f, 0.02f, 0.4f, -0.3f)] // mouse moved before physics
+    [InlineData(1.1f, 0.02f, 0f, 0f)] // moved at release
+    public void AStallOrDragCannotSetTheStop(float now, float frame, float lever, float travel)
+    {
+        var grab = new FiringValveGrab();
+        grab.Begin(1f, 0.4f);
+        Assert.False(grab.Release(now, frame, lever, travel));
+        Assert.False(grab.Held);
+    }
+
+    [Fact]
     public void WithTheStopOutTheValveIsTheLever()
     {
         var stop = new FiringValveStop();

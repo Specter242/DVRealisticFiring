@@ -6,7 +6,12 @@ using RealisticFiring.Sim;
 
 namespace RealisticFiring.Patches
 {
-    /// <summary>Let a drained, unheated boiler cool during the game's clock skip too.</summary>
+    /// <summary>
+    /// What the engines do while the game skips the clock, by sleeping or fast
+    /// travel: drained, unheated boilers cool, engines standing with a fire in
+    /// burn it and cool with it (<see cref="StandingEngines"/>), and then the
+    /// closed steam circuits lose their steam, to boilers as the hours left them.
+    /// </summary>
     [HarmonyPatch(typeof(DV.TimeAdvance), nameof(DV.TimeAdvance.AdvanceTime))]
     internal static class EmptyBoilerTimeAdvancePatch
     {
@@ -23,6 +28,7 @@ namespace RealisticFiring.Patches
             if (__state && __runOriginal)
             {
                 BoilerWaterRig.CoolEmptyBoilers(amountOfTimeToSkipInSeconds);
+                StandingEngines.Advance(amountOfTimeToSkipInSeconds);
                 EngineSteamPath.AdvanceClosedCircuits(amountOfTimeToSkipInSeconds);
             }
         }
@@ -37,12 +43,28 @@ namespace RealisticFiring.Patches
     [HarmonyPatch(typeof(Boiler), nameof(Boiler.Tick))]
     internal static class BoilerTickPatch
     {
-        private static void Prefix(Boiler __instance, float delta)
+        private static bool Prefix(Boiler __instance, float delta, out BoilerWaterRig __state)
         {
-            if (Net.Follows(SimCars.Of(__instance)))
-                return;
-            if (BoilerWaterRig.TryGet(__instance, out var rig))
+            __state = null;
+            var car = SimCars.Of(__instance);
+            if (Net.Follows(car)) return true;
+            // The shed steps the fire and vessel together by the game clock, once
+            // a first tick has the glass and gauges show what a save loaded.
+            var hasRig = BoilerWaterRig.TryGet(__instance, out var rig);
+            var shed = WatchOrder.AtWork(car) != null;
+            if (shed && (!hasRig || rig.HasTrueSurface)) return false;
+            if (hasRig)
                 rig.BeginTick(delta);
+            if (shed)
+                __state = rig;
+            return true;
+        }
+
+        // What that one tick let flow would show until the shed's own next step.
+        private static void Postfix(Boiler __instance, BoilerWaterRig __state)
+        {
+            if (__state != null && !Net.Follows(SimCars.Of(__instance)))
+                __state.Quiet();
         }
     }
 

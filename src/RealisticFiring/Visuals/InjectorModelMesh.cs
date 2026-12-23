@@ -11,6 +11,36 @@ namespace RealisticFiring.Visuals
     /// <summary>Build the supplied additions and trim an exact stock fitting; no game or simulation state.</summary>
     internal static class InjectorModelMesh
     {
+        // The pieces and the cut fittings every S282's cab wears, kept for the
+        // session and shared: made for each cab, they took 50 ms or more of a
+        // frame as it loaded (tracker #436). Never in a cab's
+        // S282InjectorLifetime.Meshes, which are destroyed with it.
+        private static readonly Dictionary<S282InjectorData.Piece, Mesh> pieces = new Dictionary<S282InjectorData.Piece, Mesh>();
+        private static readonly List<(Mesh Stock, S282InjectorData.Mask Mask, Mesh Cut)> cuts = new List<(Mesh, S282InjectorData.Mask, Mesh)>();
+
+        /// <summary>A piece's mesh, one for every cab: not to be changed or destroyed.</summary>
+        internal static Mesh Shared(S282InjectorData.Piece p)
+        {
+            if (!pieces.TryGetValue(p, out var mesh) || mesh == null)
+                pieces[p] = mesh = Create(p);
+            return mesh;
+        }
+
+        /// <summary>The stock mesh as cut for an earlier cab.</summary>
+        internal static bool TryShared(Mesh stock, S282InjectorData.Mask mask, out Mesh cut)
+        {
+            cuts.RemoveAll(c => c.Stock == null || c.Cut == null);
+            cut = cuts.FirstOrDefault(c => c.Stock == stock && c.Mask == mask).Cut;
+            return cut != null;
+        }
+
+        /// <summary>Keeps a cut for every later cab: not to be changed or destroyed.</summary>
+        internal static Mesh Share(Mesh stock, S282InjectorData.Mask mask, Mesh cut)
+        {
+            cuts.Add((stock, mask, cut));
+            return cut;
+        }
+
         internal static Mesh Create(S282InjectorData.Piece p)
         {
             var mesh = new Mesh { name = "Lilla S282 injector " + p.Name };
@@ -49,21 +79,26 @@ namespace RealisticFiring.Visuals
 
         internal static string GeometryHash(Mesh mesh)
         {
-            using (var bytes = new MemoryStream())
-            using (var writer = new BinaryWriter(bytes))
-            using (var hash = SHA256.Create())
+            // Its counts, places and triangles as bytes, in blocks: number by number took as long as the hash.
+            var vertices = mesh.vertices;
+            var places = new float[vertices.Length * 3];
+            for (var i = 0; i < vertices.Length; i++)
             {
-                writer.Write(mesh.vertexCount);
-                foreach (var v in mesh.vertices) { writer.Write(v.x); writer.Write(v.y); writer.Write(v.z); }
-                writer.Write(mesh.subMeshCount);
-                for (var s = 0; s < mesh.subMeshCount; s++)
-                {
-                    var indices = mesh.GetTriangles(s); writer.Write(indices.Length);
-                    foreach (var i in indices) writer.Write(i);
-                }
-                writer.Flush();
-                return BitConverter.ToString(hash.ComputeHash(bytes.ToArray())).Replace("-", "").ToLowerInvariant();
+                places[3 * i] = vertices[i].x; places[3 * i + 1] = vertices[i].y; places[3 * i + 2] = vertices[i].z;
             }
+            var numbers = new List<int[]> { new[] { mesh.subMeshCount } };
+            for (var s = 0; s < mesh.subMeshCount; s++)
+            {
+                var indices = mesh.GetTriangles(s);
+                numbers.Add(new[] { indices.Length }); numbers.Add(indices);
+            }
+            var bytes = new byte[4 * (1 + places.Length + numbers.Sum(n => n.Length))];
+            Buffer.BlockCopy(new[] { mesh.vertexCount }, 0, bytes, 0, 4);
+            Buffer.BlockCopy(places, 0, bytes, 4, 4 * places.Length);
+            var at = 4 + 4 * places.Length;
+            foreach (var part in numbers) { Buffer.BlockCopy(part, 0, bytes, at, 4 * part.Length); at += 4 * part.Length; }
+            using (var hash = SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
         private static Vector3 V(float[] v) => new Vector3(v[0], v[1], v[2]);

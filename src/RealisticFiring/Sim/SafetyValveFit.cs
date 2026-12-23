@@ -68,6 +68,12 @@ namespace RealisticFiring.Sim
         private static readonly AccessTools.FieldRef<Boiler, float> OpeningNow =
             AccessTools.FieldRefAccess<Boiler, float>("safetyValveOpeningPressure");
 
+        /// <summary>Steam blowing off at <paramref name="boiler"/>'s safety valves now, kg/s, as the game takes it.</summary>
+        public static float Blowing(Boiler boiler) => boiler.safetyValveReadOut.Value * CapacityNow(boiler);
+
+        private static readonly AccessTools.FieldRef<Boiler, float> CapacityNow =
+            AccessTools.FieldRefAccess<Boiler, float>("maxSafetyValveVentRate");
+
         /// <summary>Gauge psi of an absolute pressure in bar.</summary>
         public static float Psi(float bar) => (bar - 1.01325f) * 14.5038f;
 

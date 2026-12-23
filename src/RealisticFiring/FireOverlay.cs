@@ -337,11 +337,17 @@ namespace RealisticFiring
                 Main.Settings.ShakeGrateKey.keyCode != KeyCode.None ? Main.Settings.ShakeGrateKey.keyCode.ToString() : null, WaterComingIn(rig), Readout);
             if (advice.Level == AdviceLevel.Ok && firebox.StokerTableLoaded)
                 advice = new Advice(AdviceLevel.Watch, "Rake the back of the fire to clear the stoker table. Ease the feed or raise the jets to keep it clear.");
-            return advice;
+            return ThenRoad(advice, firebox.Car);
         }
 
-        /// <summary>The next step at the foot of an oil fire's pages.</summary>
-        internal static Advice OilAdvice(OilReading reading, BoilerWaterRig waterRig) => Bursting(waterRig) ?? FiringAdvice.ForOil(reading, Readout);
+        /// <summary>The next step at the foot of an oil fire's pages; with its <paramref name="car"/>, the road ahead of it too.</summary>
+        internal static Advice OilAdvice(OilReading reading, BoilerWaterRig waterRig, TrainCar car = null) =>
+            ThenRoad(Bursting(waterRig) ?? FiringAdvice.ForOil(reading, Readout), car);
+
+        // A lit fire and nothing to do for it: what the road ahead asks. Asked for whatever is said, so that the road
+        // is followed on while the fire wants something, and known once it doesn't.
+        internal static Advice ThenRoad(Advice advice, TrainCar car) =>
+            FiremanRig.TryGet(car, out var fireman) ? FiringAdvice.ThenRoad(advice, fireman.RoadAdvice(Lengths)) : advice;
 
         internal static Card Read(RealisticOilFirebox oil, int page)
         {
@@ -361,7 +367,7 @@ namespace RealisticFiring
             BoilerWaterRig.TryGet(car, out var waterRig);
             WaterGauges(c, rig, waterRig);
             var reading = FireController.ReadOil(oil);
-            c.Advice = OilAdvice(reading, waterRig);
+            c.Advice = OilAdvice(reading, waterRig, car);
 
             switch (page)
             {

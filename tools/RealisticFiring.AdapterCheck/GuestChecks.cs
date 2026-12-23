@@ -63,28 +63,41 @@ namespace RealisticFiring.AdapterCheck
             check(shown && guest.Mode == FiremanMode.Off && guest.Call == FiremanCall.None,
                 "a guest's view gets the host's fireman's mode and call, and a mode that is none is dropped");
 
+            check(EngineerCalls.Notice("L-022", FiremanCall.HeavyAhead) == "L-022: heavy work ahead"
+                  && EngineerCalls.Notice("L-022", FiremanCall.EasingOff) == "L-022: easing off",
+                "another player's call is told with the engine's number");
+            check(AccessTools.Field(typeof(DV.RerailController), "confirmSound")?.FieldType.Name == "AudioClip",
+                "the comms radio still has the tone a call is told with");
+
             CheckFiremanState(check);
 
             var actions = new GuestActions();
             const uint rate = 24;
-            var on = actions.Accept(1, FireAction.HandPumpOn, 0f, 10, 100, rate);
-            var off = actions.Accept(1, FireAction.HandPumpOff, 0f, 11, 100, rate);
-            var lateOn = actions.Accept(1, FireAction.HandPumpOn, 0f, 10, 101, rate);
-            var other = actions.Accept(2, FireAction.HandPumpOn, 0f, 3, 101, rate);
-            var wrapped = actions.Accept(1, FireAction.HandPumpOn, 0f, 2, 102, rate) | true;
+            var on = actions.Accept(1, 5, FireAction.HandPumpOn, 0f, 10, 100, rate);
+            var off = actions.Accept(1, 5, FireAction.HandPumpOff, 0f, 11, 100, rate);
+            var lateOn = actions.Accept(1, 5, FireAction.HandPumpOn, 0f, 10, 101, rate);
+            var other = actions.Accept(2, 5, FireAction.HandPumpOn, 0f, 3, 101, rate);
+            var wrapped = actions.Accept(1, 5, FireAction.HandPumpOn, 0f, 2, 102, rate) | true;
             check(on && off && !lateOn && other && wrapped,
                 "a guest's hand pump is taken in the order sent: an On that lands after its Off is dropped");
+            var call = actions.Accept(1, 5, FireAction.FiremanCall, 1f, 20, 100, rate);
+            var calledOff = actions.Accept(1, 5, FireAction.FiremanCall, 0f, 22, 100, rate);
+            var lateCall = actions.Accept(1, 5, FireAction.FiremanCall, 2f, 21, 101, rate);
+            check(call && calledOff && !lateCall && actions.Accept(2, 5, FireAction.FiremanCall, 1f, 1, 101, rate),
+                "a guest's calls are taken in the order sent: one that lands after it was taken back is dropped");
+            check(actions.Accept(1, 6, FireAction.FiremanCall, 1f, 19, 101, rate) && actions.Accept(1, 6, FireAction.HandPumpOff, 0f, 1, 101, rate),
+                "a guest's call or hand pump on one engine is not dropped for a later one on another");
             actions.Clear();
-            check(!actions.Accept(1, FireAction.Sand, float.NaN, 1, 100, rate) && !actions.Accept(1, FireAction.Shovelful, float.PositiveInfinity, 2, 100, rate)
-                  && actions.Accept(1, FireAction.Sand, 2f, 3, 100, rate) && !actions.Accept(1, FireAction.Sand, 2f, 4, 102, rate)
-                  && actions.Accept(1, FireAction.Shovelful, 3f, 5, 102, rate) && actions.Accept(2, FireAction.Sand, 2f, 1, 102, rate)
-                  && actions.Accept(1, FireAction.Sand, 2f, 6, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate)
-                  && actions.Accept(1, FireAction.FiremanMode, 1f, 7, 100, rate) && actions.Accept(1, FireAction.FiremanMode, 0f, 8, 100, rate),
+            check(!actions.Accept(1, 5, FireAction.Sand, float.NaN, 1, 100, rate) && !actions.Accept(1, 5, FireAction.Shovelful, float.PositiveInfinity, 2, 100, rate)
+                  && actions.Accept(1, 5, FireAction.Sand, 2f, 3, 100, rate) && !actions.Accept(1, 5, FireAction.Sand, 2f, 4, 102, rate)
+                  && actions.Accept(1, 5, FireAction.Shovelful, 3f, 5, 102, rate) && actions.Accept(2, 5, FireAction.Sand, 2f, 1, 102, rate)
+                  && actions.Accept(1, 5, FireAction.Sand, 2f, 6, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate)
+                  && actions.Accept(1, 5, FireAction.FiremanMode, 1f, 7, 100, rate) && actions.Accept(1, 5, FireAction.FiremanMode, 0f, 8, 100, rate),
                 "a guest's action with no number for a value is dropped, and the same one comes no faster than a hand works, each guest and action on its own");
             actions.Clear();
-            check(actions.Accept(1, FireAction.Wood, 0f, 1, 100, rate) && !actions.Accept(1, FireAction.Wood, 0f, 2, 101, rate)
-                  && actions.Accept(1, FireAction.Rag, 0.06f, 3, 101, rate) && !actions.Accept(1, FireAction.Rag, float.NaN, 4, 200, rate)
-                  && actions.Accept(1, FireAction.Wood, 0f, 5, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate),
+            check(actions.Accept(1, 5, FireAction.Wood, 0f, 1, 100, rate) && !actions.Accept(1, 5, FireAction.Wood, 0f, 2, 101, rate)
+                  && actions.Accept(1, 5, FireAction.Rag, 0.06f, 3, 101, rate) && !actions.Accept(1, 5, FireAction.Rag, float.NaN, 4, 200, rate)
+                  && actions.Accept(1, 5, FireAction.Wood, 0f, 5, 100 + (uint)(GuestActions.LeastInterval * rate) + 1, rate),
                 "a guest's own wood and rags go into the host's fire no faster than a hand lays them, and a rag's oil that is no number is dropped");
 
             var hello = new Multiplayer.HelloPacket { Version = "1.2.3\n" + new string('x', 500), Shape = new string('s', 5000) };
@@ -100,6 +113,12 @@ namespace RealisticFiring.AdapterCheck
                   && whole && gotAction.Car == 7 && gotAction.Zone == 3 && gotAction.Direction == 1 && gotAction.Value == 2.5f && gotAction.Seq == 65535
                   && gotPolicy.Hidden && gotPolicy.Seq == 40000,
                 "a guest's hello is cut to length and to printable characters before the host shows it, and the action and display-rule packets carry their order");
+
+            var shovel = new Multiplayer.FireActionPacket { Action = (byte)FireAction.Shovelful, Zone = (sbyte)GrateZone.FrontRight,
+                Direction = NetActions.HalfRow, Value = 6f };
+            check(RoundTrip(shovel.Serialize, gotAction.Deserialize) && gotAction.Action == shovel.Action
+                  && gotAction.Zone == shovel.Zone && gotAction.Direction == NetActions.HalfRow && gotAction.Value == shovel.Value,
+                "Multiplayer carries the two-column shovel target and its mass in one request");
 
             var fittings = new Multiplayer.FittingsPacket { Arch = true, Booster = true, Snifting = true, ByPass = true, AutoFireDoor = true, Seq = 41000 };
             var gotFittings = new Multiplayer.FittingsPacket();

@@ -189,6 +189,11 @@ namespace RealisticFiring.Core
                 : $"Ash is building on the grate: give it a shake with the throttle eased (half a stroke of the fire-dump lever{key}).";
         }
 
+        /// <summary>Whether the coal itself has caught, this much of it burning, kg: the wood has done its work.</summary>
+        public static bool Caught(FireModel fire) => fire.FireOn && fire.BurningMass >= CaughtCoal;
+
+        private const float CaughtCoal = 0.5f;
+
         /// <summary>Raising steam standing, a bed over this many times the automatic fireman's thin cold bed is too thick for natural draft.</summary>
         public const float ThickColdBed = 2f;
 
@@ -250,7 +255,7 @@ namespace RealisticFiring.Core
                 return new Advice(AdviceLevel.Watch, fire.StarterMass > 0f
                     ? "Wood is laid: oil a rag, light it with the lighter, and throw it onto the wood. Four or more pieces together keep each other burning."
                     : "The fire's out: take wood and a rag from the supplies at an engine shed or loco track, and lay four or more pieces together through the open door.");
-            if (fire.StarterAlight && fire.BurningMass < 0.5f)
+            if (fire.StarterAlight && !Caught(fire))
             {
                 // Established: flames over most of a zone's wood, keeping
                 // themselves going without the rag.
@@ -312,6 +317,9 @@ namespace RealisticFiring.Core
                 return new Advice(AdviceLevel.Watch, "Dirty water and the glass hasn't been blown through lately: crack its bottom cock to see it's free.");
             return new Advice(AdviceLevel.Ok, "Steady fire. Keep firing light and often.");
         }
+
+        /// <summary>The road ahead (<see cref="RoadAdvisor"/>) comes after everything else: said only where there is nothing to do.</summary>
+        public static Advice ThenRoad(Advice advice, Advice? road) => advice.Level == AdviceLevel.Ok && road.HasValue ? road.Value : advice;
 
         private static Advice RagAdvice(FireModel fire)
         {

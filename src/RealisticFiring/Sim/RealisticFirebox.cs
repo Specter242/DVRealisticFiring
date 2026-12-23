@@ -49,7 +49,10 @@ namespace RealisticFiring.Sim
             AccessTools.FieldRefAccess<PortReference, Port>("port");
 
         private readonly float startupMaxPressure;
-        private readonly ShovelDelivery shovel;
+        private ShovelDelivery shovel;
+        private readonly FireboxDefinition definition;
+        private readonly Port coalCapacity;
+        private Patches.RearrangedPowerBoost.View boostView;
         private readonly FireDump fireDump = new FireDump();
 
         private readonly PortReference coalDumpControl;
@@ -101,8 +104,10 @@ namespace RealisticFiring.Sim
         public RealisticFirebox(FireboxDefinition fDef, TrainCar car)
             : base(fDef.ID)
         {
+            definition = fDef;
             Car = car;
             Fees = new OwnedEngineFees(car);
+            Order = new WatchOrder(car);
             SmokeFees.Fees = Fees;
             startupMaxPressure = fDef.startupMaxPressure;
             Model = new FireModel(new FireboxParameters(
@@ -124,7 +129,7 @@ namespace RealisticFiring.Sim
             // Same ports, IDs, and default values as the stock Firebox.
             intakeWaterContent = AddPortReference(fDef.intakeWaterContent);
             coalDumpControl = AddPortReference(fDef.coalDumpControl, 0.5f);
-            AddPort(fDef.coalCapacityReadOut, fDef.maxCoalCapacity);
+            coalCapacity = AddPort(fDef.coalCapacityReadOut, fDef.maxCoalCapacity);
             coalLevelReadOut = AddPort(fDef.coalLevelReadOut);
             coalLevelNormalizedReadOut = AddPort(fDef.coalLevelNormalizedReadOut);
             coalControlExtIn = AddPort(fDef.coalControlExtIn);
@@ -145,6 +150,19 @@ namespace RealisticFiring.Sim
             oxygenAvailabilityReadOut = AddPort(fDef.oxygenAvailabilityReadOut);
 
             coalControlExtIn.ValueUpdatedInternally += OnCoalDelivered;
+        }
+
+        internal Firebox BoostView => boostView ?? (boostView = new Patches.RearrangedPowerBoost.View(this, definition));
+
+        internal void SetCapacity(float capacity)
+        {
+            if (capacity != Model.Parameters.MaxCoalCapacity)
+            {
+                Model.SetCapacity(capacity);
+                shovel = new ShovelDelivery(Model.Parameters);
+            }
+            coalCapacity.Value = capacity;
+            UpdateCoalLevel();
         }
 
         public TrainCar Car { get; }
@@ -181,6 +199,10 @@ namespace RealisticFiring.Sim
 
         /// <summary>The ash dump's and town smoke's fees: on the stock meter, or at the career manager on an owned engine.</summary>
         internal OwnedEngineFees Fees { get; }
+        internal WatchOrder Order { get; }
+
+        /// <summary>How the engine was fired on its current or last run.</summary>
+        internal EngineRun Run { get; } = new EngineRun(oil: false);
 
         /// <summary>
         /// Each livery's grate slope, in degrees, as measured from its coal
@@ -503,9 +525,9 @@ namespace RealisticFiring.Sim
         /// unaimed, where the fire needs it: the player's own, or a multiplayer
         /// client's on the host. Returns the coal accepted.
         /// </summary>
-        public float DeliverShovelful(float mass, GrateZone? zone, DoorAimSample? aim = null)
+        public float DeliverShovelful(float mass, GrateZone? zone, DoorAimSample? aim = null, bool guestHalfRow = false)
         {
-            var accepted = shovel.Deliver(Model, mass, zone);
+            var accepted = shovel.Deliver(Model, mass, zone, aim?.Keypad.HalfRow ?? guestHalfRow);
             LastDeliveryMass = accepted;
             LastDeliveryAim = aim;
             UpdateCoalLevel();
@@ -525,13 +547,15 @@ namespace RealisticFiring.Sim
         /// with where it was aimed, and lands in this view's fire at once so
         /// firing feels immediate; the host's next update settles it.
         /// </summary>
-        public void DeliverFromClient(float mass)
+        public void DeliverFromClient(float mass) => DeliverFromClient(mass, TakeFreshAim());
+
+        internal void DeliverFromClient(float mass, DoorAimSample? aim)
         {
-            var aim = TakeFreshAim();
-            shovel.Deliver(Model, mass, aim?.Zone);
-            LastDeliveryMass = mass;
+            var halfRow = aim?.Keypad.HalfRow == true;
+            LastDeliveryMass = shovel.Deliver(Model, mass, aim?.Zone, halfRow);
             LastDeliveryAim = aim;
-            Net.TrySend(Car, FireAction.Shovelful, aim.HasValue ? (int)aim.Value.Zone : -1, value: mass);
+            Net.TrySend(Car, FireAction.Shovelful, aim.HasValue ? (int)aim.Value.Zone : -1,
+                direction: halfRow ? NetActions.HalfRow : -1, value: mass);
         }
 
         /// <summary>The last tick's stoker reading, if a stoker feeds this firebox.</summary>
@@ -611,6 +635,12 @@ namespace RealisticFiring.Sim
 
         public override void Tick(float delta)
         {
+            if (Order.InCharge)
+            {
+                // The crew burn the coal; the stack shows it.
+                Smoke.Step(delta, Model);
+                return;
+            }
             RefreshFittings();
             FollowCoal(delta);
             if (Net.Follows(Car))
@@ -696,6 +726,7 @@ namespace RealisticFiring.Sim
             SmokeFees.Tick(delta, coalEnvDamage, Car, SmokeNuisance.CoalSmoke(Model), Model.FireOn && Model.ConsumptionRate > 0f,
                 boilerPressure.Value < startupMaxPressure && Mathf.Abs(forwardSpeed.Value) < 1f);
             Fees.Tick(delta);
+            Run.Tick(Car, delta, Model.FireOn, forwardSpeed.Value, consumed, SmokeNuisance.CoalSmoke(Model), Model.Parameters.MaxCombustionRate);
 
             fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
             heatReadOut.Value = Model.Heat;
@@ -706,6 +737,40 @@ namespace RealisticFiring.Sim
             UpdateCoalLevel();
             DecayRecentSlice(delta);
             TrackDoor(delta);
+        }
+
+        /// <summary>
+        /// Leaves the fire standing over a clock skip of <paramref name="seconds"/>
+        /// (<see cref="StandingEngines"/>), the engine's controls as they stand.
+        /// Sleeping sets every engine's controls to neutral just before it skips
+        /// the clock, the power off among them, which puts a fire out
+        /// (<see cref="KeepFire"/>): it is taken back, and the fire burns, or
+        /// burns out, by its coal. With no fire the boiler still cools.
+        /// </summary>
+        internal bool StandThroughSkip(float seconds, BoilerWaterRig water, Func<float, StandingDraft> draft, out StandingResult result, EngineWatch watch = null)
+        {
+            result = default;
+            if (IntakeWater > 0.5f || !water.CanStandThroughSkip)
+                return false;
+            KeepFire();
+            if (!water.StandThroughSkip(new StandingConditions { Watch = watch, Draft = draft, Door = DoorOpening, Jets = JetOpening },
+                    (boiler, steel, left) => StandingEngine.Stand(seconds, Model, steel, boiler, left), out result))
+                return false;
+            if (watch != null && (watch.Banked || watch.RaiseSteam))
+            {
+                DoorControlPort?.ExternalValueUpdate(0f);
+                jetsPort?.ExternalValueUpdate(0f);
+            }
+            if (result.Burned > 0f && !Patches.ServiceGrace.Holds(Car))
+                coalEnvDamage.Value += result.Burned;
+            fireOnReadOut.Value = Model.FireOn ? 1f : 0f;
+            heatReadOut.Value = Model.Heat;
+            smokeDensityReadOut.Value = Model.SmokeDensity;
+            combustionRateNormalizedReadOut.Value = Model.CombustionRateNormalized;
+            temperatureReadOut.Value = Model.Temperature;
+            oxygenAvailabilityReadOut.Value = Model.OxygenAvailability;
+            UpdateCoalLevel();
+            return true;
         }
 
         // Logs each door opening with the fire as it was, and each closing with
@@ -980,6 +1045,8 @@ namespace RealisticFiring.Sim
             var data = new JObject();
             SmokeFees.Save(data);
             Fees.Save(data);
+            Run.Save(data);
+            Order.Save(data);
             if (Model.FireOn)
                 data.SetBool(FireOnSaveKey, true);
             data.SetFloat(CoalMassSaveKey, Model.CoalMass);
@@ -1001,6 +1068,8 @@ namespace RealisticFiring.Sim
                 savedData = RealisticOilFirebox.ReturnToCoal(savedData);
             SmokeFees.Restore(savedData);
             Fees.Restore(savedData);
+            Run.Restore(savedData);
+            Order.Restore(savedData);
             var fireOn = savedData.GetBool(FireOnSaveKey) == true;
             var coalMass = savedData.GetFloat(CoalMassSaveKey) ?? 0f;
 

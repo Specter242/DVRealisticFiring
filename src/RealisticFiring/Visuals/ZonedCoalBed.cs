@@ -268,12 +268,18 @@ namespace RealisticFiring.Visuals
             return over;
         }
 
+        // Update supplies a visual hint for this frame only. Never put it in
+        // HoverAim, which the firebox consumes when coal actually arrives.
+        private GrateZone? toolPreview;
+        internal void PreviewTool(GrateZone zone) => toolPreview = zone;
+
         private void LateUpdate()
         {
 #if !PUBLIC_RELEASE
             var start = PerfMeter.Start();
 #endif
             UpdateBed();
+            toolPreview = null;
 #if !PUBLIC_RELEASE
             PerfMeter.Stop(PerfSection.CoalBed, start);
 #endif
@@ -303,7 +309,7 @@ namespace RealisticFiring.Visuals
 
             var fire = firebox.Model;
             var aim = firebox.HoverAim;
-            var aimed = aim.HasValue && aim.Value.IsLiveAt(Time.time) ? aim.Value.Zone : (GrateZone?)null;
+            var aimed = toolPreview ?? (aim.HasValue && aim.Value.IsLiveAt(Time.time) ? aim.Value.Zone : (GrateZone?)null);
             var pulse = 0.6f + 0.4f * Mathf.Sin(Time.time * 8f);
             fireForcing = fire.FireForcing;
 

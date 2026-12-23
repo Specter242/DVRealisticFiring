@@ -82,6 +82,54 @@ public class ShovelDeliveryTests
         Assert.Equal(0f, elsewhere, 4);
     }
 
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(5f)]
+    [InlineData(6f)]
+    [InlineData(12f)]
+    public void SixHalfRowThrowsCoverAllNineZonesEvenly(float mass)
+    {
+        var fire = new FireModel(S282);
+        var delivery = new ShovelDelivery(S282);
+        for (var row = 0; row < GrateLayout.Rows; row++)
+        foreach (var column in new[] { 0, 2 })
+            Assert.Equal(mass, delivery.Deliver(fire, mass, GrateLayout.At(row, column), halfRow: true), 4);
+
+        Assert.Equal(6f * mass, fire.CoalMass, 4);
+        Assert.All(fire.Zones, zone => Assert.Equal(2f * mass / 3f, zone.Fresh, 4));
+    }
+
+    [Theory]
+    [InlineData(GrateZone.BackLeft, GrateZone.UnderDoor)]
+    [InlineData(GrateZone.MidRight, GrateZone.Center)]
+    [InlineData(GrateZone.FrontRight, GrateZone.Front)]
+    public void HalfRowSharesOnlyTheAcceptedCoalBeforeSpill(GrateZone side, GrateZone middle)
+    {
+        var fire = new FireModel(S060, new FireTuning { ShovelSpill = 0f });
+        var delivery = new ShovelDelivery(S060);
+        fire.AddCoalEvenly(54f);
+        fire.FeedMoisture = CoalMoisture.Soaked;
+
+        Assert.Equal(6f, delivery.Deliver(fire, 8f, side, halfRow: true), 4);
+        Assert.Equal(0f, delivery.Deliver(fire, 2f, side, halfRow: true));
+        Assert.Equal(60f, fire.CoalMass, 4);
+        Assert.Equal(10f, fire.Zones[(int)side].Fresh, 4);
+        Assert.Equal(8f, fire.Zones[(int)middle].Fresh, 4);
+        Assert.Equal(6f * (CoalMoisture.WaterPerKg(CoalMoisture.Soaked) - CoalMoisture.WaterPerKg(CoalMoisture.Delivered)),
+            fire.FreshWater, 4);
+    }
+
+    [Fact]
+    public void HalfRowSpillsLikeTwoPointThrowsInTheSameRow()
+    {
+        var fire = new FireModel(S060);
+        var reference = new FireModel(S060);
+        new ShovelDelivery(S060).Deliver(fire, 6f, GrateZone.FrontLeft, halfRow: true);
+        reference.AddCoal(4f, GrateZone.FrontLeft);
+        reference.AddCoal(2f, GrateZone.Front);
+        Assert.Equal(reference.Zones.Select(z => z.Fresh), fire.Zones.Select(z => z.Fresh));
+    }
+
     [Fact]
     public void DeliveryStopsAtCapacity()
     {

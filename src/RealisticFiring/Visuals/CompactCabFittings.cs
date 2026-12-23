@@ -12,12 +12,9 @@ namespace RealisticFiring.Visuals
     // dimensions are meters. The cab frame follows the interior across reloads.
     internal static class CompactCabFittings
     {
-        internal const string Jk3 = "Jk3A";
-        internal static bool EightF(string id) => id == "em_lms_8f_loc_black" || id == "em_lms_8f_loc_grey";
-        internal static bool Fowler(string id) => id == "em_fowler_4f_44422" || id == "em_fowler_4f_4027";
-        internal static bool Fits(string id) => id == Jk3 || EightF(id) || Fowler(id);
-        internal static float Deck(string id) => id == Jk3 ? 1.222f : Fowler(id) ? 1.6611f : 1.6745f;
-        internal static float SideFrame(string id) => id == Jk3 ? -.579f : Fowler(id) ? -.6519f : -.620f;
+        internal static bool Fits(string id) => LocomotiveProfiles.For(id)?.Cab.CompactCab != null;
+        internal static float Deck(string id) => LocomotiveProfiles.For(id)?.Cab.CompactCab?.Deck ?? 1.6745f;
+        internal static float SideFrame(string id) => LocomotiveProfiles.For(id)?.Cab.CompactCab?.SideFrame ?? -.620f;
 
         private static readonly Vector3 X = Vector3.right, Y = Vector3.up, Z = Vector3.forward;
         private static readonly Vector3 Origin = Vector3.zero;
@@ -124,10 +121,10 @@ namespace RealisticFiring.Visuals
         // Keep CAB.113's own wall brackets, spindles and turning parts. Add the
         // packed lower body and an inboard water line through the footplate.
         internal static void Water(Transform parent, Transform control, Transform frame, Rotary spec,
-            Vector3 pivot, float side, int layer)
+            Vector3 pivot, float side, int layer, float deckY)
         {
             var deck = frame.InverseTransformPoint(pivot);
-            deck.y = 1.6745f;
+            deck.y = deckY;
             var mount = Mount(parent, frame, deck, "water regulator base");
             var inward = -side * X;
             var pipe = inward * .073f;

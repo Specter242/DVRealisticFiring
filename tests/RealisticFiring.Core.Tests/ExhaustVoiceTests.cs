@@ -255,6 +255,72 @@ public class ExhaustVoiceTests
         Assert.Equal(2.05, clock.Stamp(0.334f, 2.0f, 2.05), 6);
     }
 
+    [Fact]
+    public void A_parked_or_distant_engine_holds_no_channel()
+    {
+        var gate = new VoiceGate();
+        // Parked in reach from the start, and at work out of reach: never opened, never played.
+        for (var t = 0f; t < 10f; t += 0.1f)
+        {
+            gate.Step(reached: true, sounds: VoiceGate.Sounds(0f, 0f), now: t);
+            Assert.False(gate.Open || gate.Plays);
+        }
+        for (var t = 10f; t < 20f; t += 0.1f)
+        {
+            gate.Step(reached: false, sounds: VoiceGate.Sounds(2f, 0f), now: t);
+            Assert.False(gate.Open || gate.Plays);
+        }
+        // It comes into reach at work: at once.
+        gate.Step(true, true, 20f);
+        Assert.True(gate.Open && gate.Plays);
+        // It stops: open while the echoes ring out, then faded, then its source stopped.
+        gate.Step(true, false, 20f + VoiceGate.Lingers - 0.01f);
+        Assert.True(gate.Open && gate.Plays);
+        gate.Step(true, false, 20f + VoiceGate.Lingers + 0.01f);
+        Assert.True(!gate.Open && gate.Plays);
+        gate.Step(true, false, 20f + VoiceGate.Lingers + VoiceGate.Fades + 0.01f);
+        Assert.False(gate.Open || gate.Plays);
+        // It starts again, then goes out of reach or is switched off: faded before its source stops.
+        gate.Step(true, true, 30f);
+        Assert.True(gate.Open && gate.Plays);
+        gate.Step(false, true, 30.1f);
+        Assert.True(!gate.Open && gate.Plays);
+        gate.Step(false, true, 30f + VoiceGate.Fades + 0.01f);
+        Assert.False(gate.Open || gate.Plays);
+    }
+
+    [Fact]
+    public void A_crawl_and_a_steady_blow_keep_the_voice_open()
+    {
+        Assert.True(VoiceGate.Sounds(0.01f, 0f));
+        Assert.True(VoiceGate.Sounds(-0.01f, 0f));
+        Assert.True(VoiceGate.Sounds(0f, 0.01f));
+        Assert.False(VoiceGate.Sounds(0f, 0f));
+        Assert.False(VoiceGate.Sounds(float.NaN, float.NaN));
+    }
+
+    [Fact]
+    public void The_voice_has_faded_by_the_time_its_source_stops()
+    {
+        var voice = new ExhaustVoice(ExhaustSpecs.For(new ChuffEngine().Figures(2, 0.6f, 0.7f, 1)), new ExhaustTuning(), Rate, 7) { Open = 1f };
+        var buffer = new float[512];
+        var t = 0.0;
+        void Run(double seconds)
+        {
+            for (var end = t + seconds; t < end; t += (double)buffer.Length / Rate)
+            {
+                voice.Post(new ExhaustDrive { Crank = 2.0 * t % 1.0, TurnsPerSecond = 2f, Cutoff = 0.6f, Chest = 10f, Time = t });
+                Array.Fill(buffer, 1f);
+                voice.Fill(buffer, 1, t);
+            }
+        }
+        Run(1.0);
+        Assert.Contains(buffer, v => v != 0f);
+        voice.Open = 0f;
+        Run(VoiceGate.Fades);
+        Assert.All(buffer, v => Assert.Equal(0f, v));
+    }
+
     [Theory]
     [InlineData(2.0f)]
     [InlineData(-2.0f)]

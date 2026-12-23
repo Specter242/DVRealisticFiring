@@ -23,10 +23,26 @@
     <ProjectReference Include="../../src/RealisticFiring.StackEffects/RealisticFiring.StackEffects.csproj" />
   </ItemGroup>
 
+  <!-- The public export omits the DvMp add-on and its offline checks.
+       A local copy of the API alone cannot enable them. -->
+  <PropertyGroup>
+    <DvMpApiDir Condition="'$(DvMpApiDir)' == ''">$(HOME)/Code/personal/DVMultiplayerRewrite/src/DvMp.Api/bin/Release/net48</DvMpApiDir>
+    <WithDvMp Condition="Exists('$(DvMpApiDir)/DvMp.Api.dll')
+                         and Exists('../../src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj')
+                         and Exists('DvMpChecks.cs')">true</WithDvMp>
+    <DefineConstants Condition="'$(WithDvMp)' == 'true'">$(DefineConstants);DVMP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WithDvMp)' == 'true'">
+    <ProjectReference Include="../../src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj" />
+    <Reference Include="DvMp.Api" HintPath="$(DvMpApiDir)/DvMp.Api.dll" />
+  </ItemGroup>
+
   <ItemGroup>
     <Reference Include="0Harmony" HintPath="$(DvModManagerDir)/0Harmony.dll" />
     <Reference Include="UnityModManager" HintPath="$(DvModManagerDir)/UnityModManager.dll" />
     <Reference Include="Assembly-CSharp" HintPath="$(DvManagedDir)/Assembly-CSharp.dll" />
+    <Reference Include="DV.Localization" HintPath="$(DvManagedDir)/DV.Localization.dll" />
+    <Reference Include="DV.UI" HintPath="$(DvManagedDir)/DV.UI.dll" />
     <Reference Include="DV.CharacterController" HintPath="$(DvManagedDir)/DV.CharacterController.dll" />
     <Reference Include="DV.Interaction" HintPath="$(DvManagedDir)/DV.Interaction.dll" />
     <Reference Include="Rewired_Core" HintPath="$(DvManagedDir)/Rewired_Core.dll" />

@@ -174,6 +174,8 @@ namespace RealisticStackEffects
 #else
             var eye = PlumeCapture.HeldAt ?? (eyeCamera != null ? eyeCamera.transform.position : (Vector3?)null);
 #endif
+            // Built-in distance fog alone misses the game's local valley fog.
+            var fog = eye.HasValue ? PlumeWeather.Fog : 0f;
             var axis = local ? Vector3.up : space.up;
             var carried = local ? Vector3.zero : stackVelocity;
             var air = local ? space.InverseTransformDirection(past) : wind;
@@ -219,6 +221,8 @@ namespace RealisticStackEffects
                     JetWidth = Look.JetWidth,
                     Fray = Look.Fray,
                     Eddies = Look.Eddies,
+                    LocalGusts = Look.LocalGusts,
+                    IdleWisps = Look.IdleWisps,
                     RiseShown = Look.RiseShown,
                     NearRise = Look.NearRise,
                     JetShear = Look.JetShear,
@@ -254,7 +258,8 @@ namespace RealisticStackEffects
                     Shape = Look.PlumeShape > 0f,
                     ToSun = local ? space.InverseTransformDirection(toSun) : toSun,
                     HasEye = eye.HasValue,
-                    Eye = eye.HasValue ? (local ? space.InverseTransformPoint(eye.Value) : eye.Value) : Vector3.zero,
+                    Eye = eye.HasValue ? SimulationPoint(system, eye.Value) : Vector3.zero,
+                    Fog = fog,
                     ShadowDensity = Look.SunShadow > 0f ? Look.ShadowDensity : 0f,
                     BillowAge = Look.BillowAge,
                     Puffs = rollingPuffs,
@@ -300,6 +305,9 @@ namespace RealisticStackEffects
             if (!intendedSizes.TryGetValue(system, out var sizes))
                 intendedSizes[system] = sizes = new SeedMemory<float>();
             var streaks = system == jet && jetVelocityScale > 0f;
+            var jetTransmission = system == jet && fog > 0f
+                ? PlumeClimate.SmokeTransmission(fog, (eye.Value - space.position).sqrMagnitude)
+                : 1f;
             for (var i = 0; i < count; i++)
             {
                 var particle = buffer[i];
@@ -348,7 +356,9 @@ namespace RealisticStackEffects
                 if (system == jet && jetParcels.TryRecall(particle.randomSeed, out var jetParcel))
                 {
                     var age = Mathf.Max(0f, particle.startLifetime - particle.remainingLifetime);
-                    particle.startColor = JetColor(jetParcel, age, Vector3.Dot(particle.position - zoneTop, up));
+                    var jetColor = JetColor(jetParcel, age, Vector3.Dot(particle.position - zoneTop, up));
+                    jetColor.a *= jetTransmission;
+                    particle.startColor = jetColor;
                 }
 
                 if (streaks)

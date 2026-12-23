@@ -240,6 +240,15 @@ namespace RealisticFiring.Sim
                 Resolve();
             if (!(delta > 0f))
                 return;
+            if (WatchOrder.AtWork(car) != null)
+            {
+                // The shed crew fire by hand, whatever its valves were left at.
+                coalConsume.Value = 0f;
+                stokingNormalized.Value = 0f;
+                steamConsumption.Value = 0f;
+                firebox?.Unstoke();
+                return;
+            }
             if (!Fitted)
             {
                 // Not bought: it feeds nothing, draws no coal or steam, and the

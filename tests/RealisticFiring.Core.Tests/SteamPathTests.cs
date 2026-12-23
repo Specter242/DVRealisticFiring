@@ -268,8 +268,9 @@ public class SteamPathTests
         path.Step(double.NaN, 200, 350, 0.5, 2, 0.1);
         Assert.Equal(4, path.Mass, 10);
         for (var i = 0; i < 100; i++) path.Step(14, 200, 350, 0.5, 2, 0.02);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) path.Step(14, 200, 350, 0.5, 2, 0.02);
-        Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+        Assert.Equal(0, FireTestKit.Allocated(() =>
+        {
+            for (var i = 0; i < 1000; i++) path.Step(14, 200, 350, 0.5, 2, 0.02);
+        }));
     }
 }

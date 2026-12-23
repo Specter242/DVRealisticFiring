@@ -61,7 +61,7 @@ namespace RealisticFiring
         }
 
         internal static bool EffectiveRealisticCylinders =>
-            hostSettings.HasValue ? hostSettings.Value.RealisticCylinders : Settings != null && Settings.RealisticCylinders;
+            Patches.CorePatches.Cylinders && (hostSettings.HasValue ? hostSettings.Value.RealisticCylinders : Settings != null && Settings.RealisticCylinders);
 
         internal static bool EffectiveCabooseStove =>
             hostSettings.HasValue ? hostSettings.Value.CabooseStove : Settings == null || Settings.CabooseStove;
@@ -229,9 +229,8 @@ namespace RealisticFiring
                 PlumeTestBed.Restore(Settings.PlumeTestBed);
 #endif
             session = Session.From(Settings);
-            ReplacementEnabled = session.RealisticFireboxes;
-            RealisticSmokeEnabled = session.RealisticSmoke;
-            RealisticInjectorsEnabled = session.RealisticInjectors;
+            modEntry.Logger.Log($"Settings changed: {BugReport.Changed(Settings)}");
+            SyncSessionFlags();
             var settingsMenu = new SettingsMenu();
             modEntry.OnGUI = entry => settingsMenu.Draw(Settings, StackEffectsLink.HandedOff);
             modEntry.OnSaveGUI = entry => Settings.Save(entry);
@@ -244,6 +243,13 @@ namespace RealisticFiring
             if (FailedPatches.Count > 0)
                 modEntry.Logger.Error($"{FailedPatches.Count} of Realistic Firing's patches failed and the rest loaded: {string.Join(", ", FailedPatches)}. " +
                                       "Another mod, or a game update, may be in the way; please send this log with a bug report.");
+            var stock = Patches.CorePatches.Note(FailedPatches);
+            if (stock != null)
+            {
+                session = Session.From(Settings);
+                SyncSessionFlags();
+                modEntry.Logger.Error($"Left stock this session, as they can't work with only some of their patches: {stock}.");
+            }
             Patches.TickGuard.Install(harmony, types, error => modEntry.Logger.Error(error));
 
             // The patches are in by now and stay in: each step after them on
@@ -266,6 +272,9 @@ namespace RealisticFiring
             Step(modEntry, "Stack Effects link", () => StackEffectsLink.TryStart(modEntry));
             Step(modEntry, "stereo keyword", StereoKeyword.Install);
             Step(modEntry, "note of other firemen", Sim.FiremanRig.NoteRivals);
+            // Only cabs with our fire in them wear these.
+            if (ReplacementEnabled)
+                Step(modEntry, "model files", Visuals.ModelFiles.Preload);
             Step(modEntry, "maker fits", () => Sim.MakerFitRegistry.LoadFromModDirectory(modEntry.Path, modEntry.Logger.Log, modEntry.Logger.Warning));
             modEntry.Logger.Log(ReplacementEnabled
                 ? $"Realistic fireboxes enabled for {string.Join(", ", FireboxRegistry.SupportedLiveries)}"

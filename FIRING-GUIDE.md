@@ -25,9 +25,11 @@ least coal or oil. For what each control does, see the README.
 
 Carry the firing tablet or fit it to a large gadget mount in the cab. Steam
 starting equipment that includes a shovel includes a tablet too; buy one
-beside the clinometer or use **Controls → Equipment → Give firing tablet**
+beside the clinometer or use **General → Equipment → Give firing tablet**
 in the mod's settings (F8). Each tablet saves its selected page. On desktop,
-use mouse mode to press the tabs and buttons while holding it.
+use mouse mode to press the tabs and buttons while holding it. With the
+Comms Tablet mod installed, these pages are its Firing app instead, and no
+firing tablet is given.
 
 The **Fire**, **Water**, and **Engine** pages show the readings and advice
 also available through F6. A mounted tablet reads its engine; a held tablet
@@ -44,7 +46,8 @@ Open **Fireman** to give the automatic fireman orders:
 Before a pull, press **Heavy Work Ahead** to build the fire and fill the
 boiler. Before shutting off or stopping, press **Easing Off** to let the
 fire burn down and fill the boiler. Press an active call again to cancel
-it. The page shows his status and warnings; F7 still opens the separate
+it. In multiplayer everyone else aboard is told of the call, so use it for
+a player who is firing too, with the fireman off. The page shows his status and warnings; F7 still opens the separate
 fireman controls.
 
 You can take over a control he is working: move it and it is yours for a
@@ -57,8 +60,19 @@ Open **Check** for the step-by-step checklists: cold starts on coal and
 oil, injectors and water, cleaning the fire, the stoker, and drifting and
 layover. They tick off as you work. The same checklists come on paper in
 the **Firing checklists** booklet, one a page. Steam starting equipment
-includes one once; buy another beside the clinometer or use **Controls →
+includes one once; buy another beside the clinometer or use **General →
 Equipment → Give firing checklists** (F8).
+
+After a run, press **Firing Report** on the same page. It shows the fuel and
+water you used, how your fuel stood against par, the steam lost at the safety
+valves, the heavy smoke, the lowest water in the glass, and what is left for
+the next crew, with one tip for the next run. Compare the figures per kilometer
+between runs.
+
+Open **Fleet** to look after an engine while you are away. Use **Prev**
+and **Next** to find its number. You can give orders from anywhere. In
+multiplayer the host gives them. **Upgrades** on this page shows the
+engine's fittings. Press **Watch** to return.
 
 ## Hand firing coal
 
@@ -72,14 +86,20 @@ takes about three times its share of air and chills the fire: fill holes
 before anything else. An S282 or S060 without its arch draws the other way;
 see [Upgrades](#upgrades-and-how-they-change-the-firing).
 
-**Aim each shovelful** where the overlay shows the coal running short, by
-where you point in the open firehole, read like a keypad: the top third
-throws to the front (left, middle, right), the middle third to the sides
-and center, the bottom third to the back corners and under the door. The
-zone is named under the crosshair, and the keypad is drawn on the door as
-you aim (a setting turns it off). If you'd rather aim at the spot on the
-fire you look at, set **Firing → Aiming method** to **Grate** (F8); on some engines the
-front of the box is out of sight through the door.
+**Aim each shovelful** where the overlay shows the coal running short.
+Aim high in the open firehole to reach the front of the grate, halfway up
+for the middle, or low for the back. The crosshair names the zone.
+The S060, JK3, LMS 4F and BorING's four narrow-gauge engines have two
+targets per row, left and right. Before the coal spills, two thirds of
+each shovelful go to the side you aim at and one third to the center of
+that row. For an even round, throw the same amount at each of the six
+targets. Other engines also have a center target in each row.
+
+To aim directly at the center of any row, including under the door,
+choose **F8 → Firing → Aiming method → Full keypad**. This gives you all
+nine targets for the shovel and fire iron. Choose **Grate** to aim at the
+coal you can see. On some engines the front is out of sight.
+Turning off **Aiming keypad** hides the grid without changing your aim.
 
 ![The S282's open firehole with the aiming keypad drawn on it: front left, front, and front right along the top; left side, center, and right side across the middle; back left, under the door, and back right along the bottom.](images/s282-firehole-keypad.jpg)
 Rake a bank level with the empty shovel; don't stir it.
@@ -140,10 +160,11 @@ Use a shed or service location; tow a dead engine there if needed.
   thin fire, fired light and often.
 - **JK3:** a small, long, level 70 kg box with a modest pull to the front.
   Fresh rounds smoke readily: fire small amounts often and keep the front
-  covered. Two fixed lifting injectors worked on their backhead steam
-  levers alone (Off, Prime, Feed): the priming steam lifts the water. Each
-  delivers up to 2.5 kg/s at rated pressure, enough for the boiler alone;
-  5 kg/s together.
+  covered. Each lifting injector has a short water lever below the small
+  handwheel on its body. Open it first, then move the long steam handle on
+  that side of the backhead to Prime. When the overflow quiets, move to
+  Feed. Either injector can supply the boiler on its own at up to 2.5 kg/s
+  at rated pressure. Together they deliver up to 5 kg/s.
 - **LMS 8F:** a narrow Belpaire box, sloping at the front and level at the
   back, with a brick arch. Fire thin and often, a few shovelfuls at a time,
   and keep the back corners filled; a heap under the door chokes it. Two
@@ -155,10 +176,10 @@ Use a shed or service location; tow a dead engine there if needed.
 - **LMS 4F:** a small, narrow Belpaire box with a brick arch. Fire it thin
   and often, as the 8F. Its boiler is the real 4F's as built, small for
   its cylinders: worked hard for long, the pressure falls back, so ease
-  it between climbs. Its two injectors work as the 8F's: the backhead
-  handles are the steam valves, and the water valves are the cab's own, by
-  the back corners on each side (they don't move when turned; the label
-  shows how far open). Water first, then steam to Prime, then Feed.
+  it between climbs. Both injectors' steam handles are high on the
+  backhead. The left lifts its own water: Prime, wait for the overflow to
+  quiet, then Feed. For the right, open the small water wheel beside its
+  steam handle first, then Prime and Feed.
 - **NYC Hudson:** the back corners thin out at speed, and the stoker runs the
   right back corner short. Its coal leaves a little more ash and clinker.
 - **844:** burns its smoke clean and draws more evenly than most, its arch
@@ -225,6 +246,62 @@ covered districts and the full allowance rules.
   dumping it elsewhere adds an environmental fee (on an engine you own, a fee
   of its own at the career manager). Check the handle's hover
   before opening it. From outside, a bright glow under the engine means clean grates.
+
+## Laying over
+
+When you sleep or fast travel, a standing engine burns fuel and cools for
+the hours you are away. A dead fire stays out and the boiler cools. The
+watchman takes one order per engine on the tablet's **Fleet** page.
+
+- **Keep the fire in** is the standing order. He leaves a fire that will
+  last, banks one that will burn out, covers it with coal as needed and
+  feeds the boiler before the water gets low. On oil he lights the burner
+  at intervals to keep steam for the atomizer. There is no charge for his
+  time. Leave him coal or oil and water. He draws from your engine.
+- **Leave as is** if you want to do the banking yourself. A spread fire
+  with the damper wide open lasts about half an hour. On oil, sleeping
+  shuts the burner off and fast travel leaves it as set.
+- **Have steam up** calls the shed crew. Leave the engine at a service
+  station on the track through the stands, stop and step off. Check the
+  fuel and water, then order steam. Cold or warm, allow two hours by the
+  game clock. They hold steam for four more hours or until you board or
+  move the engine. If you sleep, they hold it until you wake. Then the watchman goes back to keeping the fire in.
+  Labor goes on the engine's fees at the career manager when steam is up
+  ($2,500 in a career on an engine with a bill). Fuel and water count as
+  usual. Change the order before steam is up to cancel without
+  paying for labor.
+
+The automatic fireman keeps his mode. A good bank saves coal even with a
+watchman. To make one by hand:
+
+1. **Clean first.** Shake out the ash and clinker, and empty the ashpan at a
+   service, parking, shed, or roundhouse track.
+2. **Fill the boiler** toward the top of the glass while you have steam for
+   the injector. The water shrinks as it cools.
+3. **Heap the fire at the back.** With the fire iron, pull the front row
+   back, then the middle row; do both again. The front of the grate should be
+   nearly bare.
+4. **Cover it** with six to ten shovelfuls thrown low, under the door and to
+   the back corners. More coal lasts longer.
+5. **Shut the damper, the blower, and the fire door.** The damper matters
+   most: open, even a good bank is gone in about two hours.
+
+Shut in like that, most of the air slips past the heap over the bare bars.
+The fire keeps in on very little coal, but it gives the boiler almost no
+heat: expect 1 to 2 bar after eight hours on the S282, and next to nothing
+on the smaller S060. Heaping the coal over the back and middle rows holds
+more steam (about 4 and 2 bar) but burns two thirds of a full box in that time.
+
+**In the morning** read the water and the pressure, shake the grate, open the
+damper, crack the blower, push the live coal forward over the bars, and fire
+lightly until it catches. When you wake, a notice tells you how the engines fared.
+
+A fire is never left burning over a bare crown sheet: once the water is near
+the bottom of the glass the fire dies down by itself, and the safety valves
+hold the pressure. Turn injectors, pumps, and steam fittings off before you
+leave. The watchman does his own feeding. An **oil burner cannot be banked**.
+If the burner is shut when you return, check the steam and the oil heat
+before lighting it.
 
 ## Upgrades and how they change the firing
 
@@ -449,8 +526,9 @@ they're fitted. The booster is the engineer's.
   hold it at Prime to cool it. Stopping, steam Off, then shut the water.
 - **S282, JK3, and 4F left lifting injectors:** water does not run from the overflow
   with steam Off. Prime lifts it from the tender; wait for it to take hold
-  before selecting Feed. On the JK3 and the 4F's left injector, there is no
-  separate water valve — work them on the steam lever alone.
+  before selecting Feed. Work the 4F's left injector on the steam lever
+  alone. On the JK3, use the short water lever on each injector to set
+  that side's feed.
 - **Feed steadily** with the water valve: it turns down only to about two
   fifths open (a little more at full pressure); below that it wastes a
   trickle of water at the overflow. Run it continuously, set to what the
@@ -634,6 +712,7 @@ A grinding clash means the booster was turning or you were going too fast.
 | Wiggle the grate | every 10–15 min of hard work |
 | Clean the fire | when clinker shows, about every 2 h of hard work |
 | Ashpan | empty at half full |
+| Bank for the night | boiler full; coal heaped at the back; damper, blower and door shut |
 | Fireman orders | tablet's Fireman page, or F7; Heavy Work Ahead before a pull, Easing Off before stopping |
 | Stoker jets | master 1.4, front 1.2, back 0.8, fines 0.7 bar |
 | Stoker coal piling | at the front: front jets down; under the door: back jets and fines up |

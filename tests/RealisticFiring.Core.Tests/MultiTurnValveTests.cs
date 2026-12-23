@@ -1,3 +1,4 @@
+using System;
 using RealisticFiring.Core;
 using Xunit;
 
@@ -105,6 +106,70 @@ namespace RealisticFiring.Core.Tests
             Assert.True(overStop);
             Assert.Equal(720f, valve.UnwrappedDegrees, 2);
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AHandTurningPastAStopLeavesTheWheelThereAndTurnsItBackAtOnce(bool inverted)
+        {
+            var valve = new MultiTurnValve(inverted, MultiTurnValve.BlowerTurns * 360f);
+            var opening = inverted ? -5f : 5f;
+            for (var degrees = 0; degrees < 900; degrees += 5)
+            {
+                valve.TurnHinge(opening, out var early);
+                Assert.False(early);
+            }
+            Assert.Equal(1f, valve.Value);
+
+            // Two more turns of the hand: the wheel stays wide open, its stop felt.
+            for (var degrees = 0; degrees < 720; degrees += 5)
+            {
+                Assert.False(valve.TurnHinge(opening, out var stopped));
+                Assert.True(stopped);
+            }
+            Assert.Equal(900f, valve.UnwrappedDegrees, 3);
+
+            // What went past is not owed: turning back closes the valve from the first degree.
+            valve.TurnHinge(-opening, out var back);
+            Assert.False(back);
+            Assert.Equal(895f, valve.UnwrappedDegrees, 3);
+
+            valve.SetValue(0f);
+            valve.TurnHinge(-opening, out var shut);
+            Assert.True(shut);
+            Assert.Equal(0f, valve.UnwrappedDegrees);
+        }
+
+        [Fact]
+        public void ABadTurnMovesNothing()
+        {
+            var valve = new MultiTurnValve();
+            valve.SetValue(0.5f);
+            Assert.False(valve.TurnHinge(float.NaN, out var stopped));
+            Assert.False(stopped);
+            Assert.Equal(0.5f, valve.Value);
+        }
+
+        [Theory]
+        [InlineData(30f)]
+        [InlineData(-30f)]
+        [InlineData(179f)]
+        [InlineData(-179f)]
+        public void TwistTakesTheTurnAboutTheAxisAlone(float degrees)
+        {
+            var half = degrees * Math.PI / 360.0;
+            float x = 0f, y = (float)Math.Sin(half), z = 0f, w = (float)Math.Cos(half);
+            Assert.Equal(degrees, MultiTurnValve.Twist(x, y, z, w, 0f, 1f, 0f), 2);
+            // The same rotation written the other way round, and about the axis's other end.
+            Assert.Equal(degrees, MultiTurnValve.Twist(-x, -y, -z, -w, 0f, 1f, 0f), 2);
+            Assert.Equal(-degrees, MultiTurnValve.Twist(x, y, z, w, 0f, -1f, 0f), 2);
+            // Tilting the wrist about another axis turns no wheel.
+            Assert.Equal(0f, MultiTurnValve.Twist(x, y, z, w, 1f, 0f, 0f), 2);
+        }
+
+        [Fact]
+        public void AOneTurnTwistFromADistanceIsTheWholeTravel() =>
+            Assert.Equal(360f, MultiTurnValve.TwistDegreesPerStep * (MultiTurnValve.DefaultNotches - 1), 3);
 
         [Fact]
         public void WrapAndDeltaAngleHandleAllSeams()

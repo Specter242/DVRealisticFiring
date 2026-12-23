@@ -27,7 +27,7 @@ namespace RealisticFiring.Visuals
                 if (FireboxRegistry.TryGet(car, out var firebox))
                     root.AddComponent<JetsHiss>().Init(firebox, interior);
             },
-            s282FittingKey: "jets");
+            fittingLookup: livery => LocomotiveProfiles.For(livery)?.Cab.Fittings?.Jets);
 
 #if !PUBLIC_RELEASE
         internal static Dictionary<string, CabValve.Seat> DevSeats => Valve.DevSeats;
@@ -53,7 +53,7 @@ namespace RealisticFiring.Visuals
             this.firebox = firebox;
             var jets = firebox.Model.Jets;
             full = jets != null ? jets.Count * Core.OverFireJets.PerJet(jets.Tube, 200f / 14.5038f).Steam : 0f;
-            var clip = Resources.FindObjectsOfTypeAll<AudioClip>().FirstOrDefault(c => c.name == ClipName);
+            var clip = GameClips.Named(ClipName);
             if (clip == null || !(full > 0f))
                 return;
             source = gameObject.AddComponent<AudioSource>();

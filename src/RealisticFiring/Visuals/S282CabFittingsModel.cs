@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Newtonsoft.Json;
 using UnityEngine;
 
 namespace RealisticFiring.Visuals
@@ -54,9 +53,9 @@ namespace RealisticFiring.Visuals
                 var mesh = new Mesh { name = $"RealisticFiring S282 fitting '{key}' LOD{lod}" };
                 if (p.Vertices.Length > 65000)
                     mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-                mesh.vertices = p.Vertices.Select(S282ManifoldModel.V).ToArray();
-                mesh.normals = p.Normals.Select(S282ManifoldModel.V).ToArray();
-                mesh.uv = p.Uv.Select(v => new Vector2(v[0], v[1])).ToArray();
+                mesh.vertices = p.Vertices;
+                mesh.normals = p.Normals;
+                mesh.uv = p.Uv;
                 mesh.triangles = p.Triangles;
                 mesh.RecalculateBounds();
                 mesh.RecalculateTangents();
@@ -153,10 +152,9 @@ namespace RealisticFiring.Visuals
             if (!attempted)
             {
                 attempted = true;
-                var path = Path.Combine(Main.Mod.Path, ModelFile);
                 try
                 {
-                    loaded = LoadFromFile(path);
+                    loaded = ModelFiles.Take(ModelFile, LoadFromFile);
                 }
                 catch (Exception e)
                 {
@@ -180,7 +178,7 @@ namespace RealisticFiring.Visuals
                 throw new FileNotFoundException("not in the mod's folder", path);
             if (new FileInfo(path).Length > 12 * 1024 * 1024)
                 throw new InvalidDataException("the fittings model file is too large");
-            var data = JsonConvert.DeserializeObject<S282CabFittingsModel>(File.ReadAllText(path));
+            var data = ModelFiles.Parse<S282CabFittingsModel>(path);
             if (data == null)
                 throw new InvalidDataException("empty fittings model");
             data.Validate();

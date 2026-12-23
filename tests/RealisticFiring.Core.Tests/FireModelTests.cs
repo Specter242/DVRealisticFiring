@@ -474,6 +474,32 @@ public class FireModelTests
     }
 
     [Fact]
+    public void ResizingAndReloadingPreservesTheBedAndDoesNotCompoundTheBoost()
+    {
+        var fire = FireTestKit.BurningFire(Stock, HalfLoadCoal);
+        fire.AddCoal(4f, GrateZone.UnderDoor);
+        FireTestKit.Run(fire, FireTestKit.Inputs(HalfLoadAir), 30f);
+        var before = fire.SaveZones();
+        var boosted = Stock.MaxCoalCapacity * 1.2f;
+        fire.SetCapacity(boosted);
+        fire.SetCapacity(boosted);
+        Assert.Equal(before, fire.SaveZones());
+        Assert.Equal(Stock.MaxHeatOutput * 1.2f, fire.Parameters.MaxHeatOutput, 5f);
+        Assert.Equal(80f, Stock.MaxCoalCapacity);
+        fire.AddCoal(boosted, GrateZone.UnderDoor);
+        Assert.True(fire.CoalMass > Stock.MaxCoalCapacity);
+        var copy = new FireModel(Stock);
+        copy.SetCapacity(boosted);
+        Assert.True(copy.RestoreZones(true, fire.SaveZones()));
+        Assert.Equal(fire.SaveZones(), copy.SaveZones());
+        copy.SetCapacity(Stock.MaxCoalCapacity);
+        Assert.Equal(Stock.MaxCoalCapacity, copy.CoalMass, 3);
+        Assert.Equal(fire.AshMass, copy.AshMass, 4);
+        Assert.Throws<ArgumentOutOfRangeException>(() => copy.SetCapacity(float.NaN));
+        Assert.Equal(Stock.MaxCoalCapacity, copy.Parameters.MaxCoalCapacity);
+    }
+
+    [Fact]
     public void ZoneSnapshotRoundTrips()
     {
         var fire = FireTestKit.BurningFire(Stock, HalfLoadCoal);

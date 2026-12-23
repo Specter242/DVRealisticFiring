@@ -302,39 +302,35 @@ namespace RealisticFiring.Visuals
             }
         }
 
-#if PUBLIC_RELEASE
-        private static readonly Dictionary<(string, float, int, int), Material> Faces =
-            new Dictionary<(string, float, int, int), Material>();
+        private sealed class Face
+        {
+            public string Title;
+            public float Max;
+            public bool Alternate;
+            public float Start, Sweep;
+            public Material Material;
+        }
 
+        private static readonly List<Face> Faces = new List<Face>();
+
+#if PUBLIC_RELEASE
         internal static Material DialFaceMaterial(PressureDial layout, float startRad, float sweepRad)
         {
+            const bool imperial = false;
             var scale = layout.Metric;
-            var key = (layout.Title, scale.Max, Mathf.RoundToInt(startRad * 1000), Mathf.RoundToInt(sweepRad * 1000));
-            if (Faces.TryGetValue(key, out var mat) && mat != null && mat.mainTexture != null)
-                return mat;
-
-            const int size = GaugeFaceArt.DefaultSize;
-            var raw = layout.Render(size, startRad, sweepRad);
 #else
-        private static readonly Dictionary<(string, float, bool, int, int), Material> Faces =
-            new Dictionary<(string, float, bool, int, int), Material>();
-
         internal static Material DialFaceMaterial(PressureDial layout, bool imperial, float startRad, float sweepRad)
         {
             var scale = layout.For(imperial);
-            var key = (layout.Title, scale.Max, imperial, Mathf.RoundToInt(startRad * 1000), Mathf.RoundToInt(sweepRad * 1000));
-            if (Faces.TryGetValue(key, out var mat) && mat != null && mat.mainTexture != null)
-                return mat;
+#endif
+            var face = Faces.FirstOrDefault(f => f.Title == layout.Title && f.Max == scale.Max && f.Alternate == imperial
+                && DialFaces.Same(f.Start, f.Sweep, startRad, sweepRad));
+            if (face != null && face.Material != null && face.Material.mainTexture != null)
+                return face.Material;
+            Faces.Remove(face);
 
             const int size = GaugeFaceArt.DefaultSize;
-            var raw = layout.Render(size, imperial, startRad, sweepRad);
-#endif
-            var colors = new Color32[size * size];
-            for (var i = 0; i < colors.Length; i++)
-            {
-                var p = i * 4;
-                colors[i] = new Color32(raw[p], raw[p + 1], raw[p + 2], raw[p + 3]);
-            }
+            var colors = DialFaces.Pixels(layout, imperial, startRad, sweepRad);
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, true)
             {
                 name = $"RealisticFiring {layout.Title} {scale.Max:0} {scale.Unit}",
@@ -347,7 +343,7 @@ namespace RealisticFiring.Visuals
             tex.SetPixels32(colors);
             tex.Apply(true, true);
 
-            mat = new Material(Shader.Find("Standard")) { name = tex.name, mainTexture = tex };
+            var mat = new Material(Shader.Find("Standard")) { name = tex.name, mainTexture = tex };
             if (layout == PressureDial.Atomizer)
             {
                 // The cab model's BAR_DIAL UV circle, centered at (.856, .364), radius .128.
@@ -356,7 +352,7 @@ namespace RealisticFiring.Visuals
             }
             mat.SetFloat("_Glossiness", 0.16f);
             mat.SetFloat("_Metallic", 0f);
-            Faces[key] = mat;
+            Faces.Add(new Face { Title = layout.Title, Max = scale.Max, Alternate = imperial, Start = startRad, Sweep = sweepRad, Material = mat });
             return mat;
         }
 
