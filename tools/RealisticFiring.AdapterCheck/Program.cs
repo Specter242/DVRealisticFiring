@@ -334,9 +334,6 @@ namespace RealisticFiring.AdapterCheck
             StandingEngineChecks.Run(Check);
             GuestFiremanChecks.Run(gameParams, Check);
             GuestFiremanChecks.RoadFollowed(gameParams, Check);
-#if DVMP
-            DvMpChecks.Run(Check);
-#endif
             CheckNewDefaults();
             CheckKeypadLayout();
             CheckKeypadDelivery();
