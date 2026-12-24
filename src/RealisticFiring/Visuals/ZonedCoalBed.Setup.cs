@@ -257,6 +257,8 @@ namespace RealisticFiring.Visuals
             }
             owner.SetGrateArea(Mathf.Max(MinGrateArea, Mathf.Abs(bed.size.x * fullScale.x * bed.size.z * fullScale.z)));
 
+            if (System.AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DVSeasons"))
+                dryCoal = PinFireboxCoal(coal);
             var prefab = PlumeAssets.FireboxPrefab;
             if (prefab != null && BuildMesh(prefab))
                 return "continuous";
@@ -304,7 +306,9 @@ namespace RealisticFiring.Visuals
         private bool BuildMesh(GameObject prefab)
         {
             var instance = Instantiate(prefab, pivot.parent, false);
-            instance.name = "[RealisticFiring firebox]";
+            // DV Seasons 0.4 classifies opaque meshes by their ancestors, including
+            // the embers and individual lumps parented under this effect (#565).
+            instance.name = "[RealisticFiring firebox interior]";
             effects = instance.transform;
             effects.localPosition = rest;
             effects.localRotation = frame;
@@ -380,11 +384,43 @@ namespace RealisticFiring.Visuals
             return true;
         }
 
+        // The separate tender snow scan also visits inactive interior piles.
+        // Override only this renderer, never the material shared with the tender.
+        private static readonly int CoalTexture = Shader.PropertyToID("_MainTex");
+        private Texture dryCoal;
+        private MaterialPropertyBlock originalCoalProperties;
+
+        private Texture PinFireboxCoal(Renderer coal)
+        {
+            var material = coal.sharedMaterial;
+            if (material == null || !material.HasProperty(CoalTexture))
+                return null;
+            var texture = material.GetTexture(CoalTexture);
+            if (texture == null || !string.Equals(texture.name, "Coal_01d", System.StringComparison.OrdinalIgnoreCase))
+                return null;
+            var previous = new MaterialPropertyBlock();
+            coal.GetPropertyBlock(previous);
+            var existing = previous.GetTexture(CoalTexture);
+            if (existing != null)
+                return existing;
+            originalCoalProperties = previous;
+            PinTexture(coal, texture);
+            return texture;
+        }
+
+        private static void PinTexture(Renderer renderer, Texture texture)
+        {
+            var block = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(block);
+            block.SetTexture(CoalTexture, texture);
+            renderer.SetPropertyBlock(block);
+        }
+
         private void BuildTiles(Renderer coal)
         {
             for (var i = 0; i < GrateLayout.ZoneCount; i++)
             {
-                var holder = new GameObject($"[RealisticFiring coal {(GrateZone)i}]").transform;
+                var holder = new GameObject($"[RealisticFiring coal {(GrateZone)i} interior]").transform;
                 holder.SetParent(pivot.parent, false);
                 holder.localRotation = pivot.localRotation;
 
@@ -399,6 +435,8 @@ namespace RealisticFiring.Visuals
                 tileRenderers[i] = copy.GetComponent<Renderer>();
                 tileRenderers[i].enabled = true;
                 tileMaterials[i] = tileRenderers[i].material;
+                if (dryCoal != null)
+                    PinTexture(tileRenderers[i], dryCoal);
                 tileMaterials[i].EnableKeyword("_EMISSION");
             }
         }

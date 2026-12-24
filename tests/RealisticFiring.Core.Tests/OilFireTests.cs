@@ -207,6 +207,16 @@ namespace RealisticFiring.Core.Tests;
     }
 
     [Fact]
+    public void AutomaticFlueCleaningLeavesTheFireLit()
+    {
+        var fire = Burning();
+        fire.Restore(true, fire.BrickTemperature, fire.OilTemperature, 0.6f);
+        fire.CleanFlues();
+        Assert.Equal(0f, fire.FlueSoot);
+        Assert.True(fire.FireOn);
+    }
+
+    [Fact]
     public void SmokeSootsTheFluesAndSandScoursThemUnderAHardPull()
     {
         var fire = Burning();

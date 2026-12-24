@@ -167,7 +167,7 @@ namespace RealisticFiring.Core
                         ? "The flues are sooted. Sand them while the engine is working hard."
                         : "The tubes are sooted. Keep the smoke down, and work a clean fire hard to scour them.");
                 case FiringTip.Scale:
-                    return new Advice(AdviceLevel.Watch, "The boiler is scaled. Wash it out, or have the engine repaired at a service station.");
+                    return new Advice(AdviceLevel.Watch, "The boiler is scaled. Wash it out to remove half the scale, or use automatic service to remove it all.");
                 case FiringTip.GlassChoke:
                     return new Advice(AdviceLevel.Watch, "The gauge glass is choked and reads late. Blow it through.");
                 case FiringTip.Leaks:

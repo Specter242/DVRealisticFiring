@@ -406,7 +406,11 @@ namespace RealisticFiring.Visuals
             if (emberMesh != null)
                 Destroy(emberMesh);
             if (stockCoal != null)
+            {
+                if (originalCoalProperties != null)
+                    stockCoal.SetPropertyBlock(originalCoalProperties.isEmpty ? null : originalCoalProperties);
                 stockCoal.enabled = true;
+            }
         }
     }
 }

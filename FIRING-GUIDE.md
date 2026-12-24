@@ -543,8 +543,10 @@ they're fitted. The booster is the engineer's.
   still leaves water over the crown sheet.
 - **Keep the tubes clean:** a smoky fire soots them and steaming falls off;
   working hard on a clean fire scours them. Scale grows
-  slowly. Both show on the overlay's Water page, count as engine wear, and
-  are cleaned by repairing the engine at a service station.
+  slowly. Both show on the overlay's Water page and count as engine wear.
+  Manual repairs leave the soot, scale and boiler water alone. A washout
+  clears sludge and removes half the scale. Automatic service at the career
+  manager clears the soot and scale and freshens the water.
 - **Drifting:** throttle shut, put the reverser down to full gear (or keep
   the throttle cracked). Hooked up, the engine sucks smokebox grit into its
   cylinders and wears, and the cylinders brake it: in mid-gear they pump

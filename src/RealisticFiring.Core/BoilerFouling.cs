@@ -61,9 +61,13 @@ namespace RealisticFiring.Core
         /// <summary>The heat soot in the tubes keeps from the water, 0 to <see cref="MostLoss"/>.</summary>
         public float SootLoss { get; private set; }
 
+        /// <summary>Mean deposit thickness in millimeters over the heating surface in m².</summary>
+        public static float ScaleThicknessMm(float scaleMass, float heatingSurface) =>
+            heatingSurface > 0f ? scaleMass / (heatingSurface * ScaleDensity) * 1000f : 0f;
+
         /// <summary>The heat the scale keeps from the water over <paramref name="heatingSurface"/> m².</summary>
         public static float ScaleLossOf(float scaleMass, float heatingSurface) =>
-            heatingSurface > 0f ? Math.Min(MostLoss, scaleMass / (heatingSurface * ScaleDensity) * 1000f * LossPerScaleMm) : 0f;
+            Math.Min(MostLoss, ScaleThicknessMm(scaleMass, heatingSurface) * LossPerScaleMm);
 
         /// <summary>The heat lost to soot and scale together, 0 to 1.</summary>
         public float Loss(float heatingSurface) => Math.Min(1f, SootLoss + ScaleLossOf(ScaleMass, heatingSurface));

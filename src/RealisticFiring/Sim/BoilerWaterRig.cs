@@ -38,6 +38,7 @@ namespace RealisticFiring.Sim
         private const string WaterTempKey = "rfWaterTemp";
         private const string ScaleKey = "rfScale";
         private const string SootKey = "rfSoot";
+        private const string PaidFoulingWearKey = "rfPaidFoulingWear";
         private const string FoulingWearKey = "rfFoulingWear";
         private const string ThermalShockWearKey = "rfThermalShockWear";
         private const string ThermalShockEngineWearKey = "rfThermalShockEngineWear";
@@ -128,6 +129,8 @@ namespace RealisticFiring.Sim
         // The engine's health charged now for fouling, thermal shock, and
         // superheater wear, and the drifting wear not yet charged.
         private float foulingWear;
+        // Wear already paid for while the deposits remain. Never refund it as health.
+        private float paidFoulingWear;
         private float thermalShockWear;
         private float superheaterWear;
         private float blowWear;
@@ -396,6 +399,18 @@ namespace RealisticFiring.Sim
         /// </summary>
         public static bool TryGetTended(TrainCar car, out BoilerWaterRig rig) =>
             TryGet(CarCouplings.Tended(car, ByCar), out rig);
+
+        // The career manager has already repaired the engine. Settle that repair
+        // before renewing a melted plug, then clear both sides of the boiler.
+        internal void AutomaticService()
+        {
+            WatchRepairs();
+            Washout();
+            Fouling.Clean(1f);
+            foulingWear = paidFoulingWear = 0f;
+            if (RealisticOilFirebox.TryGet(Car, out var oil))
+                oil.Model.CleanFlues();
+        }
 
         /// <summary>
         /// Washes the boiler out, as the shed does with the boiler cold:
@@ -732,7 +747,9 @@ namespace RealisticFiring.Sim
             if (Patches.ServiceGrace.Holds(Car))
                 return;
             var sensitivity = DamageSensitivity();
-            ApplyTrackedWear(train, Mathf.Min(1f, WearPerLoss * FoulingLoss * sensitivity), ref foulingWear);
+            var foulingTarget = Mathf.Min(1f, WearPerLoss * FoulingLoss * sensitivity);
+            paidFoulingWear = Mathf.Min(paidFoulingWear, foulingTarget);
+            ApplyTrackedWear(train, foulingTarget - paidFoulingWear, ref foulingWear);
             var shockEnabled = Main.Settings == null || Main.Settings.BoilerThermalShock;
             var shockTarget = shockEnabled ? Mathf.Min(1f, BoilerThermalShock.EngineWearWeight * ThermalShock.Wear * sensitivity) : 0f;
             ApplyTrackedWear(train, shockTarget, ref thermalShockWear);
@@ -789,10 +806,6 @@ namespace RealisticFiring.Sim
             Swell.Reset();
         }
 
-        // A pit stop's repair of the body or engine renews a melted plug as
-        // the game renews a burst boiler: a new boiler at its spawn pressure
-        // and water, which the tick then finds and washes out, fresh water
-        // and a new plug.
         private void WatchRepairs()
         {
             if (Car == null)
@@ -809,19 +822,14 @@ namespace RealisticFiring.Sim
             var repaired = ticks >= RepairWatchFrom
                            && (body > bodyHealth + RepairRise && body > RepairedHealth
                                || engine > engineHealth + RepairRise && engine > RepairedHealth);
-            // A repair of the engine is the shed's work on the boiler and
-            // superheater too: tubes cleaned/re-expanded, scale chipped out,
-            // and cooked superheater elements renewed for the share repaired.
+            // Mechanical repairs pay down wear. Only automatic service cleans the tubes.
             if (ticks >= RepairWatchFrom && engine > engineHealth + RepairRise)
             {
                 var share = Mathf.Clamp01((engine - engineHealth) / Mathf.Max(1e-4f, 1f - engineHealth));
                 var repairedBoiler = false;
-                if (FoulingLoss > 0f)
-                {
-                    Fouling.Clean(share);
-                    foulingWear *= 1f - share;
-                    repairedBoiler = true;
-                }
+                var paid = foulingWear * share;
+                paidFoulingWear += paid;
+                foulingWear -= paid;
                 if (ThermalShock.Wear > 0f || thermalShockWear > 0f)
                 {
                     ThermalShock.Repair(share);
@@ -841,21 +849,20 @@ namespace RealisticFiring.Sim
                     blowWear *= 1f - share;
                 }
                 if (repairedBoiler && share > 0.99f)
-                    Log("engine repaired: boiler tubes, scale, and superheater elements restored");
+                    Log("engine repaired: tube leaks and superheater wear repaired");
             }
             ticks++;
             bodyHealth = body;
             engineHealth = engine;
             if (repaired && Plug != null && Plug.Melted)
-                Renew($"repaired at {body:P0} body, {engine:P0} engine");
+                Renew($"repaired at {body:P0} body, {engine:P0} engine", preserveDeposits: true);
         }
 
         /// <summary>
         /// Renews the boiler as the game renews a burst one: a new vessel at
-        /// its spawn pressure and water, which the next tick washes out, fresh
-        /// water and a new plug. Returns false where the game's boiler cannot be read.
+        /// its spawn pressure and water. A plug repair skips the washout. Returns false where the game's boiler cannot be read.
         /// </summary>
-        public bool Renew(string why)
+        public bool Renew(string why, bool preserveDeposits = false)
         {
             if (SpawnPressure == null || SpawnWaterMass == null)
                 return false;
@@ -883,6 +890,17 @@ namespace RealisticFiring.Sim
                 superheaterWear = 0f;
                 blowWear = 0f;
                 engineHealth = train.HealthPercentage;
+            }
+            if (preserveDeposits)
+            {
+                // Accept the replacement vessel now so BeginTick won't wash it out.
+                knownVessel = vessel;
+                knownVolume = TotalVolume(boiler);
+                ChillIfCold();
+                Settle(vessel);
+                Plug?.Renew(vessel.waterTemp);
+                PlugVent = pendingVent = 0f;
+                SetDrowning(0f);
             }
             Log($"{why}: the boiler renewed" + (Plug != null ? " with a new fusible plug" : ""));
             return true;
@@ -1099,7 +1117,7 @@ namespace RealisticFiring.Sim
                 foulingTime = foulingBoiled = foulingSoot = foulingFlow = foulingFeed = foulingSolids = 0f;
                 return;
             }
-            var scaleMm = HeatingSurface > 0f ? Fouling.ScaleMass / (BoilerFouling.ScaleDensity * HeatingSurface) * 1000f : 0f;
+            var scaleMm = BoilerFouling.ScaleThicknessMm(Fouling.ScaleMass, HeatingSurface);
             Main.Mod.Logger.Log($"{(Car != null ? Car.ID : "a boiler")}: tubes over {foulingTime / 60f:F0} min steaming: boiled {foulingBoiled:F0} kg at "
                                 + $"{foulingFeed / foulingBoiled:F0} ppm feed ({foulingSolids / foulingBoiled:F0} ppm effective for scale), "
                                 + $"fire's soot {foulingSoot / foulingTime:F2}, gas flow {foulingFlow / foulingTime:F2}; "
@@ -1207,11 +1225,12 @@ namespace RealisticFiring.Sim
                 data.SetBool(PlugMeltedKey, true);
             if (BelowBoilingNow)
                 data.SetFloat(WaterTempKey, WaterTemperature);
-            if (Fouling.ScaleMass > 0f || Fouling.SootLoss > 0f || foulingWear != 0f)
+            if (Fouling.ScaleMass > 0f || Fouling.SootLoss > 0f || foulingWear != 0f || paidFoulingWear != 0f)
             {
                 data.SetFloat(ScaleKey, Fouling.ScaleMass);
                 data.SetFloat(SootKey, Fouling.SootLoss);
                 data.SetFloat(FoulingWearKey, foulingWear);
+                data.SetFloat(PaidFoulingWearKey, paidFoulingWear);
             }
             if (ThermalShock.Wear > 0f || thermalShockWear != 0f)
             {
@@ -1254,6 +1273,7 @@ namespace RealisticFiring.Sim
             // The engine's saved health already holds the fouling's wear.
             Fouling.Restore(data.GetFloat(ScaleKey) ?? 0f, data.GetFloat(SootKey) ?? 0f);
             foulingWear = Mathf.Clamp01(data.GetFloat(FoulingWearKey) ?? 0f);
+            paidFoulingWear = Mathf.Clamp01(data.GetFloat(PaidFoulingWearKey) ?? 0f);
             ThermalShock.Restore(data.GetFloat(ThermalShockWearKey) ?? 0f);
             ThermalShock.SetEnabled(ThermalShockActive);
             thermalShockWear = Mathf.Clamp01(data.GetFloat(ThermalShockEngineWearKey) ?? 0f);

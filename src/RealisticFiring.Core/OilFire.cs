@@ -338,6 +338,8 @@ namespace RealisticFiring.Core
         /// <summary>Flue fouling, 0 clean to 1 fully sooted.</summary>
         public float FlueSoot { get; private set; }
 
+        public void CleanFlues() => FlueSoot = 0f;
+
         /// <summary>A sanding's black cloud at the stack, 0 to 1.</summary>
         public float SandBurst { get; private set; }
 

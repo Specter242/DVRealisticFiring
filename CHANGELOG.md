@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.36.1 (2026-12-24)
+
+- Snow from DV Seasons no longer covers the coal in the firebox.
+- The fire iron can slide farther along a shovel mount to clear a nearby wall or floor.
+- The firing HUD shows the thickness of the scale on the tubes in place of its weight.
+- Manual repairs no longer clean soot and scale out of the boiler. Automatic service still does.
+
 ## 1.36.0 (2026-12-23)
 
 - Use Fleet on the tablet to bank a fire or hire a shed crew to raise steam. Parked engines use fuel and water while you sleep or fast travel.

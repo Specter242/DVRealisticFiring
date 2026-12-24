@@ -334,6 +334,9 @@ namespace RealisticFiring.AdapterCheck
             StandingEngineChecks.Run(Check);
             GuestFiremanChecks.Run(gameParams, Check);
             GuestFiremanChecks.RoadFollowed(gameParams, Check);
+#if DVMP
+            DvMpChecks.Run(Check);
+#endif
             CheckNewDefaults();
             CheckKeypadLayout();
             CheckKeypadDelivery();
@@ -1939,9 +1942,23 @@ namespace RealisticFiring.AdapterCheck
             BoilerWaterRig.OnLoaded(loaded, data);
             Check(loadedRig.Plug.Melted && Math.Abs(loadedRig.Water.Solids - plugRig.Water.Solids) < 1e-4f,
                 "the water and the melted plug save and load with the boiler");
+            loadedRig.Fouling.Restore(4f, 0.1f);
             loadedRig.Washout();
             Check(!loadedRig.Plug.Melted && loadedRig.Water.SettledSludge == 0f && loadedRig.PlugVent == 0f,
                 "a washout renews the plug and freshens the water");
+            Check(loadedRig.Fouling.ScaleMass == 2f && loadedRig.Fouling.SootLoss == 0.1f,
+                "a washout removes half the scale and leaves tube soot alone");
+
+            void DirtyBoiler(BoilerWaterRig rig)
+            {
+                rig.Fouling.Restore(4f, 0.1f);
+                rig.Water.Restore(5f, 2f, 1f, rig.MassNow);
+            }
+
+            bool StillDirty(BoilerWaterRig rig) =>
+                Math.Abs(rig.Fouling.ScaleMass - 4f) < 0.001f && rig.Fouling.SootLoss == 0.1f
+                && Math.Abs(rig.Water.Solids - 5f) < 0.001f && Math.Abs(rig.Water.SettledSludge - 2f) < 0.001f
+                && Math.Abs(rig.Water.SuspendedSludge - 1f) < 0.001f;
 
             // A pit stop's repair renews a melted plug, as the game renews a
             // burst boiler; the damage loading, a repair short of 95 %, and a
@@ -1959,11 +1976,13 @@ namespace RealisticFiring.AdapterCheck
                 repairRig.NoteHealth(0.5f, 0.5f);
             repairRig.NoteHealth(0.9f, 0.5f);
             var meltedShort = repairRig.Plug.Melted;
+            DirtyBoiler(repairRig);
             var drained = repairRig.MassNow;
             repairRig.NoteHealth(0.9f, 1f);
             Run(repairedBoiler, repairRig, 0.02f);
             Check(meltedAtLoad && meltedShort && !repairRig.Plug.Melted && repairRig.PlugVent == 0f && repairRig.MassNow > drained,
                 $"a repair of the engine renews a melted plug and refills the boiler ({drained:F0} -> {repairRig.MassNow:F0} kg); the damage loading and a repair short of 95 % do not");
+            Check(StillDirty(repairRig), "replacing a melted plug during manual repair leaves the boiler dirty");
             var whole = NewBoiler(8000f);
             var wholeRig = BoilerWaterRig.Create(whole, null, BoilerWaterRig.Guard.FusiblePlug);
             for (var i = 0; i < 60; i++)
@@ -2065,8 +2084,7 @@ namespace RealisticFiring.AdapterCheck
             Run(steeled, steeledRig, 30f);
             heat.Value = 0f;
             var settled = steeled.waterLevelReadOut.Value - steeledRig.TrueLevel;
-            // Soot and scale keep heat from the water; a repair of the
-            // engine cleans the share of its wear repaired.
+            // Soot keeps heat from the water even after a manual repair.
             var clean = NewBoiler(8000f, 1f);
             var cleanRig = BoilerWaterRig.Create(clean, null, BoilerWaterRig.Guard.None);
             var fouled = NewBoiler(8000f, 1f);
@@ -2078,14 +2096,40 @@ namespace RealisticFiring.AdapterCheck
             heat.Value = 0f;
             var cleanRise = cleanRig.WaterTemperature - BoilerWaterRig.AmbientWater;
             var fouledRise = fouledRig.WaterTemperature - BoilerWaterRig.AmbientWater;
+            Check(fouledRise < 0.93f * cleanRise,
+                $"tubes sooted 10 % warm a cold boiler {fouledRise:F1} K in a minute against {cleanRise:F1} K clean");
+
+            DirtyBoiler(fouledRig);
+            var beforeRepair = new JObject();
+            fouledRig.Save(beforeRepair);
+            beforeRepair["rfFoulingWear"] = 0.2f;
+            fouledRig.Load(beforeRepair);
             for (var i = 0; i < 60; i++)
                 fouledRig.NoteHealth(1f, 0.8f);
             fouledRig.NoteHealth(1f, 0.9f);
-            var halfRepaired = fouledRig.Fouling.SootLoss;
-            fouledRig.NoteHealth(1f, 1f);
-            Check(fouledRise < 0.93f * cleanRise && Math.Abs(halfRepaired - 0.05f) < 0.005f && fouledRig.Fouling.SootLoss < 1e-4f,
-                $"tubes sooted 10 % warm a cold boiler {fouledRise:F1} K in a minute against {cleanRise:F1} K clean; repairing half the engine's wear " +
-                $"leaves {halfRepaired:P0} soot, the rest none");
+            var partialRepair = new JObject();
+            fouledRig.Save(partialRepair);
+            Check(StillDirty(fouledRig) && Math.Abs(partialRepair.Value<float>("rfFoulingWear") - 0.1f) < 1e-5f
+                  && Math.Abs(partialRepair.Value<float>("rfPaidFoulingWear") - 0.1f) < 1e-5f,
+                "a partial manual repair pays half the fouling wear and leaves the boiler dirty");
+
+            var resumed = BoilerWaterRig.Create(NewBoiler(8000f, 1f), null, BoilerWaterRig.Guard.None);
+            resumed.Load(partialRepair);
+            for (var i = 0; i < 60; i++)
+                resumed.NoteHealth(1f, 0.9f);
+            resumed.NoteHealth(1f, 1f);
+            var fullRepair = new JObject();
+            resumed.Save(fullRepair);
+            Check(StillDirty(resumed) && fullRepair.Value<float>("rfFoulingWear") == 0f
+                  && Math.Abs(fullRepair.Value<float>("rfPaidFoulingWear") - 0.2f) < 1e-5f,
+                "after reloading, a full manual repair pays the remaining wear and leaves the boiler dirty");
+            resumed.AutomaticService();
+            var serviced = new JObject();
+            resumed.Save(serviced);
+            Check(resumed.Fouling.ScaleMass == 0f && resumed.Fouling.SootLoss == 0f && resumed.Water.SettledSludge == 0f
+                  && Math.Abs(resumed.Water.FoamingConcentration - resumed.Water.FeedConcentration) < 0.01f
+                  && serviced.Value<float>("rfFoulingWear") == 0f && serviced.Value<float>("rfPaidFoulingWear") == 0f,
+                "automatic service cleans the tubes and boiler, freshens the water and clears the fouling wear");
             Check(steeledDrop < 0.95f * bareDrop && flashing > 0.01f && settled < 0.002f,
                 $"drawing 5 kg/s for a minute with no fire the pressure falls {steeledDrop:F2} bar with the steel, {bareDrop:F2} with water alone; " +
                 $"falling, the glass stands {flashing:F3} of the boiler above the water, rising again {settled:F3}");
@@ -5085,6 +5129,18 @@ namespace RealisticFiring.AdapterCheck
 
         private static void CheckFireIronLoading()
         {
+            const float ring = Items.FireIronMesh.RingCenter - Items.FireIronMesh.RingRadius - Items.FireIronMesh.RingThickness;
+            const float tip = Items.FireIronMesh.Tip + 0.002f;
+            Check(Items.FireIronMount.TryFit(ring, tip, (a, b) => a >= -1.12f && b <= 0.64f, out float forward)
+                  && forward >= tip - 0.64f && forward <= Items.FireIronMesh.BladeStart - 0.05f,
+                "the iron slides toward the blade grip to clear a wall 64 cm from the holder");
+            Check(Items.FireIronMount.TryFit(ring, tip, (a, b) => a >= -0.49f && b <= 1.27f, out float back)
+                  && back <= ring + 0.49f && back >= Items.FireIronMesh.BarStart + 0.05f,
+                "the iron can also slide toward the ring grip without clamping the ring");
+            Check(!Items.FireIronMount.TryFit(ring, tip, (a, b) => a >= -0.80f && b <= 0.80f, out _)
+                  && !Items.FireIronMount.TryFit(ring, tip, (a, b) => b <= 0.15f, out _)
+                  && !Items.FireIronMount.TryFit(ring, tip, (a, b) => a >= -0.10f, out _),
+                "a short gap or a grip past the straight shaft still prevents hanging the iron");
             var targets = Items.FireIronLoading.TargetMethods().ToList();
             Check(targets.Count == 2 && targets.All(m => m != null && m.DeclaringType.Assembly == typeof(StartingItemsController).Assembly),
                 "fire iron patches only saved-item and purchased-item game methods");
@@ -5575,6 +5631,22 @@ namespace RealisticFiring.AdapterCheck
                       && state.GetProperty(SeasonsMod.TemperatureProperty)?.PropertyType == typeof(float)
                       && new[] { "Current", "Next", "Transition", "SnowAmount" }.All(p => state.GetProperty(p) != null),
                     $"DV Seasons (assembly {assembly.GetName().Version}): its runtime's current state and temperature are where the mod reads them");
+                // Check the installed mod's discovery rules without running Unity.
+                bool UsesLiteral(Type type, string method, string value) =>
+                    type != null && AccessTools.Method(type, method) is MethodInfo target &&
+                    PatchProcessor.GetOriginalInstructions(target).Any(i => i.opcode == System.Reflection.Emit.OpCodes.Ldstr
+                        && i.operand is string literal && literal.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0);
+                var registry = assembly.GetType("DVSeasons.Mod.SnowVehicleRegistry");
+                var tender = assembly.GetType("DVSeasons.Mod.TenderCoalSnowController");
+                if (registry != null)
+                    Check(UsesLiteral(registry, "PartInterior", "interior")
+                          && UsesLiteral(typeof(Visuals.ZonedCoalBed), "BuildMesh", "interior")
+                          && UsesLiteral(typeof(Visuals.ZonedCoalBed), "BuildTiles", "interior"),
+                        "DV Seasons recognizes the continuous and tiled firebox roots as interior");
+                if (tender != null)
+                    Check(UsesLiteral(tender, "Register", "Coal_01d")
+                          && UsesLiteral(typeof(Visuals.ZonedCoalBed), "PinFireboxCoal", "Coal_01d"),
+                        "the firebox pins the dry texture targeted by the tender snow scan");
                 var cooling = HarmonyLib.AccessTools.Method(typeof(Boiler), "SimulateSteamConsumption");
                 var ambient = cooling != null
                     ? HarmonyLib.PatchProcessor.GetOriginalInstructions(cooling)

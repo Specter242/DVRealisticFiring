@@ -25,6 +25,15 @@ namespace RealisticFiring.Core.Tests
             Assert.Equal(expected, new DisplayUnits(UnitMode.Auto, DisplayUnits.AutoImperial(active, map)).Imperial);
 
         [Fact]
+        public void TubeScaleShowsThicknessInTheSelectedUnits()
+        {
+            var mm = BoilerFouling.ScaleThicknessMm(65.3f, 271.6f);
+            Assert.Equal($"{0.096f:F3} mm", new DisplayUnits(UnitMode.Metric).Thickness(mm));
+            Assert.Equal($"{0.0038f:F4} in", new DisplayUnits(UnitMode.Imperial).Thickness(mm));
+            Assert.Equal(0f, BoilerFouling.ScaleThicknessMm(65.3f, 0f));
+        }
+
+        [Fact]
         public void AnExplicitChoiceIgnoresTheMap()
         {
             Assert.True(new DisplayUnits(UnitMode.Imperial, DisplayUnits.AutoImperial(false, null)).Imperial);

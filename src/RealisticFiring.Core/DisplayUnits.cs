@@ -15,6 +15,7 @@ namespace RealisticFiring.Core
 
         public string Pressure(float bar, string format = "F1") => bar.ToString(format) + " bar";
         public string Mass(float kg, string format = "F1") => kg.ToString(format) + " kg";
+        public string Thickness(float mm) => $"{mm:F3} mm";
         public string Volume(float liters, string format = "F1") => liters.ToString(format) + " L";
         public string Temperature(float celsius) => $"{celsius:F0} °C";
         public string TemperatureRise(float degrees) => $"{degrees:F0} °C";
@@ -62,6 +63,7 @@ namespace RealisticFiring.Core
 
         public string Pressure(float bar, string format = "F1") => PressureValue(bar).ToString(format) + (Imperial ? " psi" : " bar");
         public string Mass(float kg, string format = "F1") => MassValue(kg).ToString(format) + (Imperial ? " lb" : " kg");
+        public string Thickness(float mm) => Imperial ? $"{mm / 25.4f:F4} in" : $"{mm:F3} mm";
         public string Volume(float liters, string format = "F1") => VolumeValue(liters).ToString(format) + (Imperial ? " gal" : " L");
         public string Temperature(float celsius) => Imperial ? $"{TemperatureValue(celsius):F0} °F" : $"{celsius:F0} °C";
         public string TemperatureRise(float degrees) => Imperial ? $"{degrees * 1.8f:F0} °F" : $"{degrees:F0} °C";

@@ -459,10 +459,12 @@ namespace RealisticFiring
                             : new Row { Label = "Gauge glass", Value = "lively" });
                 }
                 var soot = waterRig.Fouling.SootLoss;
-                var scale = BoilerFouling.ScaleLossOf(waterRig.Fouling.ScaleMass, waterRig.HeatingSurface);
+                var surface = waterRig.HeatingSurface;
+                var scale = BoilerFouling.ScaleLossOf(waterRig.Fouling.ScaleMass, surface);
+                var thickness = BoilerFouling.ScaleThicknessMm(waterRig.Fouling.ScaleMass, surface);
                 c.Rows.Add(new Row
                 {
-                    Label = "Tubes, scale", Value = $"soot {P1(soot)} · scale {P1(scale)} of the heat · {Readout.Mass(waterRig.Fouling.ScaleMass)} scale",
+                    Label = "Tubes, scale", Value = $"soot {P1(soot)} · scale {P1(scale)} of the heat, {Lengths.Thickness(thickness)}",
                     Level = soot + scale >= 0.05f ? AdviceLevel.Watch : (AdviceLevel?)null,
                 });
                 var shock = waterRig.ThermalShock;

@@ -112,12 +112,16 @@ namespace RealisticFiring.Patches
             try
             {
                 var car = Damage(__instance) != null ? Damage(__instance).GetComponent<TrainCar>() : null;
+                // ResetState performs the paid automatic repair and refill. Selecting
+                // fees or repairing parts manually must leave the boiler alone.
+                if (BoilerWaterRig.TryGet(car, out var water) && !Net.Follows(car))
+                    water.AutomaticService();
                 if (ServiceGrace.Start(car))
                     Main.Mod.Logger.Log($"{car.LogName()}: paid with its fire kept in; standing costs held for {ServiceGrace.Seconds:F0} s while it stands");
             }
             catch (System.Exception e)
             {
-                Faults.Report("holding a paid engine's standing costs", null, e);
+                Faults.Report("servicing a paid engine", null, e);
             }
         }
     }
