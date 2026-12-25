@@ -628,6 +628,9 @@ namespace RealisticStackEffects
 
         private void UpdatePlume()
         {
+            // Only should the last frame's have been left without its end.
+            if (passing)
+                FinishPasses();
             if (!Active || smoke == null)
                 return;
             if (lookVersion != PlumeCurrent.LookVersion || Mathf.Abs(PlumeWeather.Daylight - lookDaylight) > DaylightStep
@@ -749,15 +752,18 @@ namespace RealisticStackEffects
 #endif
             using (StackHost.TimePhase(PlumePhase.Motion))
             {
-                plumeTop = 0f;
                 // Its light volume is for the drawing alone: out of view,
                 // its worker and its texture's upload wait.
-                var light = inView || Time.time >= nextUnseenVolume;
-                if (light)
+                passLight = inView || Time.time >= nextUnseenVolume;
+                if (passLight)
                 {
                     nextUnseenVolume = Time.time + UnseenVolumeEvery;
                     volume?.Begin(Look.Volume);
                 }
+                if (smokePass != null)
+                    smokePass.Taken = false;
+                if (sootPass != null)
+                    sootPass.Taken = false;
                 Drift(smoke, passed, lift: true);
                 Drift(sootCore, passed, lift: true);
                 Drift(jet, passed, lift: true);
@@ -767,7 +773,8 @@ namespace RealisticStackEffects
                 // its parcels count toward whether the plume is seen
                 // (Systems), so steam in view nearby moves every frame. Its
                 // jets travel by their age, whatever the step.
-                if (vents != null)
+                passVents = vents != null;
+                if (passVents)
                 {
                     // From the eye: a capture's held view (its camera is put
                     // there only as it draws), else the player's camera.
@@ -778,25 +785,18 @@ namespace RealisticStackEffects
                     var eye = PlumeCapture.HeldAt ?? (viewer != null ? viewer.transform.position : (Vector3?)null);
 #endif
                     using (StackHost.TimePhase(PlumePhase.Vents))
-                        vents.Step(passed, airVelocity, PlumeWeather.Wind, carVelocity, PlumeWeather.Air, ParticleShare, Look, roof,
+                        vents.Begin(passed, airVelocity, PlumeWeather.Wind, carVelocity, PlumeWeather.Air, ParticleShare, Look, roof,
                             Look.MatchSteamOrder > 0.5f ? Aloft(smoke) : null, eye, Emitter(smoke));
-                    if (light)
-                        volume?.Gather(vents.Drawn, vents.Buffer, vents.Count);
-                }
-                if (light)
-                {
-                    var sun = Sun();
-                    using (StackHost.TimePhase(PlumePhase.VolumeSubmit))
-                        volume?.End(sun != null && sun.isActiveAndEnabled ? -sun.transform.forward : Vector3.zero,
-                            Look.Volume, Look.VolumeDensity, volumeMaterials);
+                    if (passLight && volume != null)
+                        ventsToVolume = volume.From(vents.Drawn);
                 }
                 foreach (var system in embers)
                     Fly(system, passed);
-            }
 #if !PUBLIC_RELEASE
-
-            LogStatus(inputs);
+                passInputs = inputs;
 #endif
+                StartPass();
+            }
         }
 
         // This frame's exhaust up the stack: the beats' puffs, the haze

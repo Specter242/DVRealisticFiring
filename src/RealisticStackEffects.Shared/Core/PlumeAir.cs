@@ -30,6 +30,31 @@ namespace RealisticStackEffects.Core
             return VaporOverAir * vapor / (Pressure - vapor);
         }
 
+        /// <summary><see cref="SaturationRatio(double)"/>, and how fast it rises there, a °C.</summary>
+        internal static double SaturationRatio(double temperature, out double slope)
+        {
+            var vapor = SaturationPressure(temperature);
+            var most = 0.99 * Pressure;
+            if (vapor >= most)
+            {
+                slope = 0.0;
+                return VaporOverAir * most / (Pressure - most);
+            }
+            double exponentSlope;
+            if (temperature <= 50.0)
+            {
+                var from = 257.14 + temperature;
+                exponentSlope = (18.678 - temperature / 234.5) * 257.14 / (from * from) - temperature / (234.5 * from);
+            }
+            else
+            {
+                var from = 233.426 + temperature;
+                exponentSlope = Math.Log(10.0) * 1730.63 / (from * from);
+            }
+            slope = VaporOverAir * Pressure * vapor * exponentSlope / ((Pressure - vapor) * (Pressure - vapor));
+            return VaporOverAir * vapor / (Pressure - vapor);
+        }
+
         /// <summary>The kg of water vapor a kg of dry air carries at <paramref name="temperature"/> °C and <paramref name="humidity"/> (relative, 0 to 1).</summary>
         public static double VaporRatio(double temperature, double humidity)
         {

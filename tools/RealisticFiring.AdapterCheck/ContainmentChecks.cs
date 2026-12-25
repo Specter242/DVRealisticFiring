@@ -116,8 +116,17 @@ namespace RealisticFiring.AdapterCheck
                 catch (Exception) { escaped++; }
                 check(escaped == 0 && ThrowingStep.Ran == 6 && Faults.CountAt("ThrowingStep.Tick") == 5 && Faults.CountAt("ThrowingStep.GetSaveStateData") == 1 && saved == null && Faults.Places == 2,
                     $"a step that throws every tick is ended by its guard and counted ({Faults.CountAt("ThrowingStep.Tick")} of 5), and a save hook that throws returns nothing");
+                // A step with a finalizer of its own, on an instance of a class derived from the one that declares it.
+                TickGuard.Install(harmony, new[] { (typeof(ThrowingSim), nameof(ThrowingSim.SimulateInjector)) }, errors.Add);
+                try { new DerivedThrowingSim().SimulateInjector(0.02f); }
+                catch (Exception) { escaped++; }
+                check(escaped == 0 && Faults.CountAt("ThrowingSim.SimulateInjector") == 1 && Faults.Places == 3,
+                    "a step's own guard contains its failure and names the class that declares it");
+                var steps = guarded.Where(g => !g.Method.EndsWith("SaveStateData")).ToList();
+                check(steps.Count > 0 && steps.All(g => AccessTools.DeclaredMethod(typeof(TickGuard).GetNestedType("OfStep", System.Reflection.BindingFlags.NonPublic), g.Method) != null),
+                    "every guarded sim step has a guard that allocates nothing while the step works");
                 Faults.Report("ThrowingStep.Tick", null, new ArithmeticException("another"));
-                check(Faults.Places == 2 && Faults.CountAt("ThrowingStep.Tick") == 6 && Faults.Summary().Contains("ArithmeticException, 1 times") && !Faults.Summary().Contains("another") && Faults.Summary().Split('\n').Length == 3,
+                check(Faults.Places == 3 && Faults.CountAt("ThrowingStep.Tick") == 6 && Faults.Summary().Contains("ArithmeticException, 1 times") && !Faults.Summary().Contains("another") && Faults.Summary().Split('\n').Length == 4,
                     "a different failure at the same place is kept apart, and a bug report lists each by its kind, without its message");
                 // A car half built: the game gives it no number.
                 var unnumbered = (TrainCar)FormatterServices.GetUninitializedObject(typeof(TrainCar));
@@ -163,6 +172,16 @@ namespace RealisticFiring.AdapterCheck
 #pragma warning disable CS0169, CS0414
             private int there = 1;
 #pragma warning restore CS0169, CS0414
+        }
+
+        private class ThrowingSim
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            internal void SimulateInjector(float delta) => throw new InvalidOperationException("a step that breaks");
+        }
+
+        private sealed class DerivedThrowingSim : ThrowingSim
+        {
         }
 
         private static class ThrowingStep

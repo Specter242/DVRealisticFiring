@@ -31,6 +31,19 @@ namespace RealisticStackEffects.Core
         private static readonly double InvLogStep = 1.0 / Math.Log(DilutionStep);
         private const int Points = 72;
 
+        // Each tabulated dilution, and it to the two-thirds: the same for
+        // every cloud, which is made in the middle of a frame.
+        private static readonly double[] Dilutions = Tabulate(i => FirstDilution * Math.Pow(DilutionStep, i));
+        private static readonly double[] Breadths = Tabulate(i => Math.Pow(Dilutions[i], 2.0 / 3.0));
+
+        private static double[] Tabulate(Func<int, double> value)
+        {
+            var table = new double[Points];
+            for (var i = 0; i < Points; i++)
+                table[i] = value(i);
+            return table;
+        }
+
         /// <summary>
         /// The kg of flue gas a kg of steam meets before the air, for the
         /// reference (<see cref="PlumeAir.Reference"/>): the share of it that
@@ -51,13 +64,14 @@ namespace RealisticStackEffects.Core
             FlueGas = flueGas;
             Wetness = wetness;
             var best = 0.0;
+            // Each mixture's temperature is near the last one's.
+            var temperature = double.NaN;
             for (var i = 0; i < Points; i++)
             {
-                var dilution = DilutionAt(i);
-                liquid[i] = (float)Condensed(air, flueGas, wetness, dilution);
+                liquid[i] = (float)Condensed(air, flueGas, wetness, Dilutions[i], ref temperature);
                 // Seen across, the cloud is as thick as its water over its
                 // width, a puff's volume growing as the air it mixes in.
-                var thickness = liquid[i] / Math.Pow(dilution, 2.0 / 3.0);
+                var thickness = liquid[i] / Breadths[i];
                 if (thickness > best)
                 {
                     best = thickness;
@@ -65,13 +79,12 @@ namespace RealisticStackEffects.Core
                 }
             }
             Thickness = (float)best;
-            thickestDilution = (float)DilutionAt(thickest);
+            thickestDilution = (float)Dilutions[thickest];
             var mostLiquid = liquid[thickest];
             for (var i = 0; i < Points; i++)
             {
-                var d = DilutionAt(i);
                 formedLut[i] = best > 0.0
-                    ? (i >= thickest ? 1f : (float)Math.Max(0.0, Math.Min(1.0, liquid[i] / Math.Pow(d, 2.0 / 3.0) / best)))
+                    ? (i >= thickest ? 1f : (float)Math.Max(0.0, Math.Min(1.0, liquid[i] / Breadths[i] / best)))
                     : 0f;
                 remainingLut[i] = mostLiquid > 0f
                     ? (i <= thickest ? 1f : Math.Max(0f, Math.Min(1f, liquid[i] / mostLiquid)))
@@ -348,14 +361,20 @@ namespace RealisticStackEffects.Core
             return mixed;
         }
 
-        private static double DilutionAt(int i) => FirstDilution * Math.Pow(DilutionStep, i);
-
         /// <summary>
         /// The kg of water condensed when a kg of steam (<paramref name="wetness"/>
         /// of it water) and <paramref name="flueGas"/> kg of flue gas have
         /// mixed with <paramref name="dilution"/> kg of <paramref name="air"/>.
         /// </summary>
         public static double Condensed(PlumeAir air, double flueGas, double wetness, double dilution)
+        {
+            var near = double.NaN;
+            return Condensed(air, flueGas, wetness, dilution, ref near);
+        }
+
+        // <paramref name="near"/>: a guess at the mixture's temperature, °C
+        // (NaN for none), and the temperature found where any condensed.
+        private static double Condensed(PlumeAir air, double flueGas, double wetness, double dilution, ref double near)
         {
             var airVapor = Psychrometrics.VaporRatio(air.Temperature, air.Humidity);
             var wet = Math.Max(0.0, Math.Min(1.0, wetness));
@@ -371,19 +390,34 @@ namespace RealisticStackEffects.Core
             if (water <= dry * Psychrometrics.SaturationRatio(vaporTemperature))
                 return 0.0;
             // Saturated: the temperature where its heat balances with the
-            // water past saturation condensed.
+            // water past saturation condensed. The heat only rises with the
+            // temperature: Newton's steps, halving what is left wherever one
+            // would leave it. (Forty halvings for each of a cloud's points
+            // took a noticeable part of a frame.)
             double low = -60.0, high = 110.0;
-            for (var i = 0; i < 40; i++)
+            var t = near > low && near < high ? near : Math.Max(low, Math.Min(high, vaporTemperature + 5.0));
+            for (var i = 0; i < 60; i++)
             {
-                var t = 0.5 * (low + high);
-                var vapor = Math.Min(water, dry * Psychrometrics.SaturationRatio(t));
+                var ratio = Psychrometrics.SaturationRatio(t, out var slope);
+                var condensing = dry * ratio < water;
+                var vapor = condensing ? dry * ratio : water;
                 var h = dry * AirHeat * t + vapor * (Latent + VaporHeat * t) + (water - vapor) * WaterHeat * t;
                 if (h > heat)
                     high = t;
                 else
                     low = t;
+                var rate = dry * AirHeat + vapor * VaporHeat + (water - vapor) * WaterHeat
+                           + (condensing ? dry * slope * (Latent + (VaporHeat - WaterHeat) * t) : 0.0);
+                var next = t - (h - heat) / rate;
+                if (!(next > low && next < high))
+                    next = 0.5 * (low + high);
+                var moved = Math.Abs(next - t);
+                t = next;
+                if (moved < 1e-9)
+                    break;
             }
-            return Math.Max(0.0, water - dry * Psychrometrics.SaturationRatio(0.5 * (low + high)));
+            near = t;
+            return Math.Max(0.0, water - dry * Psychrometrics.SaturationRatio(t));
         }
 
         // Clouds already worked out, by their air, flue gas, and wetness at

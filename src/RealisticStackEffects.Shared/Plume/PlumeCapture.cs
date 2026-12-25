@@ -197,8 +197,11 @@ namespace RealisticStackEffects
                 StackHost.Mod.Logger.Warning($"Plume capture: the request can't be read: {e.Message}");
             }
             File.Delete(path);
-            if (request != null)
-                StartCoroutine(Run(request));
+            if (request == null)
+                return;
+            // The run begins by setting the look the plumes' workers read.
+            ChimneyPlume.FinishPasses();
+            StartCoroutine(Run(request));
         }
 
         private IEnumerator Run(Request request)

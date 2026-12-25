@@ -33,6 +33,9 @@ namespace RealisticFiring.Patches
             (typeof(SteamExhaust), new[] { Tick }),
         };
 
+        // The steps with a guard on them.
+        private static readonly HashSet<(Type Type, string Step)> OnStep = new HashSet<(Type Type, string Step)>();
+
         /// <summary>The steps to guard: the stock ones, and the mod's own sim components'.</summary>
         internal static IEnumerable<(Type Type, string Method)> Guarded(IEnumerable<Type> modTypes)
         {
@@ -52,7 +55,7 @@ namespace RealisticFiring.Patches
         internal static List<string> Install(Harmony harmony, IEnumerable<(Type Type, string Method)> steps, Action<string> error)
         {
             var failed = new List<string>();
-            var contain = new HarmonyMethod(typeof(TickGuard), nameof(Contain));
+            var any = AccessTools.DeclaredMethod(typeof(TickGuard), nameof(Contain));
             foreach (var (type, name) in steps)
             {
                 try
@@ -60,7 +63,9 @@ namespace RealisticFiring.Patches
                     var method = AccessTools.DeclaredMethod(type, name);
                     if (method == null)
                         throw new MissingMethodException(type.FullName, name);
-                    harmony.Patch(method, finalizer: contain);
+                    var own = method.IsStatic ? null : AccessTools.DeclaredMethod(typeof(OfStep), name);
+                    harmony.Patch(method, finalizer: new HarmonyMethod(own ?? any));
+                    OnStep.Add((type, name));
                 }
                 catch (Exception e)
                 {
@@ -71,20 +76,48 @@ namespace RealisticFiring.Patches
             return failed;
         }
 
-        private static Exception Contain(Exception __exception, MethodBase __originalMethod, object __instance)
+        // The save hooks', and any step's without its own below.
+        private static Exception Contain(Exception __exception, MethodBase __originalMethod, object __instance) =>
+            __exception == null ? null : Contained(__exception, __instance, __originalMethod.DeclaringType, __originalMethod.Name);
+
+        // The sim steps', by their names. They run some 80 times a frame, nearly always with nothing to contain, so they
+        // ask Harmony for no more than they need: the method itself costs a lookup on every call.
+        private static class OfStep
         {
-            if (__exception == null)
-                return null;
+            private static Exception Tick(Exception __exception, object __instance) => End(__exception, __instance, nameof(Tick));
+            private static Exception SimulateInjector(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateInjector));
+            private static Exception SimulateBlowdown(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateBlowdown));
+            private static Exception SimulateWaterLevel(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateWaterLevel));
+            private static Exception SimulateCrownSheet(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateCrownSheet));
+            private static Exception SimulateMeanTorque(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateMeanTorque));
+            private static Exception SimulateSteamChest(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateSteamChest));
+            private static Exception SimulateValveFlow(Exception __exception, object __instance) => End(__exception, __instance, nameof(SimulateValveFlow));
+
+            private static Exception End(Exception exception, object instance, string step) =>
+                exception == null ? null : Contained(exception, instance, DeclaringType(instance.GetType(), step), step);
+
+            // The guard may be on the instance's base, and another mod's class between them have a step of its own.
+            private static Type DeclaringType(Type type, string step)
+            {
+                while (type != null && !OnStep.Contains((type, step)))
+                    type = type.BaseType;
+                return type;
+            }
+        }
+
+        // Apart from the finalizers: the lambda's closure is made as this is entered, failed or not.
+        private static Exception Contained(Exception exception, object instance, Type type, string step)
+        {
             // A fire that cannot be stepped gives no heat, where its last
             // tick's would have stood in the port for good.
-            if (__originalMethod.Name == Tick)
+            if (step == Tick)
             {
-                if (__instance is RealisticFirebox coal)
+                if (instance is RealisticFirebox coal)
                     coal.NoHeat();
-                else if (__instance is RealisticOilFirebox oil)
+                else if (instance is RealisticOilFirebox oil)
                     oil.NoHeat();
             }
-            Faults.ReportFor($"{__originalMethod.DeclaringType?.Name}.{__originalMethod.Name}", () => CarOf(__instance), __exception);
+            Faults.ReportFor($"{type?.Name}.{step}", () => CarOf(instance), exception);
             return null;
         }
 

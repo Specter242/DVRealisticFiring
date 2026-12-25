@@ -36,6 +36,8 @@ namespace RealisticStackEffects.AdapterCheck
             CheckContract();
             CheckMultiStackVents();
             CheckBurstBoiler();
+            CheckWorkerPass();
+            CheckDividedCloud();
             CheckMatchSortingExclusions();
             CheckSettings();
             CheckShrunkHolder();
@@ -1173,18 +1175,140 @@ namespace RealisticStackEffects.AdapterCheck
                 .Any(i => i.opcode == OpCodes.Ret || i.operand is Label label && returns.Contains(label));
             Check(read >= 0 && stop > read && blow > read && !returned,
                 "on a burst boiler the plume stops emitting and goes on (its broken port leads to StopEmitting, not a return)");
-            var carried = stop >= 0 && Call("Drift", stop) > stop && Call(nameof(SteamVents.Step), stop) > stop && Call("Fly", stop) > stop;
+            var carried = stop >= 0 && Call("Drift", stop) > stop && Call(nameof(SteamVents.Begin), stop) > stop && Call("Fly", stop) > stop && Call("StartPass", stop) > stop;
             var emitsItself = code.Any(i => i.operand is MethodInfo m && (m.Name == "BeginBeat" || m.Name == "ReleaseBeats" || m.Name == "Emit"));
             var blowCode = HarmonyLib.PatchProcessor.GetOriginalInstructions(HarmonyLib.AccessTools.Method(plumeType, "Blow"));
             var blows = blowCode.Any(i => i.operand is MethodInfo m && m.Name == "BeginBeat")
                         && blowCode.Any(i => i.operand is MethodInfo m && m.Name == "ReleaseBeats");
             Check(carried && !emitsItself && blows,
-                "after StopEmitting the smoke drifts, the vents' steam steps and the cinders fly, and only Blow emits");
+                "after StopEmitting the smoke drifts, the vents' steam goes on, the cinders fly and the pass starts, and only Blow emits");
             var stopCode = HarmonyLib.PatchProcessor.GetOriginalInstructions(HarmonyLib.AccessTools.Method(plumeType, "StopEmitting"));
             var cleared = new[] { "pendingBeatCount", "hazeDue", "plugSteamDue", "stokerCinders", "shakeCinders" }
                 .All(name => stopCode.Any(i => i.opcode == OpCodes.Stfld && Equals(i.operand, HarmonyLib.AccessTools.Field(plumeType, name))));
             Check(cleared, "a burst boiler drops the beats still letting out steam and the haze and cinders waiting, so a renewed boiler starts clean");
         }
+
+        // The plume's particles are worked out beside the main thread
+        // (ChimneyPlume.WorkPass): Unity answers only the main thread.
+        private static void CheckWorkerPass()
+        {
+            var work = HarmonyLib.AccessTools.Method(typeof(ChimneyPlume), "WorkPass");
+            var native = RealisticFiring.AdapterCheck.WorkerCode.NativeCalls(work);
+            var reached = RealisticFiring.AdapterCheck.WorkerCode.Reached(work);
+            Check(native.Count == 0 && reached > 60,
+                $"the plume's pass on a worker asks nothing of Unity's main thread ({reached} methods followed{(native.Count > 0 ? "; it calls " + string.Join(", ", native) : "")})");
+            // The parts and the other steam run at the same time as the rest, on threads of their own.
+            foreach (var name in new[] { "PartWork", "VentWork", "PassWork" })
+            {
+                var run = HarmonyLib.AccessTools.Method(typeof(ChimneyPlume).GetNestedType(name, BindingFlags.NonPublic), "Run");
+                // The unmixing probe's sums, development builds' alone: it follows one plume, whose pass isn't divided.
+                var shared = RealisticFiring.AdapterCheck.WorkerCode.SharedStatics(run).Where(f => !f.StartsWith(nameof(UnmixProbe) + ".")).ToList();
+                Check(shared.Count == 0 && RealisticFiring.AdapterCheck.WorkerCode.NativeCalls(run).Count == 0,
+                    $"the plume's {name} touches nothing shared between threads{(shared.Count > 0 ? ": " + string.Join(", ", shared) : "")}");
+            }
+            // The same walk from the main thread's part finds what it should.
+            Check(RealisticFiring.AdapterCheck.WorkerCode.NativeCalls(HarmonyLib.AccessTools.Method(typeof(ChimneyPlume), "Drift")).Any(c => c.Contains("GetParticles")),
+                "that search finds Unity's calls in the main thread's part");
+        }
+
+        // A cloud's particles divided between threads come out as when one works them all out.
+        private static void CheckDividedCloud()
+        {
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+            const int count = 700;
+            var passType = typeof(ChimneyPlume).GetNestedType("CloudPass", BindingFlags.NonPublic);
+            var carry = HarmonyLib.AccessTools.Method(typeof(ChimneyPlume), "Carry");
+            var parts = (int)passType.GetField("MostParts", any).GetValue(null);
+            var divided = 0;
+            UnityEngine.ParticleSystem.Particle[] Fly(bool whole, out PlumeAloft.Stats seen, out int left)
+            {
+                T Made<T>(params object[] arguments)
+                {
+                    // Its field initializers, and no more: what follows them asks Unity.
+                    var made = (T)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(T));
+                    try { typeof(T).GetConstructors(any).First(c => !c.IsStatic).Invoke(made, arguments); }
+                    catch (TargetInvocationException) { }
+                    return made;
+                }
+                var plume = Made<ChimneyPlume>();
+                var aloft = Made<PlumeAloft>(null, count);
+                foreach (var (name, value) in new[] { ("boreRadius", 0.25f), ("outsideRadius", 0.35f), ("beatHard", 0.6f) })
+                    typeof(ChimneyPlume).GetField(name, any).SetValue(plume, value);
+                typeof(PlumeAloft).GetField("invNominalLife", any).SetValue(aloft, 1f / 12f);
+                var growth = (float[])typeof(PlumeAloft).GetField("growthLut", any).GetValue(aloft);
+                for (var i = 0; i < growth.Length; i++)
+                    growth[i] = 1f + i * 0.05f;
+                var random = new Random(7);
+                float Any(float low, float high) => low + (high - low) * (float)random.NextDouble();
+                var particles = new UnityEngine.ParticleSystem.Particle[count];
+                for (var i = 0; i < count; i++)
+                {
+                    particles[i].randomSeed = (uint)random.Next(1, int.MaxValue);
+                    particles[i].position = new UnityEngine.Vector3(Any(-3f, 3f), Any(-0.5f, 40f), Any(-60f, 0f));
+                    particles[i].velocity = new UnityEngine.Vector3(Any(-1f, 1f), Any(0f, 12f), Any(-4f, 4f));
+                    particles[i].startLifetime = 12f;
+                    // Some of them end during the check, and those after them move up.
+                    particles[i].remainingLifetime = Any(0.05f, 12f);
+                    particles[i].startSize = Any(0.3f, 3f);
+                    particles[i].startColor = new UnityEngine.Color32(180, 180, 180, (byte)random.Next(40, 255));
+                }
+                var pass = Activator.CreateInstance(passType, new System.Collections.Generic.List<UnityEngine.Vector4>(), new System.Collections.Generic.List<UnityEngine.Vector4>());
+                void Set(string name, object value) => passType.GetField(name).SetValue(pass, value);
+                Set("Buffer", particles);
+                Set("Plume", aloft);
+                Set("Count", count);
+                Set("Axis", UnityEngine.Vector3.up);
+                Set("Emitter", new UnityEngine.Vector3(0f, -0.6f, 0f));
+                Set("Zone", 0.6f);
+                Set("Step", 0.016f);
+                Set("Compact", true);
+                Set("Air", new PlumeAloft.Air
+                {
+                    Up = UnityEngine.Vector3.up, Drag = 0.7f, Elapsed = 0.016f, Flux = 40f, Speed = 8f, Train = new UnityEngine.Vector3(0f, 0f, 8f), TrainSpeed = 8f,
+                    Wind = new UnityEngine.Vector3(1.5f, 0f, 0.5f), Still = new UnityEngine.Vector3(1.5f, 0f, 0.5f), ExitSpeed = 12f, Cloud = SteamCloud.Reference, Mixing = 1f, Forming = 1f,
+                    WakeCarry = 0.4f, WakeDepth = 3f, JetWidth = 0.6f, Eddies = 1f, RiseShown = 1f, NearRise = 0.8f, JetShear = 0.6f, CoreDrag = 0.8f, RimDrag = 1.4f, RimPeel = 0.5f, RimVeil = 0.7f,
+                    Spread = 1f, FillWidth = 0.8f, SmokeFillWidth = 0.8f, Disperse = 1f, Overlap = 2f, SmokeShare = 0.5f, Puffs = 4, WispBelow = 0.2f, WispAbove = 0.5f, UnmixTime = 2f,
+                    Parcels = 1f, Bore = 0.5f, Lump = 0.5f, LeastLump = 0.3f, LumpsAcross = 3f, ParcelArea = 0.5f, LightSmoke = 0.5f, DenseSmoke = 1.5f, BeatHard = 0.6f, BlastSpread = 0.5f,
+                    JetLength = 3f, Neck = 0.5f, Roll = 0.5f, MixedBelow = 0.1f, MixedAbove = 0.6f, Faint = 0.02f, InversionCeiling = float.PositiveInfinity, Probed = whole,
+                });
+                for (var step = 0; step < 40; step++)
+                {
+                    Set("Time", 10f + step * 0.016f);
+                    carry.Invoke(plume, new[] { pass });
+                    left = (int)passType.GetField("Count").GetValue(pass);
+                    for (var i = 0; i < left; i++)
+                    {
+                        particles[i].position += particles[i].velocity * 0.016f;
+                        particles[i].remainingLifetime -= 0.016f;
+                    }
+                }
+                divided = Math.Max(divided, ((System.Collections.ICollection)passType.GetField("others", any).GetValue(pass)).Count);
+                seen = aloft.Seen;
+                left = (int)passType.GetField("Count").GetValue(pass);
+                return particles;
+            }
+            // The plume's class reads its shader's names as it is first used, which Unity alone can number.
+            var harmony = new HarmonyLib.Harmony("RealisticStackEffects.AdapterCheck.DividedCloud");
+            harmony.Patch(HarmonyLib.AccessTools.Method(typeof(UnityEngine.Shader), nameof(UnityEngine.Shader.PropertyToID)),
+                transpiler: new HarmonyLib.HarmonyMethod(typeof(Program), nameof(NoShaders)));
+            harmony.Patch(HarmonyLib.AccessTools.Method(typeof(UnityEngine.Mathf), nameof(UnityEngine.Mathf.NextPowerOfTwo)),
+                transpiler: new HarmonyLib.HarmonyMethod(typeof(Program), nameof(AsManyAsAsked)));
+            var one = Fly(true, out var oneSeen, out var oneLeft);
+            var undivided = divided;
+            var many = Fly(false, out var manySeen, out var manyLeft);
+            var same = oneLeft == manyLeft && Enumerable.Range(0, Math.Min(oneLeft, manyLeft)).All(i => one[i].randomSeed == many[i].randomSeed && one[i].position.Equals(many[i].position)
+                && one[i].velocity.Equals(many[i].velocity) && one[i].startSize.Equals(many[i].startSize) && one[i].remainingLifetime.Equals(many[i].remainingLifetime)
+                && ((UnityEngine.Color32)one[i].startColor).Equals((UnityEngine.Color32)many[i].startColor));
+            Check(same && oneLeft > 100 && oneLeft < count && undivided == 0 && divided == Math.Max(0, parts - 1)
+                  && oneSeen.Aloft == manySeen.Aloft && oneSeen.Aloft > 0 && oneSeen.Retired == manySeen.Retired && oneSeen.WidestHeight.Equals(manySeen.WidestHeight),
+                $"a cloud divided between {parts} threads comes out as one thread's, to the last bit ({(same ? "equal" : "different")}, {oneLeft} and {manyLeft} of {count} particles left, {oneSeen.Aloft} aloft, {divided + 1} parts)");
+        }
+
+        private static System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> NoShaders(System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> none) =>
+            new[] { new HarmonyLib.CodeInstruction(OpCodes.Ldc_I4_0), new HarmonyLib.CodeInstruction(OpCodes.Ret) };
+
+        private static System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> AsManyAsAsked(System.Collections.Generic.IEnumerable<HarmonyLib.CodeInstruction> none) =>
+            new[] { new HarmonyLib.CodeInstruction(OpCodes.Ldarg_0), new HarmonyLib.CodeInstruction(OpCodes.Ret) };
 
         private static void CheckMatchSortingExclusions()
         {

@@ -28,9 +28,9 @@ namespace RealisticFiring.AdapterCheck
                 Array.Clear(calls, 0, calls.Length);
                 elapsed[(int)PerfSection.ChimneyPlume] = 100;
                 children[(int)PlumePhase.Motion] = 80;
-                children[(int)PlumePhase.Shadows] = 30;
+                children[(int)PlumePhase.Buffers] = 30;
                 check(PerfMeter.TotalTicks == 100,
-                    "nested plume motion and shadow timings do not inflate the main-thread total");
+                    "nested plume motion and buffer timings do not inflate the main-thread total");
                 // Use RF's real settings adapter. RF and SE build separate
                 // copies of their shared enums, so a fake using the other
                 // assembly's enum cannot implement this interface.

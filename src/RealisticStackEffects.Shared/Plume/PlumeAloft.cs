@@ -309,6 +309,10 @@ namespace RealisticStackEffects
             public bool HasEye;
             public Vector3 Eye;
             public float Fog;
+#if !PUBLIC_RELEASE
+            /// <summary>Whether its particles are noted for the unmixing probe.</summary>
+            public bool Probed;
+#endif
 
             /// <summary>How dark the plume's shadow on itself is, × its particles' opacity (0: none worked out; <see cref="ExtraOf"/>).</summary>
             public float ShadowDensity;
@@ -487,8 +491,9 @@ namespace RealisticStackEffects
         private readonly List<uint> gone = new List<uint>();
         private int cycle;
 
-        /// <summary>The record of the particle last carried.</summary>
+        /// <summary>The record of the particle <see cref="Turn"/> last looked at, and its age, s.</summary>
         public Record Last { get; private set; }
+        public float LastAge { get; private set; }
 
         // Each particle's record by its place in the system's buffer, as the last pass left them.
         private Record[] placed = new Record[0];
@@ -496,12 +501,13 @@ namespace RealisticStackEffects
         /// <summary>The record of the particle kept at <paramref name="place"/> this pass.</summary>
         public Record At(int place) => placed[place];
 
-        /// <summary>Keeps the particle last carried at <paramref name="place"/> in the buffer: never past the place it was read from.</summary>
-        public void Keep(int place) => placed[place] = Last;
+        /// <summary>Notes the particle <see cref="Turn"/> last looked at as the one at <paramref name="place"/> in the buffer, the place it was read from.</summary>
+        public void Note(int place) => placed[place] = Last;
 
-        internal void SetPlaced(int place, Record record) => placed[place] = record;
+        /// <summary>Keeps the particle noted <paramref name="from"/> one place at another <paramref name="to"/>, at or before it.</summary>
+        public void Keep(int from, int to) => placed[to] = placed[from];
 
-        private Record Fresh(uint seed, Parcel parcel)
+        private Record Fresh(uint seed, Parcel parcel, float time)
         {
             var record = spare.Count > 0 ? spare.Pop() : new Record();
             // Parcel-to-parcel soot contrast: deterministic by seed, stronger on
@@ -528,7 +534,7 @@ namespace RealisticStackEffects
             record.Hard = float.NaN;
             // Changing speed must not resize the trail left behind.
             record.IdleStrength = idleStrength;
-            record.Idle = idleStrength > 0f ? new IdleWisp(Time.time) : default;
+            record.Idle = idleStrength > 0f ? new IdleWisp(time) : default;
             record.Height = 0f;
             record.Retiring = false;
             record.Cycle = cycle;
@@ -571,10 +577,6 @@ namespace RealisticStackEffects
         private float downwashStrength;
         private bool hasRoof;
 
-        // The particle Turn last looked at, for Work.
-        private float turnAge;
-        private Record turnRecord;
-
         /// <summary>The highest particle carried in the last full turn, m above the stack.</summary>
         public float Top { get; private set; }
 
@@ -590,6 +592,48 @@ namespace RealisticStackEffects
             // The widest particle as the system draws it, after its size modules.
             public float WidestDrawn;
             public float WidestHeight;
+        }
+
+        /// <summary>What the particles worked out together came to: a part of a pass's, added up by <see cref="Add"/>.</summary>
+        public struct Tally
+        {
+            public Stats Stats;
+            public float Top;
+        }
+
+        /// <summary>
+        /// Whether this pass's particles may be worked out on several threads:
+        /// not one that notes them one by one, for the plume's shadow on
+        /// itself or the unmixing probe.
+        /// </summary>
+        public bool Divides
+        {
+            get
+            {
+#if !PUBLIC_RELEASE
+                if (air.Probed)
+                    return false;
+#endif
+                return !shadowTurn;
+            }
+        }
+
+        public void Add(in Tally tally)
+        {
+            var part = tally.Stats;
+            stats.InStack += part.InStack;
+            stats.Aloft += part.Aloft;
+            stats.Retired += part.Retired;
+            stats.SizeSum += part.SizeSum;
+            stats.AlphaSum += part.AlphaSum;
+            if (part.Widest > stats.Widest)
+            {
+                stats.Widest = part.Widest;
+                stats.WidestDrawn = part.WidestDrawn;
+                stats.WidestHeight = part.WidestHeight;
+            }
+            if (tally.Top > cycleTop)
+                cycleTop = tally.Top;
         }
 
         public Stats Seen { get; private set; }
@@ -678,10 +722,12 @@ namespace RealisticStackEffects
                 Radial = radial,
                 StreamKeep = Mathf.Clamp01(streamKeep),
                 Mix = mix,
-            }).Cycle = cycle + 1;
+            }, Time.time).Cycle = cycle + 1;
         }
 
-        public void Begin(Air frame, int count)
+        // From here to End a pass runs on a worker (ChimneyPlume.WorkPass):
+        // the game's clock is handed in, and nothing asks Unity for the rest.
+        public void Begin(in Air frame, int count, float time)
         {
             if (placed.Length < count)
                 Array.Resize(ref placed, Mathf.NextPowerOfTwo(count));
@@ -689,14 +735,14 @@ namespace RealisticStackEffects
             emissionRate += (emitted / dt - emissionRate) * (1f - Mathf.Exp(-dt / RateSmoothing));
             emitted = 0;
             air = frame;
-            now = Time.time;
+            now = time;
             shaping = frame.Shape || frame.Puffs > 0;
             if (turn == 0)
             {
                 turns = PlumeTurns.Plan(frame.Period, dt);
                 stats = default;
                 cycleTop = 0f;
-                shadowTurn = frame.ShadowDensity > 0f && Time.time >= nextShadow;
+                shadowTurn = frame.ShadowDensity > 0f && now >= nextShadow;
                 if (frame.ShadowDensity <= 0f)
                     shadeRound++;
             }
@@ -744,25 +790,6 @@ namespace RealisticStackEffects
             return growthLut[i] + (growthLut[i + 1] - growthLut[i]) * f;
         }
 
-        internal bool CanParallelWork => !shadowTurn;
-
-        internal void MergeParallelStats(in Stats s, float top)
-        {
-            stats.InStack += s.InStack;
-            stats.Aloft += s.Aloft;
-            stats.Retired += s.Retired;
-            stats.SizeSum += s.SizeSum;
-            stats.AlphaSum += s.AlphaSum;
-            if (s.Widest > stats.Widest)
-            {
-                stats.Widest = s.Widest;
-                stats.WidestDrawn = s.WidestDrawn;
-                stats.WidestHeight = s.WidestHeight;
-            }
-            if (top > cycleTop)
-                cycleTop = top;
-        }
-
         // The turn ends; when every particle has had its turn, the dead are
         // forgotten and the turn's figures shown.
         public void End()
@@ -803,7 +830,7 @@ namespace RealisticStackEffects
             Top = cycleTop;
             if (shadowTurn)
             {
-                nextShadow = Time.time + ShadowEvery;
+                nextShadow = now + ShadowEvery;
                 Shadows();
             }
         }

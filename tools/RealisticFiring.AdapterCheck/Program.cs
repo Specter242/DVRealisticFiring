@@ -267,6 +267,7 @@ namespace RealisticFiring.AdapterCheck
             CheckRearrangedBoost();
             QjBackendChecks.Run(Check);
             PlumeTimingChecks.Run(Check);
+            CheckWorkers();
             InjectorAudioChecks.Run(Check);
             CheckOilBurner(gameParams);
             TenderSandChecks.Run(Check);
@@ -3461,6 +3462,20 @@ namespace RealisticFiring.AdapterCheck
                 [RealisticStoker.HandlingSaveKey] = new JObject { ["TableCoal"] = "bad" } });
             Check(early.Model.Jammed && early.Model.TableCoal == 0f,
                 "malformed new stoker data falls back to the old jam key without injecting fuel or aborting load");
+        }
+
+        // The plume's particles and the firebox's airflow are worked out
+        // beside the main thread: Unity answers only the main thread.
+        private static void CheckWorkers()
+        {
+            var flow = typeof(RealisticFiring.Visuals.FireboxVolume).GetNestedType("FlowWork", BindingFlags.NonPublic).GetMethod("Run", BindingFlags.Instance | BindingFlags.NonPublic);
+            foreach (var (work, what, least) in new[] { (AccessTools.Method(typeof(ChimneyPlume), "WorkPass"), "plume's pass", 60), (flow, "firebox's airflow", 10) })
+            {
+                var native = WorkerCode.NativeCalls(work);
+                var reached = WorkerCode.Reached(work);
+                Check(native.Count == 0 && reached > least,
+                    $"the {what} on a worker asks nothing of Unity's main thread ({reached} methods followed{(native.Count > 0 ? "; it calls " + string.Join(", ", native) : "")})");
+            }
         }
 
         private static void CheckRearrangedBoost()

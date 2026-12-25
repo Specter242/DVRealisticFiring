@@ -24,7 +24,7 @@ namespace RealisticStackEffects
                 middleAgeSum[band] += age;
                 middleCount[band]++;
             }
-            turnAge = age;
+            LastAge = age;
             // The record that stood at its place last pass is its own unless
             // a particle before it has gone since: then found by its seed.
             var record = place < placed.Length ? placed[place] : null;
@@ -32,7 +32,7 @@ namespace RealisticStackEffects
             {
                 if (record.Cycle < cycle)
                     record.Cycle = cycle;
-                Last = turnRecord = record;
+                Last = record;
                 return age < FadeIn || record.Retiring || turns.Due(seed, age, turn);
             }
             else
@@ -47,8 +47,8 @@ namespace RealisticStackEffects
                     Rate = emissionRate,
                     Surge = 1f,
                     Radial = NoShearBand,
-                });
-                Last = turnRecord = record;
+                }, now);
+                Last = record;
                 if (!inStack)
                     particle.velocity += air.Carried;
                 return true;
@@ -56,23 +56,19 @@ namespace RealisticStackEffects
         }
 
         /// <summary>
-        /// Works out the particle <see cref="Turn"/> just found due,
+        /// Works out a particle <see cref="Turn"/> found due, of
+        /// <paramref name="record"/> and <paramref name="age"/> (its
+        /// <see cref="Last"/> and <see cref="LastAge"/>),
         /// <paramref name="height"/> m above the stack and drawn no narrower
         /// than <paramref name="least"/> (the bore, at the lip) and no wider
         /// than <paramref name="widest"/>; still <paramref name="inStack"/>,
         /// only its size and fade (the caller moves it). False when it is
-        /// retired.
+        /// retired. It writes to the particle, its record and
+        /// <paramref name="tally"/> alone, so where the pass
+        /// <see cref="Divides"/> two threads may each work out their own.
         /// </summary>
-        public bool Work(ref ParticleSystem.Particle particle, float height, float least, float widest, bool inStack, float away = 0f) =>
-            WorkDirect(ref particle, turnRecord, turnAge, height, least, widest, inStack, away, ref stats, ref cycleTop, parallel: false);
-
-        /// <summary>
-        /// Thread-safe per-particle work entry point for parallel chunks in
-        /// <see cref="ChimneyPlume"/> (writes only to <paramref name="particle"/>,
-        /// its own unique <paramref name="record"/>, and chunk-local accumulators).
-        /// </summary>
-        internal bool WorkDirect(ref ParticleSystem.Particle particle, Record record, float age, float height, float least, float widest,
-            bool inStack, float away, ref Stats localStats, ref float localTop, bool parallel)
+        public bool Work(ref ParticleSystem.Particle particle, Record record, float age, float height, float least, float widest, bool inStack, float away,
+            ref Tally tally)
         {
             var seed = particle.randomSeed;
             record.Height = height;
@@ -122,7 +118,7 @@ namespace RealisticStackEffects
                 if (whole > 1e-4f)
                     color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / whole), parcel.Mix, age, air.UnmixTime));
                 if (onTurn)
-                    localStats.InStack++;
+                    tally.Stats.InStack++;
             }
             else
             {
@@ -223,7 +219,7 @@ namespace RealisticStackEffects
                 if (depth > 1e-4f)
                     color = Color.Lerp(SteamColor, parcel.SmokeColor, PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
 #if !PUBLIC_RELEASE
-                if (!parallel && depth > 1e-4f)
+                if (air.Probed && depth > 1e-4f)
                     UnmixProbe.Note(parcel.Mix, steam / depth, PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth),
                         PlumeModel.UnmixedTint(PlumeModel.SmokeTint(parcel.Thickness.SmokeDepth / depth), parcel.Mix, age, air.UnmixTime));
 #endif
@@ -434,21 +430,21 @@ namespace RealisticStackEffects
                 {
                     particle.remainingLifetime = 0f;
                     if (onTurn)
-                        localStats.Retired++;
+                        tally.Stats.Retired++;
                     return false;
                 }
-                if (height > localTop)
-                    localTop = height;
+                if (height > tally.Top)
+                    tally.Top = height;
                 if (onTurn)
                 {
-                    localStats.Aloft++;
-                    localStats.SizeSum += particle.startSize;
-                    localStats.AlphaSum += shown;
-                    if (particle.startSize > localStats.Widest)
+                    tally.Stats.Aloft++;
+                    tally.Stats.SizeSum += particle.startSize;
+                    tally.Stats.AlphaSum += shown;
+                    if (particle.startSize > tally.Stats.Widest)
                     {
-                        localStats.Widest = particle.startSize;
-                        localStats.WidestDrawn = particle.startSize;
-                        localStats.WidestHeight = height;
+                        tally.Stats.Widest = particle.startSize;
+                        tally.Stats.WidestDrawn = particle.startSize;
+                        tally.Stats.WidestHeight = height;
                     }
                 }
             }
@@ -457,7 +453,7 @@ namespace RealisticStackEffects
             // and self-shadowing independent of the observer's distance.
             var transmission = air.Fog > 0f ? PlumeClimate.SmokeTransmission(air.Fog, (particle.position - air.Eye).sqrMagnitude) : 1f;
             particle.startColor = new Color(color.r, color.g, color.b, shown * fade * leaving * tail * transmission);
-            if (!parallel && onTurn && shadowTurn)
+            if (onTurn && shadowTurn)
                 casters.Add(new Caster { Position = particle.position, Size = particle.startSize, Opacity = shown * fade * leaving * tail, Record = record });
             return true;
         }

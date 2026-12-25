@@ -129,6 +129,7 @@ namespace RealisticFiring.Visuals
                 b.Append($"brick arch's heat {arch.Heat:F2}; ");
             if (airflow != null)
             {
+                flow.Finish();
                 // The airflow: its speed up and across on average and at most,
                 // and how far across it bends the flames at most, m.
                 float up = 0f, across = 0f, fastest = 0f, bend = 0f;
@@ -502,6 +503,11 @@ namespace RealisticFiring.Visuals
             {
                 if (Time.unscaledTime < closedUpdateAt)
                 {
+                    if (!hidden)
+                    {
+                        ShowFinishedFlow();
+                        material.SetVector(FlowWeightsId, flowWeights);
+                    }
                     if (constantsVersion >= 0)
                         UpdateGrid(true);
                     return;
@@ -523,7 +529,7 @@ namespace RealisticFiring.Visuals
                 // Out of sight: the airflow steps on (its uploads wait), the
                 // smoke's choking eases, and the fire's colours stay published
                 // for the cab's light.
-                Carry(dt, rise, forcing, upload: false);
+                Carry(dt, rise, forcing, ahead: false, upload: false);
                 EaseChoked(draft);
                 FireColors.Publish();
                 return;
@@ -533,7 +539,7 @@ namespace RealisticFiring.Visuals
                 Shape(draft);
                 zonesDueAt = Time.time + FlowStep;
             }
-            Carry(dt, rise, forcing, upload: true);
+            Carry(dt, rise, forcing, ahead: open, upload: true);
 #if PUBLIC_RELEASE
             if (constantsVersion != 0 || archFitted != (Arch != null && Arch.Fitted))
             {

@@ -421,4 +421,65 @@ namespace RealisticStackEffects.Core.Tests;
 
         Assert.Equal(cloud.Left(gone, 3f, 3f, 1f), cloud.Left(gone, 3f, 3f, 1f, 1f), 4);
     }
+
+    // The mixture's temperature by halving alone, as the clouds were first worked out.
+    private static double CondensedByHalving(PlumeAir air, double flueGas, double wetness, double dilution, out double at)
+    {
+        at = double.NaN;
+        const double airHeat = 1.005, vaporHeat = 1.86, waterHeat = 4.19, flueHeat = 1.05, latent = 2501.0, flueWater = 0.05;
+        var airVapor = Psychrometrics.VaporRatio(air.Temperature, air.Humidity);
+        var dry = dilution + flueGas;
+        var water = 1.0 + dilution * airVapor + flueGas * flueWater;
+        var heat = (1.0 - wetness) * (latent + vaporHeat * 100.0) + wetness * waterHeat * 100.0
+                   + flueGas * (flueHeat * SteamCloud.FlueTemperature + flueWater * (latent + vaporHeat * SteamCloud.FlueTemperature))
+                   + dilution * (airHeat * air.Temperature + airVapor * (latent + vaporHeat * air.Temperature));
+        if (water <= dry * Psychrometrics.SaturationRatio((heat - water * latent) / (dry * airHeat + water * vaporHeat)))
+            return 0.0;
+        double low = -60.0, high = 110.0;
+        for (var i = 0; i < 40; i++)
+        {
+            var t = 0.5 * (low + high);
+            var vapor = Math.Min(water, dry * Psychrometrics.SaturationRatio(t));
+            if (dry * airHeat * t + vapor * (latent + vaporHeat * t) + (water - vapor) * waterHeat * t > heat)
+                high = t;
+            else
+                low = t;
+        }
+        at = 0.5 * (low + high);
+        return Math.Max(0.0, water - dry * Psychrometrics.SaturationRatio(at));
+    }
+
+    [Fact]
+    public void TheQuickSolutionCondensesWhatHalvingDoes()
+    {
+        var worst = 0.0;
+        var worstAtTheJoint = 0.0;
+        void Compare(PlumeAir air, double flueGas, double wetness, double dilution, double quick)
+        {
+            var apart = Math.Abs(CondensedByHalving(air, flueGas, wetness, dilution, out var at) - quick);
+            // The vapor's two fits step down by a thousandth where they meet
+            // at 50 °C, so a mixture right there balances on either side.
+            if (Math.Abs(at - 50.0) < 0.1)
+                worstAtTheJoint = Math.Max(worstAtTheJoint, apart);
+            else
+                worst = Math.Max(worst, apart);
+        }
+        for (var temperature = -30f; temperature <= 45f; temperature += 7.5f)
+            foreach (var humidity in new[] { 0.05f, 0.4f, 0.8f, 1f })
+                foreach (var flueGas in new[] { 0.0, 0.3, 0.9, 1.2, 5.0, 20.0, 49.0 })
+                    foreach (var wetness in new[] { 0.0, 0.05, 0.3, 1.0 })
+                    {
+                        var air = new PlumeAir(temperature, humidity);
+                        var cloud = SteamCloud.For(air, (float)flueGas, (float)wetness);
+                        for (var i = 0; i < 72; i++)
+                        {
+                            var dilution = 0.25 * Math.Pow(1.2, i);
+                            Compare(air, flueGas, wetness, dilution, SteamCloud.Condensed(air, flueGas, wetness, dilution));
+                            // The tabulated one, each point starting from the last's.
+                            Compare(cloud.Air, cloud.FlueGas, cloud.Wetness, dilution, cloud.Liquid((float)dilution));
+                        }
+                    }
+        Assert.True(worst < 2e-5, $"apart by {worst:E2} kg a kg of steam");
+        Assert.True(worstAtTheJoint < 1e-3, $"apart by {worstAtTheJoint:E2} kg a kg of steam at 50 °C");
+    }
 }

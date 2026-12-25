@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.36.2 (2026-12-24)
+
+- Less stutter from the firebox and smoke, most of all with several steam engines about.
+
 ## 1.36.1 (2026-12-24)
 
 - Snow from DV Seasons no longer covers the coal in the firebox.

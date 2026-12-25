@@ -6,13 +6,13 @@ using UnityModManagerNet;
 namespace RealisticStackEffects
 {
     /// <summary>
-    /// Subsections within the plume's main-thread update. Motion includes the
-    /// rest from Shadows on: Carry is the particles' own working out (with
-    /// Shadows), Buffers their copying from and to the engine, CustomData the
-    /// values written for the shader beside them, Vents the engine's other
-    /// steam (SteamVents).
+    /// Subsections of the plume's update. Buffers is the particles' copying
+    /// from and to the engine, Vents the main thread's part of the engine's
+    /// other steam (SteamVents). Carry, the particles' own working out with
+    /// their shadows, and CustomData, the values written for the shader beside
+    /// them, are a worker's time, beside the main thread's (ChimneyPlume.WorkPass).
     /// </summary>
-    internal enum PlumePhase { OffscreenSetup, Weather, Emission, Motion, Shadows, Buffers, VolumeSubmit, Carry, CustomData, Vents }
+    internal enum PlumePhase { OffscreenSetup, Weather, Emission, Motion, Buffers, VolumeSubmit, Carry, CustomData, Vents }
 
     /// <summary>The settings the chimney's effects follow: the hosting mod's.</summary>
     internal interface IStackSettings

@@ -152,6 +152,8 @@ namespace RealisticStackEffects
 
             void Bind(ChimneyPlume target)
             {
+                PlumePassEnd.Ensure();
+                target.DropPass();
                 if (target.car != null && target.car != car)
                 {
                     var hadVents = target.vents != null;
@@ -856,6 +858,7 @@ namespace RealisticStackEffects
         // duplicate vents or fight over the same stock renderers.
         private string AttachVents()
         {
+            DropPass();
             vents?.Release();
             vents = null;
             // The systems and their renderers (PassDue's view check) gather the vents' anew.
@@ -923,6 +926,7 @@ namespace RealisticStackEffects
             All.Remove(this);
             // Release vents and restore the car's stock renderers before marking a
             // handoff so any surviving stack takes over cleanly on its next update.
+            DropPass();
             vents?.Release();
             vents = null;
             systems = null;

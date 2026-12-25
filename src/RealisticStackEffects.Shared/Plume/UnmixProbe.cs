@@ -16,7 +16,16 @@ namespace RealisticStackEffects
         private static float steamyOwn, mixLow = 1f;
         private static float mixAbs, steamSum, ownSum, tintIn, tintOut, tintLow = 1f;
 
+        // A plume's worker notes while another plume, on the main thread, reads the window or is followed in its place.
+        private static readonly object Window = new object();
+
         internal static void Gate(float value, float sootIn, float exhaustIn)
+        {
+            lock (Window)
+                GateHeld(value, sootIn, exhaustIn);
+        }
+
+        private static void GateHeld(float value, float sootIn, float exhaustIn)
         {
             // Several plumes: the strongest gate of the window.
             if (value >= gate)
@@ -40,7 +49,28 @@ namespace RealisticStackEffects
             tintLow = 1f;
         }
 
+        private static ChimneyPlume followed;
+        private static float followedUntil;
+
+        // The plume whose particles are noted: one at a time, since each is
+        // carried on its own worker. The last to unmix, or the first there is.
+        internal static bool Follows(ChimneyPlume plume, float itsGate)
+        {
+            if (followed != plume && (itsGate > 0f || followed == null || Time.unscaledTime > followedUntil))
+                followed = plume;
+            if (followed != plume)
+                return false;
+            followedUntil = Time.unscaledTime + 1f;
+            return true;
+        }
+
         internal static void Note(float mix, float steamShare, float before, float after)
+        {
+            lock (Window)
+                NoteHeld(mix, steamShare, before, after);
+        }
+
+        private static void NoteHeld(float mix, float steamShare, float before, float after)
         {
             mixLow = Mathf.Min(mixLow, mix);
             if (mix < -0.2f)

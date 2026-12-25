@@ -89,27 +89,42 @@ namespace RealisticStackEffects
             gatheredCount = 0;
         }
 
-        /// <summary>Adds a system's particles, its first <paramref name="count"/> in <paramref name="particles"/>.</summary>
-        public void Gather(ParticleSystem system, ParticleSystem.Particle[] particles, int count)
+        /// <summary>The way from a system's space into the volume's.</summary>
+        public struct Way
+        {
+            public bool Converts;
+            public Matrix4x4 Map;
+        }
+
+        /// <summary>The way from <paramref name="system"/>'s space into the volume's now, for <see cref="Gather"/> on a worker.</summary>
+        public Way From(ParticleSystem system)
+        {
+            var from = SpaceOf(system);
+            if (!Gathering || from == space)
+                return default;
+            return new Way
+            {
+                Converts = true,
+                Map = (space != null ? space.worldToLocalMatrix : Matrix4x4.identity) * (from != null ? from.localToWorldMatrix : Matrix4x4.identity),
+            };
+        }
+
+        /// <summary>Adds a system's particles, its first <paramref name="count"/> in <paramref name="particles"/>, from its space by <paramref name="way"/>.</summary>
+        public void Gather(in Way way, ParticleSystem.Particle[] particles, int count)
         {
             if (!Gathering)
                 return;
-            var from = SpaceOf(system);
-            var convert = from != space;
             if (gathered.Length < gatheredCount + count)
                 Array.Resize(ref gathered, Mathf.NextPowerOfTwo(gatheredCount + count));
             for (var i = 0; i < count; i++)
             {
-                var particle = particles[i];
+                ref var particle = ref particles[i];
                 var opacity = ((Color)particle.startColor).a;
                 if (opacity < 0.01f || particle.remainingLifetime <= 0f)
                     continue;
                 var position = particle.position + particle.velocity * Lead;
-                if (convert)
-                {
-                    var world = from != null ? from.TransformPoint(position) : position;
-                    position = space != null ? space.InverseTransformPoint(world) : world;
-                }
+                if (way.Converts)
+                    position = way.Map.MultiplyPoint3x4(position);
                 gathered[gatheredCount++] = new Ball
                 {
                     Position = position,
