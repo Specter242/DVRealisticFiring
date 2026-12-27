@@ -76,24 +76,33 @@ engine's fittings. Press **Watch** to return.
 
 ## Hand firing coal
 
-**Shape the fire to the draft.** Under a brick arch the back of the grate
-and the back corners draw the most air, then the sides, and the front under
-the arch the least, so an even fire burns through at the back corners and
-under the door first. Keep those fuller (heaviest at the sides and back
-corners), and the air spreads forward. On a sloping grate the coal also
-creeps forward at speed, so the back wants it all the more. A bare patch
-takes about three times its share of air and chills the fire: fill holes
-before anything else. An S282 or S060 without its arch draws the other way;
-see [Upgrades](#upgrades-and-how-they-change-the-firing).
+**Shape the fire to the draft.** Fill holes first. A bare patch takes
+about three times its share of air and chills the fire. On an S282 with a
+brick arch, the back row draws hardest, especially the corners. Keep it
+fuller to spread the air forward. Coal also creeps down a sloping grate
+at speed. Without the arch the front draws hardest. The S060's shorter
+arch changes the draft less. See [Each engine](#each-engine) and
+[Upgrades](#upgrades-and-how-they-change-the-firing).
 
-**Aim each shovelful** where the overlay shows the coal running short.
-Aim high in the open firehole to reach the front of the grate, halfway up
-for the middle, or low for the back. The crosshair names the zone.
-The S060, JK3, LMS 4F and BorING's four narrow-gauge engines have two
-targets per row, left and right. Before the coal spills, two thirds of
-each shovelful go to the side you aim at and one third to the center of
-that row. For an even round, throw the same amount at each of the six
-targets. Other engines also have a center target in each row.
+**Aim each shovelful** where F6 shows the coal running short. The grate
+has nine coal zones. With the mouse, the **Keypad** in the open door gives
+you six or nine targets. Face the fire to read left and right. The front
+is the far end of the grate, even on the cab-forward. Check your target
+under the crosshair.
+
+| Aim in the door | Six targets | Nine targets |
+| --- | --- | --- |
+| High, farthest from you | Front left · Front right | Front left · Front · Front right |
+| Halfway up | Left side · Right side | Left side · Center · Right side |
+| Low, nearest you | Back left · Back right | Back left · Under the door · Back right |
+
+The **S060, JK3, LMS 4F and BorING's four narrow-gauge engines** default
+to six targets. Each throw puts two thirds on the chosen side and one
+third in the center of that row before the coal spills. Aim a 6 kg
+shovelful back left and 4 kg go to that corner and 2 kg under the door.
+For an even round, throw the same amount at each of the six targets.
+Other coal engines, including the **LMS 8F** and the **S282** pictured
+below, default to nine.
 
 To aim directly at the center of any row, including under the door,
 choose **F8 → Firing → Aiming method → Full keypad**. This gives you all
@@ -103,6 +112,10 @@ Turning off **Aiming keypad** hides the grid without changing your aim.
 
 ![The S282's open firehole with the aiming keypad drawn on it: front left, front, and front right along the top; left side, center, and right side across the middle; back left, under the door, and back right along the bottom.](images/s282-firehole-keypad.jpg)
 Rake a bank level with the empty shovel; don't stir it.
+
+**In VR**, your swing sets the landing spot. Push gently to drop coal
+by the door or swing faster to reach the front. The blue pulse shows
+where the coal will land. The keypad setting doesn't change a VR throw.
 
 **Read the bed and the stack.**
 
@@ -153,9 +166,9 @@ Use a shed or service location; tow a dead engine there if needed.
 
 ### Each engine
 
-- **S282:** draws hardest at the back, and the grate slopes forward, so at
-  speed the fire creeps off the back corners. Fire the back and back
-  corners heavy, the front light.
+- **S282:** with the brick arch, the back draws hardest. The grate slopes
+  forward, so at speed the fire creeps off the back corners. Keep the
+  corners full. Without the arch, watch the front first.
 - **S060:** a small box that draws nearly evenly and smokes readily. Keep a
   thin fire, fired light and often.
 - **JK3:** a small, long, level 70 kg box with a modest pull to the front.
@@ -173,8 +186,9 @@ Use a shed or service location; tow a dead engine there if needed.
   handwheel, the driver's a handle; anticlockwise opens), and the tender
   water valves on the tender front must be down at OPEN. Water first, then
   steam to Prime, then Feed.
-- **LMS 4F:** a small, narrow Belpaire box with a brick arch. Fire it thin
-  and often, as the 8F. Its boiler is the real 4F's as built, small for
+- **LMS 4F:** a small, narrow Belpaire box with a brick arch. Fire thin
+  and often. Aim low on each side to cover the back corners and the strip
+  under the door. Its boiler is the real 4F's as built, small for
   its cylinders: worked hard for long, the pressure falls back, so ease
   it between climbs. Both injectors' steam handles are high on the
   backhead. The left lifts its own water: Prime, wait for the overflow to
@@ -196,18 +210,17 @@ Use a shed or service location; tow a dead engine there if needed.
   compressor, blowdown, dynamo and blower are overhead. The engineer's
   water wheel and steam lever work the non-lifting injector. Start on
   that injector, then use the pump as the feedwater heater warms.
-- **BR95:** a plain copper box, hand fired, with an even draft. Its coal
-  leaves a little more ash and clinker.
+- **BR95:** a hand-fired copper box. Keep the back fuller where the draft
+  is stronger. Its coal leaves a little more ash and clinker.
 - **BorING's narrow-gauge engines** (the 2-6-0, the 0-4-0 saddle tank, the
   geared engine, and the cab-forward): small, level boxes with a modest pull
   to the front, as the JK3's. Fire small amounts often. Their boilers and
   fires are their maker's, small grates under big cylinders: notch up early.
   One lifting injector each, the cab's lever its water valve beside its own
   steam lever: water, then steam to Prime, then Feed.
-- **BorING's cab-forward:** fired from the front. Its fire door faces
-  forward, and you face the rear to fire it; the back of its grate is the
-  end under the door, as on any other engine, so fire the corners by the
-  door as you would at the back of any box. Its coal is beside the box on
+- **BorING's cab-forward:** face the rear of the engine to fire it.
+  The back of the grate is still under the door. Aim high to reach the
+  far end, where the draft is strongest. The coal is beside the box on
   the left.
 
 ## Smoke in towns
@@ -331,7 +344,8 @@ about 13 % less steam at the most, and smoke after every round. The draft
 runs the other way too. With no arch to turn the gas from the back of the
 grate, the front draws hardest and burns through first. Keep the front
 fuller, fire lighter and more often, and crack the door after each round.
-With the arch, fire the back and the back corners heavier, as above. The
+With the arch, fire the S282's back corners heavier. The S060's shorter
+arch makes a smaller difference. Keep its fire thin and nearly even. The
 arch pays for itself in coal before anything else does: buy it first.
 
 **With the over-fire jets** (the JETS valve beside the blower valve),
@@ -427,8 +441,7 @@ they're fitted. The booster is the engineer's.
   MASTER is between the front jets and FINES is between the back jets.
 - **Jets:** start at master 1.4 bar, front 1.2, back 0.8, fines 0.7. Turn
   the front and fines down as the engine works harder; the draft carries
-  coal forward anyway. The back draws hardest and the stoker can't reach it
-  all: keep the back corners up by hand.
+  coal forward anyway. Check the back row on F6 before adding coal by hand.
 - **What each jet does** (each gauge reads its own pressure; MASTER feeds
   them all):
   - **FRONT** (left and right) throw most of the coal up their side of the
@@ -472,8 +485,9 @@ they're fitted. The booster is the engineer's.
   while standing is normal; it and its water are saved with the engine.
   The automatic fireman attends to loaded tables and a heavily loaded or
   jammed screw.
-- **Fire the back corners and under the door by hand.** The stoker runs them
-  short.
+- **Top up thin spots by hand.** Watch both back corners and under the door
+  on the S282, the right back corner on the Hudson and both back corners on
+  the 844 and QJ. The S484-840's stoker normally reaches both corners.
 - **Don't stoke standing.** With no draft it banks the fire and smokes. Shut
   the stoker and the master jet when you stop.
 - **Jammed** (coal stops, gauge pegs): stoker lever to Reverse for a few
@@ -592,8 +606,8 @@ they're fitted. The booster is the engineer's.
   until the gauge is near zero, plug a shed stand's water hose in, and open
   its valve. The water is fresh again and the sludge gone.
 - **Scale** is mineral baked onto the hot plates. It keeps heat from the
-  water; a washout takes off about half, and an engine repair at a service
-  station the rest, as far as the engine is repaired.
+  water. A washout removes half the scale and leaves the soot in the tubes.
+  Only automatic service at a career manager removes all the scale.
 - **Never run low.** A bared crown sheet melts the fusible plug and kills the
   engine (S282, S060, S484-840, 844, 8F, 4F, QJ, BR95, BorING's narrow-gauge engines) or bursts the boiler
   (Hudson, which whistles a warning with an inch left). A repair at a

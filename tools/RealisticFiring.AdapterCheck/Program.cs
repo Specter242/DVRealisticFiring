@@ -1934,7 +1934,7 @@ namespace RealisticFiring.AdapterCheck
             Check(alarmRig.Alarm.Sounding && !quietRig.Alarm.Sounding,
                 $"the alarm blows at {alarmRig.TrueLevel:F2} of the boiler and not at {quietRig.TrueLevel:F2} (crown sheet at 0.60)");
 
-            // Saved and loaded beside the stock keys; a washout renews it all.
+            // A washout renews the plug and water but leaves soot and half the scale.
             var data = plugged.GetSaveStateData();
             plugRig.Save(data);
             var loaded = NewBoiler(8000f);
@@ -1961,6 +1961,14 @@ namespace RealisticFiring.AdapterCheck
                 && Math.Abs(rig.Water.Solids - 5f) < 0.001f && Math.Abs(rig.Water.SettledSludge - 2f) < 0.001f
                 && Math.Abs(rig.Water.SuspendedSludge - 1f) < 0.001f;
 
+            bool FreshWater(BoilerWaterRig rig)
+            {
+                // Fresh feed brings its own suspended minerals, even after all the old sludge is gone.
+                var freshSludge = rig.MassNow * rig.Water.FeedConcentration * 1e-6f * BoilerWater.SludgeShare;
+                return rig.Water.SettledSludge == 0f && Math.Abs(rig.Water.SuspendedSludge - freshSludge) < 1e-5f
+                    && Math.Abs(rig.Water.FoamingConcentration - rig.Water.FeedConcentration) < 0.01f;
+            }
+
             // A pit stop's repair renews a melted plug, as the game renews a
             // burst boiler; the damage loading, a repair short of 95 %, and a
             // repair with the plug whole do not.
@@ -1984,6 +1992,9 @@ namespace RealisticFiring.AdapterCheck
             Check(meltedAtLoad && meltedShort && !repairRig.Plug.Melted && repairRig.PlugVent == 0f && repairRig.MassNow > drained,
                 $"a repair of the engine renews a melted plug and refills the boiler ({drained:F0} -> {repairRig.MassNow:F0} kg); the damage loading and a repair short of 95 % do not");
             Check(StillDirty(repairRig), "replacing a melted plug during manual repair leaves the boiler dirty");
+            repairRig.Washout();
+            Check(FreshWater(repairRig) && Math.Abs(repairRig.Fouling.ScaleMass - 2f) < 0.001f && repairRig.Fouling.SootLoss == 0.1f,
+                "a washout after manual repair clears accumulated sludge, halves scale and leaves tube soot alone");
             var whole = NewBoiler(8000f);
             var wholeRig = BoilerWaterRig.Create(whole, null, BoilerWaterRig.Guard.FusiblePlug);
             for (var i = 0; i < 60; i++)
@@ -2127,8 +2138,7 @@ namespace RealisticFiring.AdapterCheck
             resumed.AutomaticService();
             var serviced = new JObject();
             resumed.Save(serviced);
-            Check(resumed.Fouling.ScaleMass == 0f && resumed.Fouling.SootLoss == 0f && resumed.Water.SettledSludge == 0f
-                  && Math.Abs(resumed.Water.FoamingConcentration - resumed.Water.FeedConcentration) < 0.01f
+            Check(resumed.Fouling.ScaleMass == 0f && resumed.Fouling.SootLoss == 0f && FreshWater(resumed)
                   && serviced.Value<float>("rfFoulingWear") == 0f && serviced.Value<float>("rfPaidFoulingWear") == 0f,
                 "automatic service cleans the tubes and boiler, freshens the water and clears the fouling wear");
             Check(steeledDrop < 0.95f * bareDrop && flashing > 0.01f && settled < 0.002f,

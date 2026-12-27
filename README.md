@@ -1,5 +1,7 @@
 # Realistic Firing for Derail Valley
 
+**1.36.3** (2026-12-27) updates the firing manual for six- and nine-target fireboxes and clarifies what a washout removes. This documentation update has not had a live in-game, headset or two-player test.
+
 **1.36.2** (2026-12-24) reduces stutter from the firebox and smoke. The final package has not had a headset or live two-player session.
 
 **1.36.1** (2026-12-24) keeps DV Seasons' snow off the firebox coal, lets the fire iron fit more shovel mounts, shows scale as a thickness and leaves soot and scale in the boiler after a manual repair. Isolated two-player game runs checked the firebox in full snow cover, manual repairs, the automatic service and the scale readout. The fire iron's fit was checked in a separate game run on a development build. The final package has not had a headset or live two-player session.

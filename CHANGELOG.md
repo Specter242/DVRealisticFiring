@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.36.3 (2026-12-27)
+
+- The firing manual now shows where to aim on six- and nine-target fireboxes and explains how to throw coal in VR.
+- The servicing guide explains which deposits remain after repairs and washouts.
+
 ## 1.36.2 (2026-12-24)
 
 - Less stutter from the firebox and smoke, most of all with several steam engines about.
