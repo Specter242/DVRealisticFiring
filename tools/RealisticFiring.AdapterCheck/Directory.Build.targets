@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="Exists('$(DvMpApiDir)/DvMp.Api.dll')">
+    <DefineConstants>$(DefineConstants);DVMP</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(DvMpApiDir)/DvMp.Api.dll')">
+    <ProjectReference Include="../../src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj" />
+    <Reference Include="DvMp.Api" HintPath="$(DvMpApiDir)/DvMp.Api.dll" />
+  </ItemGroup>
+</Project>

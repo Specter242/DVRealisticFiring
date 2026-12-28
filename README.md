@@ -1,5 +1,7 @@
 # Realistic Firing for Derail Valley
 
+**1.37.0** (2026-12-28) includes the Multiplayer Rewrite adapter. Install the same version of Realistic Firing on every machine. At packaging time, this build had not been played in a two-player session or in VR.
+
 **1.36.3** (2026-12-27) updates the firing manual for six- and nine-target fireboxes and clarifies what a washout removes. This documentation update has not had a live in-game, headset or two-player test.
 
 **1.36.2** (2026-12-24) reduces stutter from the firebox and smoke. The final package has not had a headset or live two-player session.
@@ -97,7 +99,9 @@ Sound settings, so both can stay installed.
 See the [changelog](CHANGELOG.md) for version history. Release tags contain
 sanitized source snapshots; older tags describe the behavior of that version.
 
-Build with the .NET 10 SDK and your own installed game assemblies:
+Build with the .NET 10 SDK, the game assemblies and Multiplayer Rewrite 0.2.0.
+The build looks for DvMp.Api.dll in Mods/DvMp. To use an extracted copy,
+set DvMpApiDir to the directory containing that DLL.
 
 ```sh
 dotnet build RealisticFiring.slnx -c Release -p:DvInstallDir="/path/to/Derail Valley"

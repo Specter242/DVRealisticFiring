@@ -4,6 +4,8 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dv="${DV_INSTALL_DIR:-$HOME/.local/share/Steam/steamapps/common/Derail Valley}"
+export DvMpApiDir="${DvMpApiDir:-$dv/Mods/DvMp}"
+[[ -f "$DvMpApiDir/DvMp.Api.dll" ]] || { echo "Set DvMpApiDir to the folder containing Multiplayer Rewrite’s DvMp.Api.dll" >&2; exit 1; }
 unity="${UNITY_EDITOR:-$HOME/Unity/Hub/Editor/2019.4.40f1/Editor/Unity}"
 out="$repo/src/RealisticFiring/bin/Release/net48"
 mp="$repo/src/RealisticFiring.Multiplayer/bin/Release/net48"
@@ -21,6 +23,8 @@ if [[ -f "$repo/src/RealisticFiring.Multiplayer/RealisticFiring.Multiplayer.cspr
 fi
 dotnet build "$project" \
     -c Release -p:DvInstallDir="$dv" -p:PublicRelease=true -warnaserror -nologo
+dvmp="$repo/src/RealisticFiring.DvMp/bin/Release/net48"
+dotnet build "$repo/src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj" -c Release -p:DvInstallDir="$dv" -warnaserror -p:PublicRelease=true
 # The add-on that feeds Realistic Stack Effects, loaded only when it runs.
 se="$repo/src/RealisticFiring.StackEffects/bin/Release/net48"
 dotnet build "$repo/src/RealisticFiring.StackEffects/RealisticFiring.StackEffects.csproj" \
@@ -74,6 +78,8 @@ if [[ "$project" == */RealisticFiring.Multiplayer.csproj ]]; then
     cp "$mp/RealisticFiring.Multiplayer.dll" "$stage/RealisticFiring/"
     files+=(RealisticFiring/RealisticFiring.Multiplayer.dll)
 fi
+cp "$dvmp/RealisticFiring.DvMp.dll" "$stage/RealisticFiring/"
+files+=(RealisticFiring/RealisticFiring.DvMp.dll)
 cp "$se/RealisticFiring.StackEffects.dll" "$stage/RealisticFiring/"
 files+=(RealisticFiring/RealisticFiring.StackEffects.dll)
 

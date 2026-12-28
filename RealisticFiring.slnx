@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/RealisticFiring.Core/RealisticFiring.Core.csproj" />
     <Project Path="src/RealisticFiring/RealisticFiring.csproj" />
+    <Project Path="src/RealisticFiring.DvMp/RealisticFiring.DvMp.csproj" />
     <Project Path="src/RealisticFiring.Multiplayer/RealisticFiring.Multiplayer.csproj" />
     <Project Path="src/RealisticFiring.StackEffects/RealisticFiring.StackEffects.csproj" />
     <Project Path="src/RealisticStackEffects.Core/RealisticStackEffects.Core.csproj" />

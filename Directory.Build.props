@@ -2,6 +2,7 @@
   <PropertyGroup>
     <!-- Override with -p:DvInstallDir=... when the game lives elsewhere. -->
     <DvInstallDir Condition="'$(DvInstallDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/Derail Valley</DvInstallDir>
+    <DvMpApiDir Condition="'$(DvMpApiDir)' == ''">$(DvInstallDir)/Mods/DvMp</DvMpApiDir>
     <DvManagedDir>$(DvInstallDir)/DerailValley_Data/Managed</DvManagedDir>
     <DvModManagerDir>$(DvManagedDir)/UnityModManager</DvModManagerDir>
     <LangVersion>latest</LangVersion>

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.0 (2026-12-28)
+
+- Added Multiplayer Rewrite support. Everyone in the session needs the same version of Realistic Firing. The adapter is included.
+
 ## 1.36.3 (2026-12-27)
 
 - The firing manual now shows where to aim on six- and nine-target fireboxes and explains how to throw coal in VR.
