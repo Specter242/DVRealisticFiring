@@ -104,6 +104,7 @@ namespace RealisticStackEffects
             public float SteamVisibility => PlumeSettings.ClampSteamVisibility(Settings.SteamVisibility);
             public float WindStrength => PlumeSettings.ClampWindStrength(Settings.WindStrength);
             public bool HeatShimmer => Settings.HeatShimmer;
+            public bool LocalSmokeLighting => Settings.LocalSmokeLighting;
             public bool EngineSteam => Settings.EngineSteam;
             public bool CustomEffects => customEffects;
 #if !PUBLIC_RELEASE

@@ -6,6 +6,26 @@ namespace RealisticStackEffects.Core.Tests;
  public class TwilightTests
 {
     [Fact]
+    public void LocalLightsFadeInAtDuskAndStayOnInMoonlight()
+    {
+        Assert.Equal(0f, Twilight.LocalLight(1f));
+        Assert.Equal(0.5f, Twilight.LocalLight(0.5f));
+        Assert.Equal(1f, Twilight.LocalLight(0f));
+        Assert.Equal(0f, Twilight.LocalLight(float.NaN));
+    }
+
+    [Fact]
+    public void OnlyAnOpenDoorOnALitFireCastsLightOnThePlume()
+    {
+        Assert.Equal(0f, Twilight.FireDoorLight(false, 1f));
+        Assert.Equal(0f, Twilight.FireDoorLight(true, 0f));
+        Assert.Equal(0f, Twilight.FireDoorLight(true, float.NaN));
+        Assert.Equal(0.5f, Twilight.FireDoorLight(true, 0.125f));
+        Assert.Equal(1f, Twilight.FireDoorLight(true, 0.25f));
+        Assert.Equal(1f, Twilight.FireDoorLight(true, 1f));
+    }
+
+    [Fact]
     public void ByDayTheSunIsWholeOnTheSteam()
     {
         Assert.Equal(1f, Twilight.DirectLight(30f));

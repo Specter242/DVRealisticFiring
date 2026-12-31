@@ -166,8 +166,9 @@ namespace RealisticFiring.Visuals
             {
                 var jetSum = flow.LeftBackPressure + flow.RightBackPressure
                              + flow.LeftFrontPressure + flow.RightFrontPressure + flow.FinesPressure;
-                var vents = Main.Settings != null ? Mathf.Max(0f, Main.Settings.SteamVentVolume) : 1f;
-                var volume = near ? StokerJetHissLevel.Volume(jetSum, firebox.DoorOpening) * vents : 0f;
+                var settings = Main.Settings;
+                var scale = settings == null ? 1f : Mathf.Max(0f, settings.SteamVentVolume) * Mathf.Max(0f, settings.StokerJetVolume);
+                var volume = near ? StokerJetHissLevel.Volume(jetSum, firebox.DoorOpening) * scale : 0f;
                 jetSource.volume = volume;
                 jetSource.pitch = StokerJetHissLevel.Pitch(jetSum);
                 if (volume > 0.004f && !jetSource.isPlaying && jetSource.isActiveAndEnabled)

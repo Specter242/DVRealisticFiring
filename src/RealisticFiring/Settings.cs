@@ -129,6 +129,11 @@ namespace RealisticFiring
         [Draw("Heat shimmer", InvisibleOn = "#ChimneyHandedOff|True", Tooltip = "Shimmer above the stack. Needs custom smoke effects.")]
         public bool HeatShimmer = true;
 
+        [Draw("Firebox and yard lighting on smoke", InvisibleOn = "#ChimneyHandedOff|True", Tooltip =
+            "At dusk and night, light the underside of the plume from the open fire door\n" +
+            "and nearby yard lamps. Requires custom smoke effects.")]
+        public bool LocalSmokeLighting = true;
+
         [Draw("Realistic chimney smoke (restart)", InvisibleOn = "#ChimneyHandedOff|True", Tooltip = "Use smoke driven by the realistic fire on supported locomotives.")]
         public bool RealisticSmoke = true;
 
@@ -470,9 +475,14 @@ namespace RealisticFiring
         public float LowWaterAlarmVolume = 1f;
 
         [Draw("Steam blowing off volume, ×", DrawType.Slider, Min = 0, Max = 2, Precision = 1, Tooltip =
-            "Injector overflow and spilled water, open shed steam hoses, and a melted fusible\n" +
-            "plug. 1 is normal volume; 0 is silent.")]
+            "Steam vents, including injector overflow, shed hoses and stoker jets.\n" +
+            "1 is normal volume; 0 is silent.")]
         public float SteamVentVolume = 1f;
+
+        [Draw("Stoker jet volume, ×", DrawType.Slider, Min = 0, Max = 2, Precision = 1, Tooltip =
+            "Adjust just the jet hiss relative to Steam blowing off volume.\n" +
+            "1 keeps the usual mix; 0 silences the jets.")]
+        public float StokerJetVolume = 1f;
 
         [Draw("Blowdown volume, ×", DrawType.Slider, Min = 0, Max = 3, Precision = 1, Tooltip =
             "The boiler blowdown. 1 is the earlier level, 2 about 6 dB louder; 0 is silent.\n" +

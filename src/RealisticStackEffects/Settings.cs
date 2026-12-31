@@ -40,6 +40,11 @@ namespace RealisticStackEffects
         [Draw("Heat shimmer", Tooltip = "Shimmer above the stack. Needs custom smoke effects.")]
         public bool HeatShimmer = true;
 
+        [Draw("Firebox and yard lighting on smoke", Tooltip =
+            "At dusk and night, light the underside of the plume from the open fire door\n" +
+            "and nearby yard lamps. Requires custom smoke effects.")]
+        public bool LocalSmokeLighting = true;
+
         [Draw("Steam around the engine (restart)", Tooltip =
             "Draw the dynamo, cylinder cocks, safety valves, whistle, and leaks as the\n" +
             "chimney's steam, by the weather. Needs custom smoke effects; off, the game's own\n" +

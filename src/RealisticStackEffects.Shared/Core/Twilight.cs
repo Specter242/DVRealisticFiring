@@ -29,6 +29,14 @@ namespace RealisticStackEffects.Core
             return Math.Max(Smooth(sun), Smooth(moon));
         }
 
+        /// <summary>Nearby lights take over as daylight fades, even in moonlight.</summary>
+        public static float LocalLight(float daylight) =>
+            float.IsNaN(daylight) ? 0f : Smooth(Clamp01(1f - daylight));
+
+        /// <summary>The cab retains a glow when shut. Let it out gradually over the first quarter of the door's travel.</summary>
+        public static float FireDoorLight(bool burning, float opening) =>
+            burning && opening > 0f ? Smooth(Clamp01(opening * 4f)) : 0f;
+
         private static float Clamp01(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 
         private static float Smooth(float t) => t * t * (3f - 2f * t);

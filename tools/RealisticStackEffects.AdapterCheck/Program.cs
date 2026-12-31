@@ -1476,7 +1476,7 @@ namespace RealisticStackEffects.AdapterCheck
                 .Select(f => (Field: f, Draw: f.GetCustomAttributes(typeof(UnityModManagerNet.DrawAttribute), false).OfType<UnityModManagerNet.DrawAttribute>().LastOrDefault(),
                     Heading: f.GetCustomAttributes(typeof(UnityEngine.HeaderAttribute), false).OfType<UnityEngine.HeaderAttribute>().FirstOrDefault()?.header))
                 .Where(d => d.Draw != null).ToList();
-            var order = new[] { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "EngineSteam", "CustomSmokeEffects" };
+            var order = new[] { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "LocalSmokeLighting", "EngineSteam", "CustomSmokeEffects" };
             Check(drawn.Select(d => d.Field.Name).SequenceEqual(order) && drawn[0].Heading == "Chimney smoke" && drawn.Skip(1).All(d => d.Heading == null),
                 "the settings show under one heading, Chimney smoke, the most used first, and no developer setting: " + string.Join(", ", drawn.Select(d => d.Field.Name)));
             var heatDraw = drawn.Single(d => d.Field.Name == "HeatShimmer").Draw;
@@ -1506,6 +1506,8 @@ namespace RealisticStackEffects.AdapterCheck
             using (var reader = new StringReader(saved))
                 Check(Kept(loaded) && Kept((Settings)serializer.Deserialize(reader)),
                     "a Settings.xml in the old order without the new sliders loads defaults (1.0) and every value, and keeps them saved again");
+            Check(loaded.LocalSmokeLighting, "older settings enable firebox and yard lighting on smoke");
+            loaded.LocalSmokeLighting = false;
             loaded.SteamVisibility = 1.6f;
             loaded.WindStrength = 0.4f;
             string customized;
@@ -1517,6 +1519,7 @@ namespace RealisticStackEffects.AdapterCheck
             using (var reader = new StringReader(customized))
             {
                 var roundTripped = (Settings)serializer.Deserialize(reader);
+                Check(!roundTripped.LocalSmokeLighting, "smoke lighting can be switched off and stays off on reload");
                 Check(Math.Abs(roundTripped.SteamVisibility - 1.6f) < 1e-5f && Math.Abs(roundTripped.WindStrength - 0.4f) < 1e-5f,
                     $"non-default SteamVisibility ({roundTripped.SteamVisibility:F1}) and WindStrength ({roundTripped.WindStrength:F1}) round-trip cleanly");
             }

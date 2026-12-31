@@ -161,6 +161,9 @@ namespace RealisticStackEffects
         private static readonly int IdRawOffset = Shader.PropertyToID("gRawOffset");
         private static readonly int IdRawCount = Shader.PropertyToID("gRawCount");
         private static readonly int IdPuffAgeScale = Shader.PropertyToID("gPuffAgeScale");
+        private static readonly int IdLocalStrength = Shader.PropertyToID("_PlumeLocalStrength");
+        private static readonly int IdLocalPlaces = Shader.PropertyToID("_PlumeLocalPlaces");
+        private static readonly int IdLocalColors = Shader.PropertyToID("_PlumeLocalColors");
         private static readonly int IdVolumeStrength = Shader.PropertyToID("gVolumeStrength");
         private static readonly int IdVolumeBlend = Shader.PropertyToID("gVolumeBlend");
         private static readonly int IdVolumeMap = Shader.PropertyToID("gVolumeMap");
@@ -884,6 +887,15 @@ namespace RealisticStackEffects
                 buf.SetComputeIntParam(cs, IdRawOffset, slice.Start);
                 buf.SetComputeIntParam(cs, IdRawCount, slice.Count);
                 buf.SetComputeFloatParam(cs, IdPuffAgeScale, slice.Plume.LastPuffAgeScale);
+                // Each dispatch owns one plume. Always set strength so an unlit
+                // engine never inherits the previous engine's fire or lamps.
+                var localStrength = slice.Plume.LocalLightStrength;
+                buf.SetComputeFloatParam(cs, IdLocalStrength, localStrength);
+                if (localStrength > 0f)
+                {
+                    buf.SetComputeVectorArrayParam(cs, IdLocalPlaces, slice.Plume.LocalLightPlaces);
+                    buf.SetComputeVectorArrayParam(cs, IdLocalColors, slice.Plume.LocalLightColors);
+                }
                 buf.SetComputeFloatParam(cs, IdVolumeStrength, volOn ? look.Volume : 0f);
                 buf.SetComputeFloatParam(cs, IdVolumeBlend, volOn ? vol.CurrentBlend : 1f);
                 buf.SetComputeMatrixParam(cs, IdVolumeMap, volOn ? vol.ShownWorldToVolume : Matrix4x4.identity);

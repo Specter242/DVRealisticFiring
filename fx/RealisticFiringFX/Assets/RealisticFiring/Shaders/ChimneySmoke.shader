@@ -69,6 +69,7 @@ Shader "RealisticFiring/ChimneySmoke"
         _VolumePrev ("The volume before", 3D) = "" {}
         _NearFadeFrom ("Shown from this far from the camera, m", Float) = 0
         _NearFadeTo ("Fully shown from this far, m", Float) = 0
+        [HideInInspector] _PlumeLocalStrength ("Local light at dusk", Float) = 0
         _SixWay ("Lit six ways: rolling steam", Range(0, 1)) = 0
         _LightA ("Six ways: right, top, front light; A opacity", 2D) = "black" {}
         _LightB ("Six ways: left, bottom, back light; A thickness's square root", 2D) = "black" {}
@@ -174,6 +175,7 @@ Shader "RealisticFiring/ChimneySmoke"
             float _SunStrength;
             float _SkyStrength;
             float _MaxLight;
+            #include "PlumeLighting.cginc"
             float _Fray;
             float _Wrap;
             float _Relief;
@@ -313,6 +315,7 @@ Shader "RealisticFiring/ChimneySmoke"
                 // share (this.w) and its wisp's opacity at full (prev.w).
                 float4 volumeAt : TEXCOORD11;
                 float4 volumePrevAt : TEXCOORD12;
+                half3 lamps : TEXCOORD13;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -363,10 +366,13 @@ Shader "RealisticFiring/ChimneySmoke"
                     grow = 0.795;
                 float reach = _WispReach;
                 float3 uprightRight = float3(1, 0, 0), uprightUp = float3(0, 1, 0), uprightToward = float3(0, 0, 1);
+                o.lamps = 0;
                 if (upright)
                 {
                     float3 center = float3(v.texcoord2.zw, v.texcoord3.x);
                     float3 centerW = mul(unity_ObjectToWorld, float4(center, 1)).xyz;
+                    if (_PlumeLocalStrength > 0)
+                        o.lamps = LocalIllumination(centerW);
                     #if defined(USING_STEREO_MATRICES)
                     float3 eye = (unity_StereoWorldSpaceCameraPos[0] + unity_StereoWorldSpaceCameraPos[1]) * 0.5;
                     #else
@@ -790,6 +796,7 @@ Shader "RealisticFiring/ChimneySmoke"
                         half fromBelow = SixWays(a, b, -upWay);
                         half3 sky = (skyAbove * lerp(allRound, fromAbove, 0.5)
                                      + half3(i.normal.w, i.tangent.w, i.binormal.w) * fromBelow * 0.5) * _SkyStrength;
+                        sky += i.lamps * UnderLight(fromBelow, fromAbove);
                         light = min(sky + sun, _MaxLight);
                     }
 
@@ -820,8 +827,11 @@ Shader "RealisticFiring/ChimneySmoke"
                                 const half4 meanB = half4(0.48, 0.53, 0.35, 0);
                                 half3 flatSun = (sunColor * (1 - _SixShade) * SixWays(meanA, meanB, sunWay) * reach
                                                  + scattered * _SixShade * fill) * _SunStrength;
-                                half3 flatSky = (skyAbove * lerp(0.51, SixWays(meanA, meanB, upWay), 0.5)
-                                                 + half3(i.normal.w, i.tangent.w, i.binormal.w) * SixWays(meanA, meanB, -upWay) * 0.5) * _SkyStrength;
+                                half wAbove = SixWays(meanA, meanB, upWay);
+                                half wBelow = SixWays(meanA, meanB, -upWay);
+                                half3 flatSky = (skyAbove * lerp(0.51, wAbove, 0.5)
+                                                 + half3(i.normal.w, i.tangent.w, i.binormal.w) * wBelow * 0.5) * _SkyStrength;
+                                flatSky += i.lamps * UnderLight(wBelow, wAbove);
                                 wispLight = min(flatSky + flatSun, _MaxLight) * bw.rgb * (_WispPuffLight / 0.364);
                             }
                             else

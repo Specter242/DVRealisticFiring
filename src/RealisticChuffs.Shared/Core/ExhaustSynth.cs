@@ -279,6 +279,7 @@ namespace RealisticChuffs.Core
         private readonly ExhaustTuning tuning;
         private readonly double rate;
         private readonly Face[] faces;
+        private double? previousRelease;
         private readonly Svf jet = new Svf();
         private readonly Svf roar = new Svf();
         private readonly Svf thumpTop = new Svf();
@@ -486,6 +487,10 @@ namespace RealisticChuffs.Core
             Crank += turns;
             var events = spec.Gear.Events(Math.Max(0.05f, Math.Min(0.9f, state.Cutoff)));
             var release = Math.Acos(1.0 - 2.0 * events.Release) / (2.0 * Math.PI);
+            // Shortening cutoff can move release back past the crank between
+            // steps. Compare each crank position with its own valve setting.
+            var oldRelease = previousRelease ?? release;
+            previousRelease = release;
             var closes = 1.0 - Math.Acos(1.0 - 2.0 * events.Compression) / (2.0 * Math.PI);
             var backPa = Math.Max(0.5, tuning.Smokebox) * Atmosphere;
 
@@ -496,8 +501,8 @@ namespace RealisticChuffs.Core
             {
                 var at = Turn(Crank - face.DeadCenter);
                 var was = Turn(previous - face.DeadCenter);
-                var opensAt = release + face.ReleaseShift + face.Jitter;
-                if (!face.Open && turns > 0.0 && was < opensAt && at >= opensAt && at < closes)
+                var shift = face.ReleaseShift + face.Jitter;
+                if (!face.Open && turns > 0.0 && was < oldRelease + shift && at >= release + shift && at < closes)
                     Open(face, events, state, at);
                 if (!face.Open)
                     continue;

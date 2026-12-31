@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using HarmonyLib;
+using UnityModManagerNet;
 using DV.Items;
 using LocoSim.Definitions;
 using LocoSim.Implementations;
@@ -369,9 +370,36 @@ namespace RealisticFiring.AdapterCheck
                     ImperialChecks.Run(path, Check);
                 else if (Path.GetFileName(path) == CommsTabletLink.HostAssembly + ".dll")
                     CommsTabletChecks.CheckWithHost(path, Check);
+                else if (Path.GetFileName(path) == "CareerManagerAPI.dll")
+                    CheckCareerManagerApi(path);
             }
             Console.WriteLine(failures == 0 ? "All adapter checks passed" : $"{failures} adapter checks failed");
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void CheckCareerManagerApi(string path)
+        {
+            Check(!Upgrades.UpgradesCareerManagerApi.Hook(), "No Career Manager API leaves the stock kiosk path available");
+            var resolve = ModResolver(path);
+            AppDomain.CurrentDomain.AssemblyResolve += resolve;
+            var entry = new UnityModManager.ModEntry(new UnityModManager.ModInfo { Id = "CareerManagerAPI", Version = "0.1.4" }, "");
+            try
+            {
+                var api = Assembly.LoadFrom(path).GetType("CareerManagerAPI.CareerManagerAPI", true);
+                // Simulate UMM activation without launching Unity or creating a kiosk.
+                AccessTools.Field(typeof(UnityModManager.ModEntry), "mActive").SetValue(entry, true);
+                UnityModManager.modEntries.Add(entry);
+                Check(Upgrades.UpgradesCareerManagerApi.Hook(), "Upgrades subscribes before any kiosk Awake");
+                Check(Upgrades.UpgradesCareerManagerApi.Hook(), "Kiosk retry keeps Career Manager API active");
+                var handlers = (Delegate)AccessTools.Field(api, "CareerManagerAwake").GetValue(null);
+                Check(handlers?.GetInvocationList().Count(h => h.Method.DeclaringType == typeof(Upgrades.UpgradesCareerManagerApi)) == 1,
+                    "Startup and kiosk retry register Upgrades exactly once");
+            }
+            finally
+            {
+                UnityModManager.modEntries.Remove(entry);
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+            }
         }
 
         private static void Run(SimComponent component, float seconds)

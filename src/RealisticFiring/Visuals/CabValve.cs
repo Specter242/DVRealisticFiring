@@ -277,12 +277,18 @@ namespace RealisticFiring.Visuals
                 Main.Mod.Logger.Log($"{car.LogName()}: {result}");
         }
 
+        // Only the drifting valve works on both fuels. Track its cab before purchase
+        // so EnsureFitted can install the handle without reloading the locomotive.
+        internal bool CanTrack(TrainCar car) => FireboxRegistry.TryGet(car, out _)
+            || (control == DriftingFittings.ValveControl && RealisticOilFirebox.TryGet(car, out _)
+                && DriftingFittings.CanHaveValve(car.carLivery?.id));
+
         /// <summary>Builds the valve in a loaded cab while its fitting is fitted. Returns a sentence for the log, or null.</summary>
         public string Attach(TrainCar car, Transform interior)
         {
             // The interior where the car is, before anything is read from it (CabRay).
             CabRay.Settle(car);
-            if (car == null || interior == null || interior.Find(RootName) != null || !FireboxRegistry.TryGet(car, out _))
+            if (car == null || interior == null || interior.Find(RootName) != null || !CanTrack(car))
                 return null;
             TrackInterior(car, interior);
             if (!fitted(car))

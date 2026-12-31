@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.38.0 (2026-12-31)
+
+- At night, an open fire door and nearby yard lamps light the smoke from below. If you use Realistic Stack Effects, update it to 1.6.0 too.
+- Adjust stoker jet volume separately from other steam sounds.
+- Fixed missing exhaust beats when shortening cutoff.
+- The drifting valve upgrade now works on oil-fired S060 and S282 locomotives.
+- Gauges and pipes move with the cab when Rearranged changes the S282 layout.
+- Fixed a missing Upgrades entry on Career Manager kiosks with Mapify and Career Manager API.
+
 ## 1.37.0 (2026-12-28)
 
 - Added Multiplayer Rewrite support. Everyone in the session needs the same version of Realistic Firing. The adapter is included.

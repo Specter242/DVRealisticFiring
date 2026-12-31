@@ -44,6 +44,7 @@
     <Reference Include="VerletRope" HintPath="$(DvManagedDir)/VerletRope.dll" Private="false" />
     <Reference Include="Unity.Mathematics" HintPath="$(DvManagedDir)/Unity.Mathematics.dll" Private="false" />
     <Reference Include="net.smkd.vector3d" HintPath="$(DvManagedDir)/net.smkd.vector3d.dll" Private="false" />
+    <Reference Include="DV.SpriteLights" HintPath="$(DvManagedDir)/DV.SpriteLights.dll" Private="false" />
     <Reference Include="DV.Simulation" HintPath="$(DvManagedDir)/DV.Simulation.dll" Private="false" />
     <Reference Include="DV.ThingTypes" HintPath="$(DvManagedDir)/DV.ThingTypes.dll" Private="false" />
     <Reference Include="DV.Common" HintPath="$(DvManagedDir)/DV.Common.dll" Private="false" />

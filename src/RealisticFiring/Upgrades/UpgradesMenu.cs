@@ -226,6 +226,10 @@ namespace RealisticFiring.Upgrades
         {
             get
             {
+                // The kiosk postfix retries if the API was not ready at mod load.
+                var mod = UnityModManagerNet.UnityModManager.FindMod(ModId);
+                if (mod == null || !mod.Active)
+                    return false;
                 if (!looked)
                 {
                     looked = true;
@@ -238,8 +242,7 @@ namespace RealisticFiring.Upgrades
                     if (api != null && (trackerType == null || canConfirmType == null || awake == null || tryAdd == null))
                         UpgradesMenu.Warn("Career Manager API: its tracker, event or TryAddToMainScreen not found; Upgrades adds its own menu line");
                 }
-                var mod = UnityModManagerNet.UnityModManager.FindMod(ModId);
-                return mod != null && mod.Active && awake != null && tryAdd != null && canConfirmType != null;
+                return awake != null && tryAdd != null && canConfirmType != null;
             }
         }
 

@@ -26,14 +26,15 @@ for csproj in "${checks[@]}"; do
         exit 1
     fi
 done
-# Optional Multiplayer, Skin Manager, DV Seasons, and Comms Tablet checks load their
+# Optional Multiplayer, Skin Manager, DV Seasons, Comms Tablet, and Career Manager API checks load their
 # installed assemblies and dependencies in place, never copying third-party
 # mod binaries into a package; missing ones are skipped. Further assemblies
 # (another copy of Skin Manager, say) can be given as arguments.
 status=0
 mono "$project/bin/Release/net48/RealisticFiring.AdapterCheck.exe" \
     "$dv/Mods/Multiplayer/Multiplayer.dll" "$dv/Mods/SkinManagerMod/SkinManagerMod.dll" \
-    "$dv/Mods/DVSeasons/DVSeasons.dll" "$dv/Mods/CommsTablet/CommsTablet.dll" "$@" || status=$?
+    "$dv/Mods/DVSeasons/DVSeasons.dll" "$dv/Mods/CommsTablet/CommsTablet.dll" \
+    "$dv/Mods/CareerManagerAPI/CareerManagerAPI.dll" "$@" || status=$?
 # Realistic Stack Effects' reading of the stock firebox and exhaust.
 mono "$stack/bin/Release/net48/RealisticStackEffects.AdapterCheck.exe" || status=$?
 # Realistic Chuffs' reading of the game's chuffs and stock engine, and the

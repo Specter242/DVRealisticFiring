@@ -173,6 +173,7 @@ namespace RealisticFiring
             s.WindStrength = PlumeSettings.ClampWindStrength(s.WindStrength);
             Slider(nameof(s.WindStrength), ref s.WindStrength);
             Toggle(nameof(s.HeatShimmer), ref s.HeatShimmer);
+            Toggle(nameof(s.LocalSmokeLighting), ref s.LocalSmokeLighting);
             Toggle(nameof(s.RealisticSmoke), ref s.RealisticSmoke);
             Toggle(nameof(s.CustomSmokeEffects), ref s.CustomSmokeEffects);
             Toggle(nameof(s.EngineSteam), ref s.EngineSteam);
@@ -329,6 +330,7 @@ namespace RealisticFiring
             Slider(nameof(s.FeedPumpVolume), ref s.FeedPumpVolume);
             Slider(nameof(s.LowWaterAlarmVolume), ref s.LowWaterAlarmVolume);
             Slider(nameof(s.SteamVentVolume), ref s.SteamVentVolume);
+            Slider(nameof(s.StokerJetVolume), ref s.StokerJetVolume);
             Slider(nameof(s.BlowdownVolume), ref s.BlowdownVolume);
             End();
         }

@@ -268,6 +268,9 @@ namespace RealisticFiring
                 host.AddComponent<Visuals.FireboxCapture>();
 #endif
             });
+            // Mapify can create kiosks before stations exist. Career Manager API can
+            // throw in Awake before our postfix runs, but its tracker still starts.
+            Step(modEntry, "Career Manager API", () => Upgrades.UpgradesCareerManagerApi.Hook());
             Step(modEntry, "multiplayer add-on", () => Net.TryStartAddOn(modEntry));
             Step(modEntry, "Stack Effects link", () => StackEffectsLink.TryStart(modEntry));
             Step(modEntry, "stereo keyword", StereoKeyword.Install);

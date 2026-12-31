@@ -26,6 +26,7 @@ namespace RealisticFiring.AdapterCheck
             CheckJsonSaveMigration(check);
             CheckPerCarResolutionAndHostSync(check);
             CheckLateCarGuidCabFittings(check);
+            OilDriftingValveChecks.Run(check);
             CheckOwnedEngines(check);
             CheckUpgradesScreenOwnedList(check);
             CheckBackToCoal(check);

@@ -178,6 +178,8 @@ namespace RealisticStackEffects
                 var boiler = graph.executionOrder.OfType<BoilerDefinition>().FirstOrDefault();
                 target.steamChest = flow.TryGetPort($"{engineId}.{engine.steamChestPressureReadOut.ID}", out var chest) ? chest : null;
                 target.boilerPressure = boiler != null && flow.TryGetPort($"{boiler.ID}.{boiler.pressureReadOut.ID}", out var boilerPort) ? boilerPort : null;
+                var door = car.SimController.firebox?.fireboxDoorPortId;
+                target.fireDoor = flow.TryGetPort(door, out var port, canBeNullOrEmpty: true) ? port : null;
                 var roster = OnCar.GetValue(car, _ => new CarPlumes<ChimneyPlume>());
                 roster.Prune(IsAlivePlume);
                 roster.Register(target);

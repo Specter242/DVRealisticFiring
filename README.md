@@ -1,5 +1,7 @@
 # Realistic Firing for Derail Valley
 
+**1.38.0** (2026-12-31) adds nighttime smoke lighting and a stoker jet volume slider. If you use Realistic Stack Effects, update it to 1.6.0 too. Isolated game tests covered smoke lighting, stoker audio, cab gauges, drifting valve controls and Career Manager menus. At packaging time the final build had not been tested in multiplayer or VR.
+
 **1.37.0** (2026-12-28) includes the Multiplayer Rewrite adapter. Install the same version of Realistic Firing on every machine. At packaging time, this build had not been played in a two-player session or in VR.
 
 **1.36.3** (2026-12-27) updates the firing manual for six- and nine-target fireboxes and clarifies what a washout removes. This documentation update has not had a live in-game, headset or two-player test.

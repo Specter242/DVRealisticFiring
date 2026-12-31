@@ -58,9 +58,9 @@ struct ShadeData
     float4 wispParams;   // x = wispCut, y = wispInvOneMinusCut, z = wispFullOpacity, w = fill
     float4 fringeParams; // x = fringeWeight, y = fringeCore, z = wispReach, w = fogFactor
     float4 reachGrad;    // x = reachCenter, y = reachGradX, z = reachGradY, w = wispDirectFactor
-    float4 albedo;       // rgb = albedo, w = unused
-    float4 sunWay;       // xyz = sunWay, w = unused
-    float4 upWay;        // xyz = upWay, w = unused
+    float4 albedo;       // rgb = albedo, w = local light red
+    float4 sunWay;       // xyz = sunWay, w = local light green (pure wisp: UV scale)
+    float4 upWay;        // xyz = upWay, w = local light blue
 };
 
 // Frame / camera globals
@@ -98,6 +98,7 @@ float4   gLookI;             // x = _SixPlume, y = _Terminator, z = softParticle
 uint     gRawOffset;
 uint     gRawCount;
 float    gPuffAgeScale;
+#include "PlumeLighting.cginc"
 float    gVolumeStrength;
 float    gVolumeBlend;
 float4x4 gVolumeMap;
@@ -155,6 +156,12 @@ static const uint FLAG_WISP_BLEND    = 16u;
 float Smoky(float3 color)
 {
     return saturate((0.8 - dot(color, float3(0.299, 0.587, 0.114))) / 0.55);
+}
+
+half3 LocalLight(uint pIdx, half fromBelow, half fromAbove)
+{
+    half3 rgb = half3(gShade[pIdx].albedo.w, gShade[pIdx].sunWay.w, gShade[pIdx].upWay.w);
+    return rgb * UnderLight(fromBelow, fromAbove);
 }
 
 float SampleVolumeReach(float3 worldPos)
@@ -582,6 +589,9 @@ void PrepareParticles(uint3 id : SV_DispatchThreadID)
     outC.flags = flags;
     gCullRW[dst] = outC;
 
+    float3 lamps = 0.0;
+    [branch] if (_PlumeLocalStrength > 0.0)
+        lamps = LocalIllumination(centerW);
     ShadeData outS;
     outS.hullRect     = hullRect;
     outS.hullDiag     = hullDiag;
@@ -599,13 +609,15 @@ void PrepareParticles(uint3 id : SV_DispatchThreadID)
         float wAbove = dot(u2, upWay > 0.0 ? meanA : meanB);
         float wBelow = dot(u2, upWay > 0.0 ? meanB : meanA);
         float3 flatSky = gSkyAbove.rgb * lerp(0.51, wAbove, 0.5) + gSkyBelow.rgb * (wBelow * 0.5);
+        flatSky += lamps * UnderLight(wBelow, wAbove);
         outS.sunWay = float4(flatSky + gScatteredColor.rgb * fill, 0.0625 / max(wispReach, 1e-4));
         outS.upWay  = float4(gSunColor.rgb * wispDirectFactor, 0.0);
     }
     else
     {
-        outS.sunWay = float4(sunWay, 0.0);
-        outS.upWay  = float4(upWay, 0.0);
+        outS.albedo.w = lamps.r;
+        outS.sunWay = float4(sunWay, lamps.g);
+        outS.upWay  = float4(upWay, lamps.b);
     }
     gShadeRW[dst] = outS;
 }
@@ -779,6 +791,7 @@ half4 ShadePixelWithMask(float2 pxCenter, float sceneEyeZ, uint quadIdx, bool us
                 half fromAbove = dot(u2, upWay > 0.0h ? aTex.rgb : bTex.rgb);
                 half fromBelow = dot(u2, upWay > 0.0h ? bTex.rgb : aTex.rgb);
                 half3 sky = skyAboveCol * lerp(allRound, fromAbove, 0.5h) + skyBelowCol * (fromBelow * 0.5h);
+                sky += LocalLight(pIdx, fromBelow, fromAbove);
                 light = min(sky + sun, maxLight);
             }
             else if (mode == MODE_PURE_WISP)
@@ -924,6 +937,7 @@ half4 ShadePixelWithMask(float2 pxCenter, float sceneEyeZ, uint quadIdx, bool us
                     half fromAbove = dot(u2, upWay > 0.0h ? aTex.rgb : bTex.rgb);
                     half fromBelow = dot(u2, upWay > 0.0h ? bTex.rgb : aTex.rgb);
                     half3 sky = skyAboveCol * lerp(allRound, fromAbove, 0.5h) + skyBelowCol * (fromBelow * 0.5h);
+                    sky += LocalLight(pIdx, fromBelow, fromAbove);
                     light = min(sky + sun, maxLight);
                 }
 
@@ -933,6 +947,7 @@ half4 ShadePixelWithMask(float2 pxCenter, float sceneEyeZ, uint quadIdx, bool us
                     half wBelow = dot(u2, upWay > 0.0h ? meanB : meanA);
                     half3 flatSun = sunDirCol * ((half)rg.w * reach) + scatteredBase * (half)wPar.w;
                     half3 flatSky = skyAboveCol * lerp(0.51h, wAbove, 0.5h) + skyBelowCol * (wBelow * 0.5h);
+                    flatSky += LocalLight(pIdx, wBelow, wAbove);
                     half3 wispLight = min(flatSky + flatSun, maxLight) * bw.rgb * wispScaleLight;
                     light = mixWisp >= 0.999h ? wispLight : lerp(light, wispLight, mixWisp);
                 }

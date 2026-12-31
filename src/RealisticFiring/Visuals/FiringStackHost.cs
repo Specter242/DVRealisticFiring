@@ -37,6 +37,7 @@ namespace RealisticFiring.Visuals
             public float SteamVisibility => PlumeSettings.ClampSteamVisibility(Main.Settings.SteamVisibility);
             public float WindStrength => PlumeSettings.ClampWindStrength(Main.Settings.WindStrength);
             public bool HeatShimmer => Main.Settings.HeatShimmer;
+            public bool LocalSmokeLighting => Main.Settings.LocalSmokeLighting;
             public bool EngineSteam => Main.Settings.EngineSteam;
             public bool CustomEffects => Main.Session.CustomSmokeEffects;
 #if !PUBLIC_RELEASE

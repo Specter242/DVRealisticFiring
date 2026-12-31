@@ -55,6 +55,40 @@ public class ExhaustSynthTests
     }
 
     [Fact]
+    public void Shortening_cutoff_past_the_crank_releases_the_steam_once()
+    {
+        var synth = new ExhaustSynth(new ExhaustSpec(), new ExhaustTuning { ReleaseSpread = 0, ReleaseJitter = 0 }, Rate, 1);
+        var longer = new ExhaustState { TurnsPerSecond = 0.25f, Cutoff = 0.6f, Chest = 12f };
+        var shorter = longer;
+        shorter.Cutoff = 0.4f;
+        // Start a face between the two release points. Scrolling toward center
+        // opens the exhaust even though the crank barely moves in that block.
+        var late = synth.ReleaseTurns(longer.Cutoff);
+        synth.Crank = (late + synth.ReleaseTurns(shorter.Cutoff)) / 2;
+        var buffer = new float[48];
+        synth.Render(buffer, 0, buffer.Length, longer, longer);
+        Assert.Equal(0f, synth.Flow);
+        synth.Render(buffer, 0, buffer.Length, longer, shorter);
+        var first = 0f;
+        for (var i = 0; i < 40; i++)
+        {
+            synth.Render(buffer, 0, buffer.Length, shorter, shorter);
+            first = Math.Max(first, synth.Flow);
+        }
+        Assert.True(first > 1f, $"Missing release at shorter cutoff: {first} kg/s");
+
+        // Returning to the longer cutoff must not charge the same face again.
+        var second = 0f;
+        while (synth.Crank < late + 0.04)
+        {
+            synth.Render(buffer, 0, buffer.Length, longer, longer);
+            if (synth.Crank >= late)
+                second = Math.Max(second, synth.Flow);
+        }
+        Assert.True(second < first, $"Second release: {second} kg/s after {first} kg/s");
+    }
+
+    [Fact]
     public void Standing_it_is_silent()
     {
         var (sound, flow) = Run(new ExhaustSpec(), new ExhaustState { TurnsPerSecond = 0f, Cutoff = 0.75f, Chest = 14f }, 1f);

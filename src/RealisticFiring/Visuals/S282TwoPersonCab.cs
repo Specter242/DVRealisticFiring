@@ -10,7 +10,7 @@ namespace RealisticFiring.Visuals
         internal const string RootName = "[RealisticFiring two-person cab]";
 
         /// <summary>
-        /// A group of stock parts moved together: the first part's origin goes to <see cref="At"/> in the car's
+        /// A group of stock parts moved together: the first part's origin goes to <see cref="At"/> in the cab's
         /// frame, m, and the group turns <see cref="Turn"/> degrees about the cab's up (positive toward the
         /// fireman's side, as the layout check's).
         /// </summary>
@@ -101,9 +101,10 @@ namespace RealisticFiring.Visuals
 
         private static string Fit(TrainCar car, Transform interior)
         {
-            // The places are in the car's frame and the gauges in the cab's, a frame's travel behind it on a moving
-            // engine (CabFrame): unsettled, that travel stayed in the gauges until the cab next loaded (#379).
+            // Settle before casting the stem against the moving backhead (#379). Rearranged also moves
+            // the whole cab along the boiler. Both gauges and the pipe's destination follow it (#602).
             CabRay.Settle(car);
+            var cab = CabFrame.Of(car);
             var root = new GameObject(RootName);
             root.transform.SetParent(interior, false);
             var record = root.AddComponent<MovedParts>();
@@ -123,7 +124,7 @@ namespace RealisticFiring.Visuals
                     continue;
                 var pivot = parts[0].position;
                 var stockPivot = interior.InverseTransformPoint(pivot);
-                var to = car.transform.TransformPoint(move.At);
+                var to = cab.TransformPoint(move.At);
                 var turn = Quaternion.AngleAxis(move.Turn, interior.up);
                 foreach (var t in parts)
                 {
@@ -156,7 +157,7 @@ namespace RealisticFiring.Visuals
                     continue;
                 }
                 record.Remember(plate);
-                plate.position += car.transform.TransformVector(by);
+                plate.position += cab.TransformVector(by);
             }
             return string.Join("; ", notes);
         }

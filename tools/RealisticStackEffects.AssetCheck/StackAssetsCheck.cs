@@ -79,6 +79,9 @@ public sealed class StackAssetsRunner : MonoBehaviour
             .SelectMany(r => r.sharedMaterials).Concat(assets.OfType<Material>()).Where(m => m != null).Distinct().ToArray();
         var textures = materials.SelectMany(m => m.GetTexturePropertyNames().Select(m.GetTexture)).Where(t => t != null).Distinct().ToArray();
         var shaders = materials.Select(m => m.shader).Distinct().ToArray();
+        var puffs = materials.Where(m => m.HasProperty("_SixWay") && m.GetFloat("_SixWay") > 0.5f).ToArray();
+        Require(puffs.Length > 0 && puffs.All(m => m.HasProperty("_PlumeLocalStrength") && m.GetFloat("_PlumeLocalStrength") == 0f),
+            "six-way smoke accepts local light and starts unlit until the engine supplies it");
         Require(materials.Length > 0 && textures.Length > 0 && shaders.All(s => s != null && s.isSupported),
             $"the plume's {materials.Length} materials carry their textures and {shaders.Length} working shaders");
 

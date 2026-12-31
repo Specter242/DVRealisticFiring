@@ -24,7 +24,7 @@ namespace RealisticFiring.AdapterCheck
     /// </summary>
     internal static class TabletSettingsChecks
     {
-        private static readonly string[] Chimney = { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "RealisticSmoke", "CustomSmokeEffects", "EngineSteam" };
+        private static readonly string[] Chimney = { "SmokeQuality", "SmokeSeason", "SteamVisibility", "WindStrength", "HeatShimmer", "LocalSmokeLighting", "RealisticSmoke", "CustomSmokeEffects", "EngineSteam" };
 
         private static readonly string[] UpgradeRules = { "BrickArch", "OverFireJets", "AutomaticFireDoor", "SniftingValves", "DriftingValve", "ByPassValves", "S282Stoker", "S282FeedPump", "S282Booster", "S282TwoPersonCab", "S282SecondAirPump", "S282OilBurner", "S060OilBurner", "Speedometer" };
 
@@ -50,7 +50,7 @@ namespace RealisticFiring.AdapterCheck
                 "BoilerWaterImpurities", "BoilerWaterQuality", "BoilerWaterPace", "FusiblePlugs", "HotWaterAtEveryStand", "BoilerThermalShock", "SuperheaterCare" }),
             ("Engine", new[] { "ShowStokerJetValves", "StokerJams", "RealisticCylinders", "CylinderWear", "UnlistedLocomotives", "RealisticOilBurners", "FitBoosters", "FitFeedPumps" }),
             ("Upgrades", new[] { "UpgradeScope" }.Concat(UpgradeRules).ToArray()),
-            ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume", "BlowdownVolume" }),
+            ("Sound", new[] { "RealisticChuffs", "ChuffVolume", "OilBurnerVolume", "FeedPumpVolume", "LowWaterAlarmVolume", "SteamVentVolume", "StokerJetVolume", "BlowdownVolume" }),
             ("Keys", new[] { "OpenSettingsKey", "HandPumpKey", "ShakeGrateKey", "ToggleOverlayKey", "FiremanKey", "ShowControlsKey",
                 "FiremanOffKey", "FiremanKeepAliveKey", "FiremanShuntingKey", "FiremanRoadKey", "FiremanNextKey",
                 "FiremanHeavyAheadKey", "FiremanEasingOffKey" }),
@@ -208,6 +208,8 @@ namespace RealisticFiring.AdapterCheck
                 && s.KeysVersion == 1 && s.DefaultsVersion == 3;
             check(Kept(old) && !old.GiveFireIron && !old.GiveFiringTablet && !old.GiveFiringManual && !old.GiveFiringChecklists && !old.GiveWoodCrate && !old.GiveRagTin && !old.ShowAddedControls && !old.RenewBoilerNow,
                 "a Settings.xml in 1.23.0's order loads every value; the give, spotlight, and renew switches it kept on are not read");
+            check(old.StokerJetVolume == 1f, "older settings preserve the stoker jet volume relative to other steam vents");
+            old.StokerJetVolume = 0f;
             string saved;
             using (var writer = new StringWriter())
             {
@@ -217,8 +219,11 @@ namespace RealisticFiring.AdapterCheck
             Settings again;
             using (var reader = new StringReader(saved))
                 again = (Settings)serializer.Deserialize(reader);
+            check(again.StokerJetVolume == 0f && again.SteamVentVolume == 0.5f, "muting stoker jets keeps the other steam volumes on reload");
             check(Kept(again) && OneTime.Concat(new[] { "Difficulty" }).All(name => !saved.Contains("<" + name)) && !saved.Contains("ChimneyHandedOff") && !saved.Contains("HostOverridesActive") && !saved.Contains("appliedRules") && !saved.Contains("FireboxQualityValue"),
                 "saved again and loaded, it keeps every value, and writes no one-time switch, hand-off, host-override, or serialization shim property");
+            check(old.LocalSmokeLighting, "older settings enable firebox and yard lighting on smoke");
+            old.LocalSmokeLighting = false;
             old.SteamVisibility = 1.7f;
             old.WindStrength = 0.3f;
             string customPlume;
@@ -230,6 +235,7 @@ namespace RealisticFiring.AdapterCheck
             using (var reader = new StringReader(customPlume))
             {
                 var roundTripped = (Settings)serializer.Deserialize(reader);
+                check(!roundTripped.LocalSmokeLighting, "smoke lighting can be switched off and stays off on reload");
                 check(Math.Abs(roundTripped.SteamVisibility - 1.7f) < 1e-5f && Math.Abs(roundTripped.WindStrength - 0.3f) < 1e-5f,
                     $"non-default SteamVisibility ({roundTripped.SteamVisibility:F1}) and WindStrength ({roundTripped.WindStrength:F1}) round-trip cleanly");
             }

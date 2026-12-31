@@ -44,6 +44,7 @@ namespace RealisticFiring.AdapterCheck
 
         internal static void CheckSteamPressureGaugeFix(Action<bool, string> check)
         {
+            S282GaugeChecks.Run(check);
             foreach (var id in new[] { "em_lms_8f_loc_black", "em_lms_8f_loc_grey" })
             {
                 check(Visuals.SteamPressureGaugeFix.TryCalibrate(id, "boiler.PRESSURE", 0f, 28.85f, 1f, 0f, out var bMin, out var bMax)

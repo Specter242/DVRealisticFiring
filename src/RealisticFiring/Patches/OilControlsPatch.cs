@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using DV.Simulation.Cars;
 using HarmonyLib;
@@ -18,6 +19,17 @@ namespace RealisticFiring.Patches
         private static void Prefix(SimController __instance, TrainCar trainCar) =>
             SetupGuard.Run(trainCar, "oil burner's controls", () => Add(__instance, trainCar));
 
+        internal static IEnumerable<StokerJetControls.Valve> SavedValves(string livery)
+        {
+            yield return OilBurnerFit.Atomizer;
+            yield return OilBurnerFit.Heater;
+            yield return OilBurnerFit.ShopSteam;
+            // DropGratePatch supplies this cylinder control only on coal engines.
+            // Reserve its port even before the player buys the valve in a loaded cab.
+            if (DriftingFittings.CanHaveValve(livery))
+                yield return DriftingFittings.ValveControl;
+        }
+
         private static void Add(SimController __instance, TrainCar trainCar)
         {
             var graph = __instance.connectionsDefinition;
@@ -25,7 +37,7 @@ namespace RealisticFiring.Patches
                 return;
             if (graph.executionOrder.Any(d => d != null && d.ID == OilBurnerFit.Atomizer.Id))
                 return;
-            var added = new[] { OilBurnerFit.Atomizer, OilBurnerFit.Heater, OilBurnerFit.ShopSteam }.Select(valve =>
+            var added = SavedValves(trainCar.carLivery?.id).Select(valve =>
             {
                 var control = graph.gameObject.AddComponent<ExternalControlDefinition>();
                 control.ID = valve.Id;

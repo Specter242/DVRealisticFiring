@@ -30,6 +30,7 @@ namespace RealisticStackEffects
         float WindStrength { get; }
 
         bool HeatShimmer { get; }
+        bool LocalSmokeLighting { get; }
 
         /// <summary>Whether the engine's other steam (dynamo, cylinder cocks, safety valves, leaks) is drawn as the plume, as the session started.</summary>
         bool EngineSteam { get; }

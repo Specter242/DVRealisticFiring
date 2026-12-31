@@ -247,6 +247,7 @@ namespace RealisticStackEffects
         // The steam chest's and the boiler's pressures, bar, for the steam around the engine; null without.
         private Port steamChest;
         private Port boilerPressure;
+        private Port fireDoor;
         private ParticleSystem smoke;
         private ParticleSystem sootCore;
         private ParticleSystem jet;
@@ -720,6 +721,8 @@ namespace RealisticStackEffects
                 fire.Read(dt, exhaustSim, ref fireNow);
                 fireFrame = Time.frameCount;
             }
+            if (custom)
+                UpdateLocalLights();
             shakeCinders = Mathf.Min(shakeCinders + fireNow.ShakenCoal, MaxShakeCinderBacklog);
 #if PUBLIC_RELEASE
             var inputs = FireInputs();
