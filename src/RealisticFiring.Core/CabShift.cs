@@ -1,11 +1,11 @@
-using System;
+using RealisticStackEffects.Core;
 
 namespace RealisticFiring.Core
 {
  public static class CabShift
     {
         /// <summary>A move shorter than this, m, is rounding in the game's own reparenting, not a moved cab.</summary>
-        public const float Least = 0.005f;
+        public const float Least = CabDisplacement.Least;
 
         /// <summary>
         /// The cab's shift in the car's frame (x across, y up, z along), m:
@@ -19,22 +19,10 @@ namespace RealisticFiring.Core
         /// </summary>
         public static (float X, float Y, float Z) Of(
             (float X, float Y, float Z)? loadedInterior, (float X, float Y, float Z)? interiorPrefab,
-            (float X, float Y, float Z)? cabPoint, (float X, float Y, float Z)? cabPointPrefab)
-        {
-            if (loadedInterior.HasValue && interiorPrefab.HasValue)
-                return Significant(Minus(loadedInterior.Value, interiorPrefab.Value));
-            if (cabPoint.HasValue && cabPointPrefab.HasValue)
-                return Significant(Minus(cabPoint.Value, cabPointPrefab.Value));
-            return (0f, 0f, 0f);
-        }
+            (float X, float Y, float Z)? cabPoint, (float X, float Y, float Z)? cabPointPrefab) =>
+            CabDisplacement.Of(loadedInterior, interiorPrefab, cabPoint, cabPointPrefab);
 
         /// <summary>Whether <paramref name="shift"/> moves the cab at all.</summary>
         public static bool Moves((float X, float Y, float Z) shift) => shift.X != 0f || shift.Y != 0f || shift.Z != 0f;
-
-        private static (float X, float Y, float Z) Minus((float X, float Y, float Z) a, (float X, float Y, float Z) b) =>
-            (a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-
-        private static (float X, float Y, float Z) Significant((float X, float Y, float Z) v) =>
-            Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z) < Least ? (0f, 0f, 0f) : v;
     }
 }

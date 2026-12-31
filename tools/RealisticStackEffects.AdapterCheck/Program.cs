@@ -10,6 +10,7 @@ using LocoSim.Definitions;
 using LocoSim.Implementations;
 using RealisticStackEffects.Api;
 using RealisticStackEffects.Core;
+using Vector3 = UnityEngine.Vector3;
 
 namespace RealisticStackEffects.AdapterCheck
 {
@@ -35,14 +36,65 @@ namespace RealisticStackEffects.AdapterCheck
             CheckExhaust(gameParams);
             CheckContract();
             CheckMultiStackVents();
+            CheckSteamClearance();
             CheckBurstBoiler();
             CheckWorkerPass();
             CheckDividedCloud();
             CheckMatchSortingExclusions();
             CheckSettings();
             CheckShrunkHolder();
+            CheckTunnelLinings();
+            CheckRoundhouseRoof();
             Console.WriteLine(failures == 0 ? "All stack effects adapter checks passed" : $"{failures} stack effects adapter checks failed");
             return failures == 0 ? 0 : 1;
+        }
+
+        private static void CheckTunnelLinings()
+        {
+            Check(TunnelRoof.IsLiningName("east_lining01") && TunnelRoof.IsLiningName("west_branch_lining103"),
+                "numbered lining meshes identify successive pieces of a streamed tunnel");
+            Check(!new[] { "", "_lining01", "east_headwall_west", "shed_roof", "east_lining",
+                           "east_lining1", "east_lining01_trim", "east_lining0A" }.Any(TunnelRoof.IsLiningName),
+                "headwalls, buildings and partial lining names do not start a bore");
+            var crown = new TunnelRoof.Sample { Point = Vector3.up * 7.4f, Height = 7.4f, Across = Vector3.right, Arched = true };
+            foreach (var side in new[] { -2f, 0f, 2f })
+            {
+                var roof = crown;
+                roof.FitArch(Vector3.right * side);
+                var expected = 4.4f + Math.Sqrt(9f - side * side);
+                Check(Math.Abs(roof.Point.y - expected) < 0.001f && roof.Point.y == roof.Height,
+                    $"the ceiling follows the lining {side} m from the center of the bore");
+            }
+        }
+
+        private static void CheckRoundhouseRoof()
+        {
+            Check(TunnelRoof.FitUnderRoof(5f, 1f) == 2.5f && TunnelRoof.FitUnderRoof(1f, 1f) == 1f
+                  && TunnelRoof.FitUnderRoof(1f, -0.1f) == 0f,
+                "stack and vent puffs fit their visible radius below the shed roof");
+            // A sloping roof extending into neighboring stalls, then a gap
+            // before the next building. Smoke used to escape after 12 m.
+            var hall = new TunnelRoof.Hall { Along = Vector3.forward, Across = Vector3.right, Up = Vector3.up };
+            var probes = 0;
+            TunnelRoof.ScanHall(hall, (along, across) =>
+            {
+                probes++;
+                if (Math.Abs(across) < 3f && along >= 15f && along <= 16.5f)
+                    return new Vector3(across, along >= 15.8f && along <= 16.2f ? 6.3f : 6.5f, along);
+                if (Math.Abs(along) > 15f || across < -6f || (across > 24f && across < 33f))
+                    return null;
+                return new Vector3(across, 7f - along / 30f, along);
+            });
+            Check(TunnelRoof.FindHall(hall, new Vector3(23f, 9f, 14f), out var roof)
+                  && roof.Hall && Math.Abs(roof.Height - 6.5f) < 0.001f,
+                "smoke in a distant stall stays under the lower edge of its roof cell");
+            Check(TunnelRoof.FindHall(hall, new Vector3(0f, 8f, 16f), out var door) && door.Height == 6.3f,
+                "a narrow door header lowers the cap at the eaves");
+            Check(TunnelRoof.FindHall(hall, new Vector3(-7f, 8f, -16f), out _)
+                  && !TunnelRoof.FindHall(hall, new Vector3(-10f, 8f, -16f), out _),
+                "a corner at the eaves covers its cell and leaves the next one open");
+            Check(!TunnelRoof.FindHall(hall, new Vector3(36f, 8f, 0f), out _) && probes < 220,
+                "the roof scan stops at open sky before a separate building");
         }
 
         // A maker's smoke under an object scaled to nothing (the BR95's reader, tracker #169): the custom effects go
@@ -1010,6 +1062,120 @@ namespace RealisticStackEffects.AdapterCheck
             fire.Read(0.02f, null, ref reading);
             Check(!reading.FireOn && reading.Soot == 0f && float.IsNaN(reading.ExhaustWetness) && reading.Cinders,
                 "a fire that throws hands its stack to the game's firebox");
+        }
+
+        private static void CheckSteamClearance()
+        {
+            var large = SteamClearance.For("LocoS282A");
+            var small = SteamClearance.For("LocoS060");
+            Check(large != null && small != null && SteamClearance.For("Unknown") == null,
+                "steam clearance uses fitted surfaces only on known locomotives");
+            if (large == null || small == null)
+                return;
+
+            const float width = 0.08f;
+            // Both ends clear the thin sheet. An endpoint-only test misses the crossing.
+            var start = new Vector3(0f, 0.9f, -1f);
+            var end = new Vector3(0.6f, 2.1f, -1f);
+            var direction = (end - start).normalized;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.y <= 1.373f && end.y > start.y && end.x > 0.5f
+                  && direction.y <= 1e-4f && direction.x > 0f,
+                "rising steam sweeps into the S282 floor and keeps moving sideways along it");
+
+            start = new Vector3(0f, 4.6f, -1f);
+            end = new Vector3(0f, 3.2f, -1f);
+            direction = Vector3.down;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.y >= 3.79f && end.y < start.y && direction.y >= -1e-4f,
+                "descending steam stays above the S282 cab roof");
+
+            // The pump is under the barrel. Sweep the last part of the
+            // approach under it, into the front of the firebox.
+            start = new Vector3(0.58f, 1.50f, 2.50f);
+            end = new Vector3(0.59f, 1.95f, 0.016f);
+            direction = Vector3.back;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.z >= 2.2f && end.z <= start.z && direction.z >= -1e-4f,
+                "a headwind cannot drive the air pump stroke through the S282 backhead");
+
+            start = new Vector3(0.4f, 1.94f, -0.1f);
+            end = new Vector3(0.4f, 1.95f, 0.19f);
+            direction = Vector3.forward;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.z < 0.05f && end.z > start.z && direction.z <= 1e-4f,
+                "the cab side of the firebox stops steam reaching the firehole frame");
+
+            start = new Vector3(1.6f, 2.6f, 4f);
+            end = new Vector3(0.1f, 2.6f, 4.5f);
+            direction = (end - start).normalized;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.x >= 0.45f && end.x < start.x && end.z > 4.4f
+                  && direction.x >= -1e-4f && direction.z > 0f,
+                "steam crossing the S282 boiler side slides lengthwise outside the core");
+
+            start = new Vector3(0f, 2.50f, 6f);
+            end = new Vector3(0f, 2.48f, 6.2f);
+            direction = Vector3.down;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.y < 1.75f && end.z > 6.19f && direction.y < -0.99f,
+                "a stock random leak born inside the barrel emerges at its surface");
+
+            start = new Vector3(-1.03f, 1.17f, -0.097f);
+            end = new Vector3(-1.3f, 1.05f, -0.097f);
+            direction = (end - start).normalized;
+            Check(!large.Slide(start, ref end, ref direction, width),
+                "the injector overflow leaves its nozzle below the footplate");
+            start = new Vector3(-0.23f, 1.24f, -0.259f);
+            end = new Vector3(-0.203f, 1.371f, -0.261f);
+            direction = Vector3.up;
+            // Begin just below the deck, as a colliding parcel would on
+            // the frame before the measured floor crossing.
+            Check(large.Slide(start, ref end, ref direction, 1.0f)
+                  && end.y < 1.28f && end.y > 1f && end.x > start.x,
+                "a growing injector puff stays on the underside of the S282 deck");
+
+            Check(large.DrawWidth(end, 3f) < 0.8f
+                  && large.DrawWidth(end, 0.25f) == 0.25f
+                  && small.DrawWidth(new Vector3(0.1f, 1.3f, -2.5f), 6f) < 1f
+                  && small.DrawWidth(new Vector3(5f, 1.3f, -2.5f), 6f) == 6f,
+                "large puffs below each cab stay narrow near the deck and spread freely away from it");
+
+            start = new Vector3(0f, 3.593f, 1.007f);
+            end = new Vector3(0.01f, 3.64f, -0.32f);
+            direction = Vector3.back;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.z > 0.83f && direction.z >= -1e-4f,
+                "the front sheet meets the roof above the turret valve stems");
+
+            start = new Vector3(1.2f, 4.2f, -0.4f);
+            end = new Vector3(1.2f, 3.1f, -0.4f);
+            direction = Vector3.down;
+            Check(large.Slide(start, ref end, ref direction, width)
+                  && end.x > 1.2f && end.y > 3.35f && direction.x > 0f,
+                "the cab eaves guide descending steam out toward the sides");
+
+            void Clear(Vector3 from, Vector3 to, string what)
+            {
+                var at = to;
+                var along = (to - from).normalized;
+                var jet = along;
+                Check(!large.Slide(from, ref at, ref jet, width) && at == to && jet == along, what);
+            }
+            Clear(new Vector3(0f, 2.5f, -3f), new Vector3(0f, 2.5f, -1.6f),
+                "steam can enter the open rear of the S282 cab");
+            Clear(new Vector3(-2f, 2.9f, -0.25f), new Vector3(-0.8f, 2.9f, -0.25f),
+                "steam can drift through the open side of the S282 cab");
+            Clear(new Vector3(1f, 1f, -1f), new Vector3(2f, 1f, -1f),
+                "steam can escape sideways below the S282 footplate");
+
+            start = new Vector3(0f, 1.1f, -3f);
+            end = new Vector3(0f, 2.1f, -3f);
+            direction = Vector3.up;
+            Clear(start, end, "the S282 floor ends ahead of the S060 floor test point");
+            Check(small.Slide(start, ref end, ref direction, width)
+                  && end.y > 1.373f && end.y <= 1.6f && direction.y <= 1e-4f,
+                "rising steam meets the S060's own higher, farther-aft cab floor");
         }
 
         private static void CheckMultiStackVents()

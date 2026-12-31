@@ -88,6 +88,26 @@ namespace RealisticFiring.AdapterCheck
             }
             CheckGaugePressureHints();
             CheckHoseLandmarks();
+            var consist = (Trainset)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Trainset));
+            var otherConsist = (Trainset)System.Runtime.Serialization.FormatterServices.GetUninitializedObject(typeof(Trainset));
+            Check(Patches.SavedCouplingGuard.ClosesLoop(true, consist, consist)
+                && !Patches.SavedCouplingGuard.ClosesLoop(false, consist, consist)
+                && !Patches.SavedCouplingGuard.ClosesLoop(true, consist, otherConsist)
+                && !Patches.SavedCouplingGuard.ClosesLoop(true, null, null),
+                "only a saved connection back into its own trainset is refused");
+            Check(Shed.StandPlugWatch.GripBuried(100.08f, 100.05f)
+                && !Shed.StandPlugWatch.GripBuried(100.04f, 100.05f)
+                && !Shed.StandPlugWatch.GripBuried(100.054f, 100.05f)
+                && !Shed.StandPlugWatch.GripBuried(100.08f, float.NegativeInfinity),
+                "ballast recovery requires a known grip fully covered beyond contact tolerance");
+            var shoulder = new UnityEngine.Vector3(-1f, 0.12f, -1f);
+            var next = new UnityEngine.Vector3(-1f, 0.16f, 1f);
+            var edge = new UnityEngine.Vector3(3f, 0.04f, -1f);
+            Check(Math.Abs(Shed.Ballast.Above(shoulder, next, edge) - 0.12f) < 1e-5f
+                && Math.Abs(Shed.Ballast.Above(edge, next, shoulder) - 0.12f) < 1e-5f
+                && float.IsNegativeInfinity(Shed.Ballast.Above(shoulder, next, next))
+                && float.IsNegativeInfinity(Shed.Ballast.Above(shoulder, next, new UnityEngine.Vector3(-2f, 1f, 0f))),
+                "a colliderless bed follows grade and shoulder slope and ends at the actual mesh edge");
             RealisticFiring.Main.Settings = new Settings { LogCoalDeliveries = false };
             var gameParams = new SimGameParams(false, false, false, 1f, 1f);
             var def = new FireboxDefinition { ID = Id };

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.38.1 (2026-12-31)
+
+- Smoke and steam follow Murphy Branch tunnel arches and stay under roundhouse roofs. If you use Realistic Stack Effects, update it to 1.6.1 too.
+- Steam flows around the boiler and cab of the S282 and S060.
+- Fixed a loading stall at 86% when a saved coupling would connect a train to itself.
+- A loose service hose returns to its stand if ballast buries the entire grip.
+
 ## 1.38.0 (2026-12-31)
 
 - At night, an open fire door and nearby yard lamps light the smoke from below. If you use Realistic Stack Effects, update it to 1.6.0 too.

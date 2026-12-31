@@ -1,4 +1,5 @@
 using DV.CabControls;
+using DV.Interaction;
 using UnityEngine;
 
 namespace RealisticFiring.Shed
@@ -12,6 +13,7 @@ namespace RealisticFiring.Shed
         private const float LookEvery = 1f;
         private float lookAt;
 
+        private RailTrack trackBed;
         private PluggableObject plug;
         private PlugSocket stand;
         private Collider[] standSense = new Collider[0];
@@ -20,9 +22,10 @@ namespace RealisticFiring.Shed
         private bool held;
         private bool kept;
 
-        public static void Watch(PropHose hose)
+        public static void Watch(PropHose hose, RailTrack track)
         {
             var watch = hose.gameObject.AddComponent<StandPlugWatch>();
+            watch.trackBed = track;
             watch.plug = hose.plug;
             watch.highlight = new ConnectionHighlight(hose);
             // The coupling is small and falls fast enough to pass through a
@@ -95,20 +98,53 @@ namespace RealisticFiring.Shed
                 return;
             var at = plug.transform.position;
             var buried = false;
-            foreach (var hit in Physics.RaycastAll(at + Vector3.up * BuriedUnder, Vector3.down, BuriedUnder, HoseGround.GroundLayers, QueryTriggerInteraction.Ignore))
+            // Track beds can have their own layer. Keep unrelated layers out
+            // of floor recovery, especially train bodies and nearby props.
+            foreach (var hit in Physics.RaycastAll(at + Vector3.up * BuriedUnder, Vector3.down, BuriedUnder,
+                         Physics.AllLayers, QueryTriggerInteraction.Ignore))
             {
-                if (HoseGround.IsGround(hit.collider, plug.transform) && hit.collider.GetComponentInParent<RailTrack>() == null)
-                {
-                    buried = true;
-                    break;
-                }
+                var collider = hit.collider;
+                if (!HoseGround.IsGround(collider, plug.transform))
+                    continue;
+                var ground = (HoseGround.GroundLayers & (1 << collider.gameObject.layer)) != 0;
+                var track = collider.GetComponentInParent<RailTrack>() != null
+                            || collider.sharedMaterial?.name == "defaultMaterial_BALLAST";
+                if (!ground && !track)
+                    continue;
+                if (track && !CoversGrip(hit.point.y))
+                    continue;
+                buried = true;
+                break;
             }
             if (!buried)
-                return;
+            {
+                var bed = Ballast.Height(trackBed, at);
+                if (bed <= at.y || bed > at.y + BuriedUnder || !CoversGrip(bed))
+                    return;
+            }
             Restore();
             var back = ShedNet.Snap(plug, stand);
             Say(back ? "found under the floor, put back on its stand" : "found under the floor, but its stand would not take it back");
         }
+
+        // A rail above the plug's pivot can still leave its grab colliders
+        // exposed. Only return a loose plug when the whole grip is buried.
+        private bool CoversGrip(float surface)
+        {
+            var handler = plug.GetComponent<AGrabHandler>();
+            if (handler == null)
+                return false;
+            var top = float.NegativeInfinity;
+            foreach (var grip in handler.interactionColliders)
+            {
+                if (grip != null && grip.enabled && grip.gameObject.activeInHierarchy)
+                    top = Mathf.Max(top, grip.bounds.max.y);
+            }
+            return GripBuried(surface, top);
+        }
+
+        internal static bool GripBuried(float surface, float top) =>
+            top > float.NegativeInfinity && surface > top + 0.005f;
 
         private void OnUnplugged(PlugSocket socket)
         {

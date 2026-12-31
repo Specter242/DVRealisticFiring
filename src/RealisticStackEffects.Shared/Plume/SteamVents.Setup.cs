@@ -18,7 +18,7 @@ namespace RealisticStackEffects
         {
             if (car == null || cloud == null)
                 return null;
-            var vents = new SteamVents { car = car };
+            var vents = new SteamVents { car = car, clearance = SteamClearance.For(car.carLivery?.id) };
             vents.Find(cloud);
             if (vents.sources.Count == 0)
                 return null;

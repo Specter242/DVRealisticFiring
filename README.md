@@ -1,5 +1,7 @@
 # Realistic Firing for Derail Valley
 
+**1.38.1** (2026-12-31) fixes a save loading stall at 86% and returns buried hose nozzles to their stands. Smoke follows Murphy Branch roofs and tunnels, and vent steam flows around the S282 and S060. Update Realistic Stack Effects to 1.6.1 if installed. In-game tests covered a saved train and its connections after restarting, both Sawmill hoses, and smoke and steam with both renderers. Multiplayer, VR and modified cab layouts were not tested in game for this update.
+
 **1.38.0** (2026-12-31) adds nighttime smoke lighting and a stoker jet volume slider. If you use Realistic Stack Effects, update it to 1.6.0 too. Isolated game tests covered smoke lighting, stoker audio, cab gauges, drifting valve controls and Career Manager menus. At packaging time the final build had not been tested in multiplayer or VR.
 
 **1.37.0** (2026-12-28) includes the Multiplayer Rewrite adapter. Install the same version of Realistic Firing on every machine. At packaging time, this build had not been played in a two-player session or in VR.

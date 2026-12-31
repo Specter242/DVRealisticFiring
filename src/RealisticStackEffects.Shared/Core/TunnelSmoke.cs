@@ -67,6 +67,10 @@ namespace RealisticStackEffects.Core
         public static float Cap(float roof, float size, float floor) =>
             Math.Max(floor, roof - Math.Min(MostRoofClearance, RoofClearance * Math.Max(0f, size)));
 
+        /// <summary>Upward speed that reaches the cap by the next particle update, m/s.</summary>
+        public static float RiseLimit(float gap, float seconds) =>
+            Math.Max(0f, gap) / Math.Max(1e-4f, seconds);
+
         /// <summary>How far to the side of the track a particle <paramref name="size"/> m wide may sit, m.</summary>
         public static float WallReach(float size) => Math.Max(0f, HalfWidth - WallClearance * Math.Max(0f, size));
 

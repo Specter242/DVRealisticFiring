@@ -12,7 +12,7 @@ namespace RealisticStackEffects
         // wall BOTH below and above the lip lets the dense puff core (~0.59)
         // fill the full bore inside the bowl while ensuring no sprite ever
         // hangs below the lip outside the barrel wall.
-        private const float DrawnEdge = 0.80f;
+        internal const float DrawnEdge = 0.80f;
 
         private float BarrelRadius => Mathf.Min(outsideRadius, boreRadius * 1.26f);
 

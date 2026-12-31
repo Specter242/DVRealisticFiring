@@ -22,6 +22,14 @@ public class TunnelSmokeTests
     }
 
     [Fact]
+    public void A_particle_cannot_rise_through_the_cap_between_turns()
+    {
+        Assert.Equal(1.25f, TunnelSmoke.RiseLimit(0.5f, 0.4f), 3);
+        Assert.Equal(5f, TunnelSmoke.RiseLimit(0.5f, 0.1f), 3);
+        Assert.Equal(0f, TunnelSmoke.RiseLimit(-0.1f, 0.4f));
+    }
+
+    [Fact]
     public void A_particle_keeps_off_the_walls_by_a_share_of_its_size()
     {
         Assert.Equal(TunnelSmoke.HalfWidth, TunnelSmoke.WallReach(0f), 3);

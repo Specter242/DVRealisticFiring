@@ -156,10 +156,10 @@ namespace RealisticStackEffects
                 var inversionDamping = under ? 1f : PlumeRise.InversionDamping(height, air.InversionCeiling, air.InversionStrength);
                 var rise = undampedRise * inversionDamping;
                 var inversionSpread = under ? 0f : PlumeRise.InversionSpread(undampedRise, inversionDamping);
-                var downwashDt = Mathf.Max(since, turns.Apart(age) * Mathf.Max(air.Elapsed, 1e-4f));
+                var turnSeconds = Mathf.Max(since, turns.Apart(age) * Mathf.Max(air.Elapsed, 1e-4f));
                 var inDownwashWake = !under && downwashStrength > 0f && horizontalDistance < PlumeRise.DownwashWakeLength;
                 var downwash = inDownwashWake
-                    ? PlumeRise.Downwash(downwashStrength, height, horizontalDistance, age, air.TrainSpeed, downwashDt)
+                    ? PlumeRise.Downwash(downwashStrength, height, horizontalDistance, age, air.TrainSpeed, turnSeconds)
                     : 0f;
                 // Out its own way, evenly over the plume's breadth as it widens,
                 // with its rise and the air's turbulence.
@@ -393,7 +393,7 @@ namespace RealisticStackEffects
                     if (inDownwashWake)
                     {
                         var verticalNow = Vector3.Dot(particle.velocity, air.Up);
-                        var boundedVertical = PlumeRise.ClampDownwashVertical(verticalNow, height, downwashDt);
+                        var boundedVertical = PlumeRise.ClampDownwashVertical(verticalNow, height, turnSeconds);
                         if (boundedVertical > verticalNow)
                             particle.velocity += air.Up * (boundedVertical - verticalNow);
                     }
@@ -403,7 +403,7 @@ namespace RealisticStackEffects
                 // kept within widest so oversized quads never hang below the lip.
                 particle.startSize = Mathf.Min(size * scale, widest);
                 if (under)
-                    UnderRoof(ref particle, roof, still, rise, outward + stir, age, keep);
+                    UnderRoof(ref particle, roof, still, rise, outward + stir, age, keep, turnSeconds);
                 if (shaping)
                     Shape(record, particle.position, particle.velocity, age, width, since);
                 // Fewer, wider particles carry the plume as it widens: one past
@@ -462,10 +462,11 @@ namespace RealisticStackEffects
         // a ceiling jet that slows, its spread and stirring only along the
         // bore, and held between the walls. Under a hall's, out every way.
         private void UnderRoof(ref ParticleSystem.Particle particle, TunnelRoof.Sample roof, Vector3 still, float rise,
-            Vector3 drift, float age, float keep)
+            Vector3 drift, float age, float keep, float turnSeconds)
         {
             var size = particle.startSize;
-            var cap = TunnelSmoke.Cap(Vector3.Dot(roof.Point, air.Up), size, air.Floor);
+            var ceiling = Vector3.Dot(roof.Point, air.Up);
+            var cap = TunnelSmoke.Cap(ceiling, size, air.Floor);
             var levelNow = Vector3.Dot(particle.position, air.Up);
             var atRoof = levelNow >= cap - RoofBand;
             var way = Hash(particle.randomSeed ^ 0x165667b1u) < 0.5f ? -1f : 1f;
@@ -481,25 +482,25 @@ namespace RealisticStackEffects
                 var level = drift - air.Up * Vector3.Dot(drift, air.Up);
                 var aim = still + air.Up * (atRoof ? 0f : rise) + level + outward * Mathf.Abs(jet);
                 particle.velocity = aim + (particle.velocity - aim) * keep;
-                if (levelNow > cap)
-                    particle.position += air.Up * (cap - levelNow);
-                if (atRoof)
-                {
-                    var upward = Vector3.Dot(particle.velocity, air.Up);
-                    if (upward > 0f)
-                        particle.velocity -= air.Up * upward;
-                }
-                return;
             }
-            var target = still + air.Up * (atRoof ? 0f : rise) + roof.Along * (Vector3.Dot(drift, roof.Along) + jet);
-            particle.velocity = target + (particle.velocity - target) * keep;
+            else
+            {
+                var target = still + air.Up * (atRoof ? 0f : rise) + roof.Along * (Vector3.Dot(drift, roof.Along) + jet);
+                particle.velocity = target + (particle.velocity - target) * keep;
+            }
+
+            // Unity keeps moving a particle between its turns. Even below
+            // the ceiling jet, give it only enough rise to reach the cap.
             if (levelNow > cap)
                 particle.position += air.Up * (cap - levelNow);
-            if (atRoof)
+            var upward = Vector3.Dot(particle.velocity, air.Up);
+            var limit = atRoof ? 0f : TunnelSmoke.RiseLimit(cap - levelNow, turnSeconds);
+            if (upward > limit)
+                particle.velocity -= air.Up * (upward - limit);
+            if (roof.Hall)
             {
-                var upward = Vector3.Dot(particle.velocity, air.Up);
-                if (upward > 0f)
-                    particle.velocity -= air.Up * upward;
+                particle.startSize = TunnelRoof.FitUnderRoof(size, ceiling - Mathf.Min(levelNow, cap));
+                return;
             }
             var side = Vector3.Dot(particle.position - roof.Point, roof.Across);
             var reach = TunnelSmoke.WallReach(size);

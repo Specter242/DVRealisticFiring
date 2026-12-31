@@ -191,6 +191,7 @@ namespace RealisticStackEffects
         private readonly Dictionary<long, SteamCloud> clouds = new Dictionary<long, SteamCloud>();
         private PlumeAir cloudsAir;
         private TrainCar car;
+        private SteamClearance clearance;
         private GameObject root;
         private GameObject behindRoot;
         private int puffs = 8;
@@ -241,6 +242,8 @@ namespace RealisticStackEffects
             public bool HasSpace;
             public Matrix4x4 ToWorld;
             public Matrix4x4 ToLocal;
+            public SteamClearance Body;
+            public Matrix4x4 PreviousToCar, ToCar, FromCar;
             public float Ground;
             public TunnelRoof Roof;
             public bool Tiled;
@@ -341,6 +344,10 @@ namespace RealisticStackEffects
 
             var tiled = PlumeTileRenderer.Active;
             var sorted = !tiled && plume != null && eye.HasValue && Behind != null;
+            // The old endpoint belongs to the previous pose in particle
+            // space. Composing before the world origin shifts keeps the
+            // sweep short through a shift, including on curves.
+            var previousToCar = frame.ToCar * frame.ToWorld;
             frame = new Frame
             {
                 Moving = true,
@@ -354,6 +361,7 @@ namespace RealisticStackEffects
                 HasSpace = space != null,
                 ToWorld = space != null ? space.localToWorldMatrix : Matrix4x4.identity,
                 ToLocal = space != null ? space.worldToLocalMatrix : Matrix4x4.identity,
+                PreviousToCar = previousToCar,
                 Ground = car != null ? car.transform.position.y - GroundBelow : float.NegativeInfinity,
                 Roof = roof != null && roof.HasAny ? roof : null,
                 Tiled = tiled,
@@ -361,6 +369,13 @@ namespace RealisticStackEffects
                 Lip = sorted && space != null ? space.InverseTransformPoint(lip) : lip,
                 Eye = sorted ? space != null ? space.InverseTransformPoint(eye.Value) : eye.Value : Vector3.zero,
             };
+            if (clearance != null && car != null)
+            {
+                var shift = CabPosition.Shift(car);
+                frame.Body = clearance;
+                frame.ToCar = Matrix4x4.Translate(-shift) * car.transform.worldToLocalMatrix;
+                frame.FromCar = car.transform.localToWorldMatrix * Matrix4x4.Translate(shift);
+            }
         }
 
         /// <summary>Whether the frame begun needs nothing of the plume's own pass: not where its parcels are sorted against it.</summary>
@@ -625,6 +640,7 @@ namespace RealisticStackEffects
             bool hasSpace, in Matrix4x4 toWorld, in Matrix4x4 toLocal, float ground, TunnelRoof roof, out ParticleSystem.Particle particle)
         {
             particle = default;
+            bool emitted = parcel.Age <= 0f;
             parcel.Age += dt;
             if (parcel.Age > LongestLife)
                 return false;
@@ -709,7 +725,8 @@ namespace RealisticStackEffects
                 opacity *= 1f - 0.5f * roll * parcel.Idle.Stretch;
             }
             var move = parcel.Direction * step + (wind + Vector3.up * rise + parcel.Wander * (0.5f * growth)) * dt;
-            var world = (hasSpace ? toWorld.MultiplyPoint3x4(parcel.Position) : parcel.Position) + move;
+            var previousWorld = hasSpace ? toWorld.MultiplyPoint3x4(parcel.Position) : parcel.Position;
+            var world = previousWorld + move;
             // Along the ground, not through it.
             var floor = ground + GroundClearance * size;
             if (world.y < floor)
@@ -721,8 +738,23 @@ namespace RealisticStackEffects
                     parcel.Direction = level.sqrMagnitude > 1e-6f ? level.normalized : parcel.Direction;
                 }
             }
-            parcel.Position = hasSpace ? toLocal.MultiplyPoint3x4(world) : world;
             var drawn = size * Mathf.Pow(breadth, BreadthWidth) * look.VentFill / VisibleShare;
+            if (frame.Body != null)
+            {
+                // Newborns left partway through the frame. Undo exactly
+                // the lead applied at Emit to start at the nozzle.
+                var start = emitted ? frame.ToCar.MultiplyPoint3x4(previousWorld + carVelocity * parcel.Age)
+                                    : frame.PreviousToCar.MultiplyPoint3x4(parcel.Position);
+                var end = frame.ToCar.MultiplyPoint3x4(world);
+                var direction = frame.ToCar.MultiplyVector(parcel.Direction);
+                if (frame.Body.Slide(start, ref end, ref direction, size))
+                {
+                    world = frame.FromCar.MultiplyPoint3x4(end);
+                    parcel.Direction = frame.FromCar.MultiplyVector(direction);
+                }
+                drawn = frame.Body.DrawWidth(end, drawn);
+            }
+            parcel.Position = hasSpace ? toLocal.MultiplyPoint3x4(world) : world;
             if (under)
             {
                 // Up to the roof and no higher, then along it; between the
@@ -743,7 +775,9 @@ namespace RealisticStackEffects
                     if (wall * Vector3.Dot(parcel.Direction, tunnel.Across) > 0f)
                         parcel.Direction = Turned(parcel.Direction, tunnel.Across, tunnel.Along, parcel.Seed);
                 }
-                if (!tunnel.Hall)
+                if (tunnel.Hall)
+                    drawn = TunnelRoof.FitUnderRoof(drawn, tunnel.Point.y - parcel.Position.y);
+                else
                 {
                     drawn = Mathf.Min(drawn, TunnelSmoke.WidestParticle);
                     nearestWall = Mathf.Min(nearestWall, TunnelSmoke.HalfWidth - Mathf.Abs(Vector3.Dot(parcel.Position - tunnel.Point, tunnel.Across)));

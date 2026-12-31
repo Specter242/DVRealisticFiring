@@ -9,25 +9,52 @@ namespace RealisticStackEffects
         /// <summary>Whether roofs the game keeps no record of are looked for (checks compare the cost).</summary>
         public static bool FindsHalls = true;
 
+        // Stack and vent puffs share the same material. Fit the visible
+        // part of the quad below a shed roof, even for a broad puff.
+        internal static float FitUnderRoof(float drawn, float clearance) =>
+            Mathf.Min(drawn, 2f * Mathf.Max(0f, clearance) / ChimneyPlume.DrawnEdge);
+
         // The hall's grid: cells this wide, this many each side of the stack,
         // mapped again once the stack is this far from its middle; looked up
         // this far over the stack's mouth, at buildings only.
         private const float HallCell = 3f;
-        private const int HallHalf = 4;
+        // A roundhouse can run well past the nearest stall. Follow only
+        // connected roof, up to 54 m each way even on a very large building.
+        private const int HallHalf = 18;
+        private const int HallSide = 2 * HallHalf + 1;
         private const float HallRemap = 6f;
         private const float HallLook = 30f;
         private const int HallMask = 1 << 0;
 
         /// <summary>A roof mapped round the stack, in the smoke's space.</summary>
-        private sealed class Hall
+        internal sealed class Hall
         {
             public Vector3 Middle;
             public Vector3 Along;
             public Vector3 Across;
             public Vector3 Up;
             public float RailLevel;
-            // The roof's point over each cell, in the smoke's space; NaN in the open.
-            public readonly Vector3[] Roof = new Vector3[(2 * HallHalf + 1) * (2 * HallHalf + 1)];
+            // Each grid square uses the lowest covered corner. A missed ray
+            // at the eaves must not open a hole inside a sloping roof.
+            public readonly Vector3?[] Roof = new Vector3?[(HallSide - 1) * (HallSide - 1)];
+
+            public void CoverCorner(int i, int j, Vector3 point)
+            {
+                Cover(i, j, point);
+                Cover(i - 1, j, point);
+                Cover(i, j - 1, point);
+                Cover(i - 1, j - 1, point);
+            }
+
+            private void Cover(int i, int j, Vector3 point)
+            {
+                if (i < 0 || j < 0 || i >= HallSide - 1 || j >= HallSide - 1)
+                    return;
+                var index = i * (HallSide - 1) + j;
+                if (!(Roof[index] is Vector3 old) || Vector3.Dot(point - old, Up) < 0f)
+                    Roof[index] = point;
+            }
+
             public float Time;
             public int Roofed;
         }
@@ -63,6 +90,20 @@ namespace RealisticStackEffects
             /// <summary>A hall's roof, found by looking up: no walls, and the stack's place under it.</summary>
             public bool Hall;
             public Vector3 Middle;
+            public bool Arched;
+
+            // Numbered lining pieces have a semicircular arch of radius
+            // 3 m. Lower the sampled crown over a parcel toward either wall.
+            // Use the copy returned by TryFind so the stored crown stays put.
+            public void FitArch(Vector3 position)
+            {
+                const float radius = 3f;
+                var side = Vector3.Dot(position - Point, Across);
+                var drop = radius - Mathf.Sqrt(radius * radius -
+                    Mathf.Min(side * side, TunnelSmoke.HalfWidth * TunnelSmoke.HalfWidth));
+                Point.y -= drop;
+                Height -= drop;
+            }
         }
 
         private readonly Sample[] ring = new Sample[MostSamples];
@@ -75,7 +116,10 @@ namespace RealisticStackEffects
         // How far the tunnel's roof over the stack runs on along the track
         // each way, m, looked for this far at most.
         private const float RunLook = 120f;
-        private float runAhead, runBehind;
+        private float runStart, runEnd, stackSpan;
+        private bool runOnMesh;
+        // Scenery may stream in after a stationary engine starts smoking.
+        private float retryAt;
         // The run is sampled again each time the stack has gone this far, m,
         // and standing, as often as this, s, so its samples are not forgotten.
         private const float RunStep = 10f;
@@ -112,16 +156,14 @@ namespace RealisticStackEffects
                 hall = null;
             var point = ChimneyPlume.SimulationPoint(space, stack);
             var moved = !sampled || Flat(point - lastPoint).sqrMagnitude >= Spacing * Spacing;
-            if (!moved && !(OverStack is Sample stood && !stood.Hall && now - runAt > RunEvery))
-                return;
-            if (moved)
-            {
-                sampled = true;
-                lastPoint = point;
-                OverStack = null;
-            }
             if (lastHall != null && now - lastHall.Time > keep)
                 lastHall = null;
+            if (!moved && (OverStack is Sample stood ? stood.Hall || now - runAt <= RunEvery : now < retryAt))
+                return;
+            sampled = true;
+            lastPoint = point;
+            OverStack = null;
+            retryAt = now + 2f;
 
             var bogie = car != null && car.Bogies != null && car.Bogies.Length > 0 ? car.FrontBogie : null;
             if (bogie == null || bogie.track == null || bogie.traveller == null)
@@ -132,11 +174,18 @@ namespace RealisticStackEffects
             var forward = bogie.traveller.worldForward;
             var span = (float)bogie.traveller.Span + Vector3.Dot(stack - rail, forward);
             var height = bogie.track.SampleCeilingHeight(span);
-            if (!(height > 0f && height < HighestRoof))
+            var onMesh = !(height > 0f && height < HighestRoof);
+            if (onMesh)
             {
-                if (moved && FindsHalls && findsHalls)
-                    FollowHall(stack, rail, forward, space, now);
-                return;
+                if (!FindsHalls || !LookUp(stack, rail.y, out var hit))
+                    return;
+                if (!IsLining(hit))
+                {
+                    if (findsHalls)
+                        FollowHall(stack, rail, forward, space, now);
+                    return;
+                }
+                height = hit.point.y - rail.y;
             }
 
             var along = Flat(Direction(space, forward)).normalized;
@@ -149,46 +198,65 @@ namespace RealisticStackEffects
                 Along = along,
                 Across = Vector3.Cross(Vector3.up, along),
                 Height = height,
+                Arched = onMesh,
                 Time = now,
             };
-            if (moved)
-            {
-                Add(sample);
-                OverStack = sample;
-                runAhead = Run(bogie.track, span, 1f);
-                runBehind = Run(bogie.track, span, -1f);
-            }
-            if (bogie.track == runTrack && now - runAt <= RunEvery && Flat(point - runFrom).sqrMagnitude < RunStep * RunStep)
+            Add(sample);
+            OverStack = sample;
+            stackSpan = span;
+            if (bogie.track == runTrack && onMesh == runOnMesh && now - runAt <= RunEvery
+                && span >= runStart && span <= runEnd && Flat(point - runFrom).sqrMagnitude < RunStep * RunStep)
                 return;
             runTrack = bogie.track;
+            runOnMesh = onMesh;
             runAt = now;
             runFrom = point;
-            SampleRun(bogie.track, span, forward, space, now);
+            runStart = SampleRun(bogie.track, span, -1f, along, space, now);
+            runEnd = SampleRun(bogie.track, span, 1f, along, space, now);
         }
 
-        // The roof along the run, where no sample is yet; those that are, kept.
-        private void SampleRun(RailTrack track, float span, Vector3 forward, ParticleSystem space, float now)
+        // Walk out from the stack to each portal. Stop at the first gap so a
+        // shed or another bore beyond it cannot extend this tunnel's shelter.
+        private float SampleRun(RailTrack track, float span, float sign, Vector3 along, ParticleSystem space, float now)
         {
-            var points = track.GetKinkedPointSet().points;
+            var set = track.GetKinkedPointSet();
+            var points = set.points;
             if (points == null || points.Length < 2)
-                return;
-            var from = span - runBehind;
-            var to = span + runAhead;
+                return span;
+            var end = span;
             var i = 0;
-            for (var at = from; at <= to; at += Spacing)
+            for (var distance = Spacing; distance <= RunLook; distance += Spacing)
             {
+                var at = span + sign * distance;
+                if (at < 0f || at > set.span)
+                    break;
                 while (i < points.Length - 2 && points[i + 1].span < at)
                     i++;
+                while (i > 0 && points[i].span > at)
+                    i--;
                 var a = (Vector3)points[i].position;
                 var b = (Vector3)points[i + 1].position;
                 var length = (float)(points[i + 1].span - points[i].span);
                 var rail = Vector3.Lerp(a, b, length > 0f ? (at - (float)points[i].span) / length : 0f) + WorldMover.currentMove;
-                var height = track.SampleCeilingHeight(at);
+                float height;
+                if (runOnMesh)
+                {
+                    if (!LookUp(rail + Vector3.up * 2f, rail.y, out var hit) || !IsLining(hit))
+                        break;
+                    height = hit.point.y - rail.y;
+                }
+                else
+                {
+                    height = track.SampleCeilingHeight(at);
+                    if (!(height > 0f && height < HighestRoof))
+                        break;
+                }
+                end = at;
                 var way = Flat(Direction(space, b - a)).normalized;
-                if (!(height > 0f && height < HighestRoof) || way.sqrMagnitude < 0.5f)
+                if (way.sqrMagnitude < 0.5f)
                     continue;
                 // The same way along as the stack's own samples.
-                if (Vector3.Dot(way, Flat(Direction(space, forward))) < 0f)
+                if (Vector3.Dot(way, along) < 0f)
                     way = -way;
                 var roof = ChimneyPlume.SimulationPoint(space, rail + Vector3.up * height);
                 var there = Find(roof, 0.5f * Spacing);
@@ -200,27 +268,9 @@ namespace RealisticStackEffects
                     Renew(there, now);
                     continue;
                 }
-                Add(new Sample { Point = roof, Along = way, Across = Vector3.Cross(Vector3.up, way), Height = height, Time = now });
+                Add(new Sample { Point = roof, Along = way, Across = Vector3.Cross(Vector3.up, way), Height = height, Arched = runOnMesh, Time = now });
             }
-        }
-
-        // How far a tunnel's roof runs on from a spot on the track, m: to the
-        // portal, the track's end, or as far as is looked.
-        private static float Run(RailTrack track, float span, float way)
-        {
-            var end = (float)track.GetKinkedPointSet().span;
-            var run = 0f;
-            while (run < RunLook)
-            {
-                var at = span + way * (run + Spacing);
-                if (at < 0f || at > end)
-                    break;
-                var height = track.SampleCeilingHeight(at);
-                if (!(height > 0f && height < HighestRoof))
-                    break;
-                run += Spacing;
-            }
-            return run;
+            return end;
         }
 
         /// <summary>
@@ -242,8 +292,48 @@ namespace RealisticStackEffects
                 return false;
             var offset = position - over.Point;
             var along = Vector3.Dot(offset, over.Along);
-            return along <= runAhead + AlongReach && along >= -runBehind - AlongReach
+            return along <= runEnd - stackSpan + AlongReach && along >= runStart - stackSpan - AlongReach
                    && Mathf.Abs(Vector3.Dot(offset, over.Across)) <= AcrossReach;
+        }
+
+        private static bool LookUp(Vector3 from, float railY, out RaycastHit hit)
+        {
+            RaysCast++;
+            return Physics.Raycast(from, Vector3.up, out hit, HallLook, HallMask, QueryTriggerInteraction.Ignore)
+                   && hit.point.y - railY < HighestRoof;
+        }
+
+        // A streamed object can be renamed on instantiation. The shared
+        // mesh keeps the exporter's <bore>_liningNN name across chunks.
+        // Adjacent rays usually hit the same piece. Read its name only once.
+        private Mesh lastMesh;
+        private bool lastWasLining;
+
+        private bool IsLining(RaycastHit hit)
+        {
+            if (!(hit.collider is MeshCollider collider))
+                return false;
+            var mesh = collider.sharedMesh;
+            if (mesh == null)
+                return false;
+            if (mesh != lastMesh)
+            {
+                lastMesh = mesh;
+                lastWasLining = IsLiningName(mesh.name);
+            }
+            return lastWasLining;
+        }
+
+        internal static bool IsLiningName(string name)
+        {
+            const string marker = "_lining";
+            var at = name.LastIndexOf(marker, System.StringComparison.Ordinal);
+            if (at <= 0 || name.Length < at + marker.Length + 2)
+                return false;
+            for (var i = at + marker.Length; i < name.Length; i++)
+                if (name[i] < '0' || name[i] > '9')
+                    return false;
+            return true;
         }
 
         // Under a building the game keeps no ceiling for: the roof over the
@@ -251,10 +341,6 @@ namespace RealisticStackEffects
         // has gone on from its middle.
         private void FollowHall(Vector3 stack, Vector3 rail, Vector3 forward, ParticleSystem space, float now)
         {
-            RaysCast++;
-            if (!Physics.Raycast(stack, Vector3.up, out var over, HallLook, HallMask, QueryTriggerInteraction.Ignore)
-                || over.point.y - rail.y >= HighestRoof)
-                return;
             if (hall == null || Flat(stack - hallWorldMiddle).sqrMagnitude > HallRemap * HallRemap)
             {
                 lastHall = hall;
@@ -266,7 +352,7 @@ namespace RealisticStackEffects
                 OverStack = sample;
         }
 
-        private static Hall MapHall(Vector3 stack, Vector3 rail, Vector3 forward, ParticleSystem space, float now)
+        private Hall MapHall(Vector3 stack, Vector3 rail, Vector3 forward, ParticleSystem space, float now)
         {
             var alongWorld = Flat(forward).normalized;
             if (alongWorld.sqrMagnitude < 0.5f)
@@ -281,38 +367,74 @@ namespace RealisticStackEffects
                 Time = now,
             };
             mapped.RailLevel = Vector3.Dot(ChimneyPlume.SimulationPoint(space, rail), mapped.Up);
-            var side = 2 * HallHalf + 1;
-            for (var i = -HallHalf; i <= HallHalf; i++)
-            for (var j = -HallHalf; j <= HallHalf; j++)
+            ScanHall(mapped, (along, across) =>
             {
-                RaysCast++;
-                var from = stack + alongWorld * (i * HallCell) + acrossWorld * (j * HallCell);
-                var index = (i + HallHalf) * side + (j + HallHalf);
-                if (Physics.Raycast(from, Vector3.up, out var hit, HallLook, HallMask, QueryTriggerInteraction.Ignore)
-                    && hit.point.y - rail.y < HighestRoof)
-                {
-                    mapped.Roof[index] = ChimneyPlume.SimulationPoint(space, hit.point);
-                    mapped.Roofed++;
-                }
-                else
-                    mapped.Roof[index] = new Vector3(float.NaN, float.NaN, float.NaN);
-            }
+                var from = stack + alongWorld * along + acrossWorld * across;
+                if (!LookUp(from, rail.y, out var hit) || IsLining(hit))
+                    return null;
+                return ChimneyPlume.SimulationPoint(space, hit.point);
+            });
             return mapped;
         }
 
+        internal static void ScanHall(Hall mapped, System.Func<float, float, Vector3?> probe)
+        {
+            // Start over the stack and stop at the eaves. Each lattice
+            // point costs at most one ray, independent of particle count.
+            var visited = new bool[HallSide * HallSide];
+            var pending = new Queue<(int i, int j, int di, int dj)>();
+            void Visit(int i, int j, int di, int dj)
+            {
+                if (i < 0 || j < 0 || i >= HallSide || j >= HallSide)
+                    return;
+                var index = i * HallSide + j;
+                if (visited[index])
+                    return;
+                visited[index] = true;
+                pending.Enqueue((i, j, di, dj));
+            }
+
+            Visit(HallHalf, HallHalf, 0, 0);
+            while (pending.Count > 0)
+            {
+                var (i, j, di, dj) = pending.Dequeue();
+                var along = (i - HallHalf) * HallCell;
+                var across = (j - HallHalf) * HallCell;
+                if (!(probe(along, across) is Vector3 point))
+                {
+                    // A door header can be narrower than a cell and lower
+                    // than the eave. Refine only the last step out from the
+                    // covered corner, stopping as soon as the roof ends.
+                    for (var step = 1; step < 8; step++)
+                    {
+                        var back = HallCell * (1f - step / 8f);
+                        if (!(probe(along - di * back, across - dj * back) is Vector3 edge))
+                            break;
+                        mapped.CoverCorner(i - di, j - dj, edge);
+                    }
+                    continue;
+                }
+                mapped.CoverCorner(i, j, point);
+                mapped.Roofed++;
+                Visit(i - 1, j, -1, 0);
+                Visit(i + 1, j, 1, 0);
+                Visit(i, j - 1, 0, -1);
+                Visit(i, j + 1, 0, 1);
+            }
+        }
+
         // The hall's roof over a spot in the smoke's space, by its cell.
-        private static bool FindHall(Hall h, Vector3 position, out Sample roof)
+        internal static bool FindHall(Hall h, Vector3 position, out Sample roof)
         {
             roof = default;
             if (h == null || h.Roofed == 0)
                 return false;
             var offset = position - h.Middle;
-            var i = Mathf.RoundToInt(Vector3.Dot(offset, h.Along) / HallCell);
-            var j = Mathf.RoundToInt(Vector3.Dot(offset, h.Across) / HallCell);
-            if (i < -HallHalf || i > HallHalf || j < -HallHalf || j > HallHalf)
+            var i = Mathf.FloorToInt(Vector3.Dot(offset, h.Along) / HallCell) + HallHalf;
+            var j = Mathf.FloorToInt(Vector3.Dot(offset, h.Across) / HallCell) + HallHalf;
+            if (i < 0 || j < 0 || i >= HallSide - 1 || j >= HallSide - 1)
                 return false;
-            var point = h.Roof[(i + HallHalf) * (2 * HallHalf + 1) + (j + HallHalf)];
-            if (float.IsNaN(point.x))
+            if (!(h.Roof[i * (HallSide - 1) + j] is Vector3 point))
                 return false;
             roof = new Sample
             {
@@ -334,6 +456,8 @@ namespace RealisticStackEffects
                 return true;
             var found = Find(position, AlongReach);
             roof = found >= 0 ? ring[found] : default;
+            if (roof.Arched)
+                roof.FitArch(position);
             return found >= 0;
         }
 

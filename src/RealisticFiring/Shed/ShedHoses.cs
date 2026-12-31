@@ -98,7 +98,7 @@ namespace RealisticFiring.Shed
         /// on a floor at <paramref name="floorY"/> (world height). Null without
         /// a station hose to copy.
         /// </summary>
-        public static PropHose Build(HoseKind kind, Transform parent, Pose root, float floorY, float? length = null)
+        public static PropHose Build(HoseKind kind, RailTrack track, Transform parent, Pose root, float floorY, float? length = null)
         {
             var hoseLength = length ?? kind.Length;
             var original = Template();
@@ -169,7 +169,7 @@ namespace RealisticFiring.Shed
             if (rope != null)
                 CoilAtFoot(rope, hose, floorY, hoseLength);
             HoseGround.Follow(hose, parent);
-            StandPlugWatch.Watch(hose);
+            StandPlugWatch.Watch(hose, track);
             return hose;
         }
 

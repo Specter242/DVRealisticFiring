@@ -1038,7 +1038,7 @@ namespace RealisticFiring.Shed
                     {
                         if (track == null || !AlongTrack(track, shop.Along, out var rail, out var forward))
                             return "its track gone before its stand was built";
-                        var stand = BuildStandAt(kind, shop.Key, shop.Id, rail, forward, shop.Aside, shop.Turn, $"{shop.Along:F1} m along", out var line);
+                        var stand = BuildStandAt(kind, track, shop.Key, shop.Id, rail, forward, shop.Aside, shop.Turn, $"{shop.Along:F1} m along", out var line);
                         Keep(stand, kind, site.Stands);
                         // A shop has no repair stall: its water stand gives hot water only with every stand's on (#182).
                         if (stand != null && kind == HoseKind.Water && hotWater)
@@ -1189,7 +1189,7 @@ namespace RealisticFiring.Shed
             var t = fromStart ? share : 1f - share;
             var rail = curve.GetPointAt(t);
             var outward = curve.GetPointAt(Mathf.Clamp01(fromStart ? t + 0.02f : t - 0.02f)) - rail;
-            return BuildStandAt(kind, site, id, rail, outward, roundhouse.Aside, roundhouse.Turn, $"{roundhouse.Along:F1} m out", out line);
+            return BuildStandAt(kind, stall, site, id, rail, outward, roundhouse.Aside, roundhouse.Turn, $"{roundhouse.Along:F1} m out", out line);
         }
 
         private static void FindCustomMapSites(CustomMapShedManifest custom)
@@ -1237,7 +1237,7 @@ namespace RealisticFiring.Shed
                             var t = fromStart ? share : 1f - share;
                             var rail = curve.GetPointAt(t);
                             var outward = curve.GetPointAt(Mathf.Clamp01(fromStart ? t + 0.02f : t - 0.02f)) - rail;
-                            var stand = BuildStandAt(kind, siteKey, standId, rail, outward, stall.Steam.Aside, stall.Steam.Turn,
+                            var stand = BuildStandAt(kind, track, siteKey, standId, rail, outward, stall.Steam.Aside, stall.Steam.Turn,
                                 $"{stall.Steam.Along:F1} m out", out var line, waterPlace);
                             Keep(stand, kind, site.Stands);
                             if (stand != null && kind == HoseKind.Water && (isRepair || hotWater))
@@ -1270,7 +1270,7 @@ namespace RealisticFiring.Shed
                     {
                         if (track == null || !AlongTrack(track, shop.Steam.Along, out var rail, out var forward))
                             return "its track gone before its stand was built";
-                        var stand = BuildStandAt(kind, siteKey, standId, rail, forward, shop.Steam.Aside, shop.Steam.Turn,
+                        var stand = BuildStandAt(kind, track, siteKey, standId, rail, forward, shop.Steam.Aside, shop.Steam.Turn,
                             $"{shop.Steam.Along:F1} m along", out var line, waterPlace);
                         Keep(stand, kind, site.Stands);
                         if (stand != null && kind == HoseKind.Water && (isRepair || hotWater))
@@ -1316,7 +1316,7 @@ namespace RealisticFiring.Shed
         // when negative, the stand turned about so its spare hose lies away
         // from the track), turned turn degrees more; a water stand beside
         // where the steam stand is.
-        private static GameObject BuildStandAt(HoseKind kind, string site, string id, Vector3 rail, Vector3 outward, float aside, float turn, string along, out string line, WaterPlace? waterOverride = null)
+        private static GameObject BuildStandAt(HoseKind kind, RailTrack track, string site, string id, Vector3 rail, Vector3 outward, float aside, float turn, string along, out string line, WaterPlace? waterOverride = null)
         {
             outward = Vector3.ProjectOnPlane(outward, Vector3.up).normalized;
             if (outward.sqrMagnitude < 1e-6f)
@@ -1346,7 +1346,7 @@ namespace RealisticFiring.Shed
 
             var length = kind.Length;
             var ropeFloor = RopeFloor(frame, basePoint.y - OverFloor);
-            var hose = ShedHoses.Build(kind, frame, new Pose(frame.position, frame.rotation), ropeFloor, length);
+            var hose = ShedHoses.Build(kind, track, frame, new Pose(frame.position, frame.rotation), ropeFloor, length);
             var valveAt = ValveStem;
             var wheel = hose != null ? PlaceWheel(frame, valveAt, kind.Valve) : null;
             var blows = false;
